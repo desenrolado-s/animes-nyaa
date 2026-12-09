@@ -184,10 +184,15 @@ class ResultsUI:
         seasons = [nyaa.season_number_from_title(anime_titles.get(key, ''))
                    for key in ('english', 'romaji', 'native')]
         season = next((value for value in seasons if value is not None), None)
-        base_query_sets = [[query]] if edited else self.default_query_sets(mode, episode)
-        query_sets = [[f'{term} {extra_pattern}'.strip() for term in terms] for terms in base_query_sets]
-        display_queries = list(dict.fromkeys(term for terms in query_sets for term in terms))
-        editable_query = query if edited else (base_query_sets[0][0] if base_query_sets and base_query_sets[0] else query)
+        view_url = nyaa.parse_view_url(query) if mode == 'batch' else None
+        if view_url:
+            display_queries = [view_url]
+            editable_query = view_url
+        else:
+            base_query_sets = [[query]] if edited else self.default_query_sets(mode, episode)
+            query_sets = [[f'{term} {extra_pattern}'.strip() for term in terms] for terms in base_query_sets]
+            display_queries = list(dict.fromkeys(term for terms in query_sets for term in terms))
+            editable_query = query if edited else (base_query_sets[0][0] if base_query_sets and base_query_sets[0] else query)
         if mode == 'batch':
             self.batch_search_query.set_text(editable_query)
             self.update_batch_search_trace(tr('Consultas: ') + '  ·  '.join(display_queries))
@@ -200,23 +205,29 @@ class ResultsUI:
             try:
                 rows = []
                 searched = []
-                for queries in query_sets:
-                    seen = set()
-                    for search_query in queries:
-                        searched.append(search_query)
-                        for result in nyaa.search(search_query, category):
-                            batch = nyaa.is_batch_title(result['title'])
-                            if mode == 'batch' and not batch:
-                                continue
-                            if mode == 'episode' and (batch or (not edited and not nyaa.matches_episode(
-                                    result['title'], episode, season=season))):
-                                continue
-                            result['is_batch'] = batch
-                            if result['magnet'] not in seen:
-                                seen.add(result['magnet'])
-                                rows.append(result)
-                    if rows:
-                        break
+                if view_url:
+                    searched.append(view_url)
+                    result = nyaa.fetch_view(view_url)
+                    result['is_batch'] = True
+                    rows.append(result)
+                else:
+                    for queries in query_sets:
+                        seen = set()
+                        for search_query in queries:
+                            searched.append(search_query)
+                            for result in nyaa.search(search_query, category):
+                                batch = nyaa.is_batch_title(result['title'])
+                                if mode == 'batch' and not edited and not batch:
+                                    continue
+                                if mode == 'episode' and (batch or (not edited and not nyaa.matches_episode(
+                                        result['title'], episode, season=season))):
+                                    continue
+                                result['is_batch'] = True if mode == 'batch' else batch
+                                if result['magnet'] not in seen:
+                                    seen.add(result['magnet'])
+                                    rows.append(result)
+                        if rows:
+                            break
                 error = None
             except Exception as exc:
                 rows, error, searched = [], exc, []
@@ -231,11 +242,16 @@ class ResultsUI:
         anime_titles = [title for title in anime_titles if title]
         if not anime_titles:
             anime_titles = [self.active_query]
-        if mode == 'batch':
-            return [[f'{title} {term}' for term in ('batch', 'complete', 'season')]
-                    for title in anime_titles]
         seasons = [nyaa.season_number_from_title(title) for title in anime_titles]
         season = next((value for value in seasons if value is not None), None)
+        if mode == 'batch':
+            season_tag = f'S{season:02d}' if season is not None else 'S01'
+            query_groups = []
+            for title in anime_titles:
+                base = nyaa.strip_season_from_title(title) or title
+                terms = [f'{title} batch', f'{title} complete', f'{title} season', f'{base} {season_tag}']
+                query_groups.append(list(dict.fromkeys(terms)))
+            return query_groups
         search_titles = []
         for title in anime_titles:
             without_season = nyaa.strip_season_from_title(title)
@@ -294,7 +310,7 @@ class ResultsUI:
     def finish_batches(self, rows, error, query='', searched=None):
         self.busy = False
         if error:
-            self.show_notice(tr(f'Falha ao consultar batches no Nyaa: {error}'))
+            self.show_notice(tr(f'Falha ao consultar batches no Nyaa: {tr(str(error))}'))
             return False
         favorites = library.favorite_batches(self.current_anime)
         seen = {item.get('magnet') for item in favorites}
@@ -314,9 +330,11 @@ class ResultsUI:
 
     def sort_batches_by_favorite(self, rows):
         def _sort_key(item):
+            title = item.get('title', '')
             is_fav = library.is_favorite_batch(self.current_anime, item)
-            is_trusted = nyaa.is_trusted_group(item.get('title', ''))
-            return (0 if is_fav else (1 if is_trusted else 2))
+            is_batch = nyaa.is_batch_title(title)
+            is_trusted = nyaa.is_trusted_group(title)
+            return (0 if is_fav else 1, 0 if is_batch else 1, 0 if is_trusted else 1)
 
         return sorted(rows, key=_sort_key)
 
@@ -334,8 +352,12 @@ class ResultsUI:
             row = Adw.ActionRow()
             row.set_use_markup(False)
             row.set_title(item.get('title') or tr('Batch sem título'))
+            size = item.get('size') or '—'
+            seeders = item.get('seeders') or '0'
+            leechers = item.get('leechers') or '0'
+            downloads = item.get('downloads') or '0'
             row.set_subtitle(
-                f"{item['size']}   ·   ↑ {item['seeders']}   ·   ↓ {item['leechers']}   ·   {item['downloads']} downloads"
+                f"{size}   ·   ↑ {seeders}   ·   ↓ {leechers}   ·   {downloads} downloads"
             )
             if nyaa.is_trusted_group(item.get('title', '')):
                 trusted_icon = Gtk.Image.new_from_icon_name('emblem-default-symbolic')

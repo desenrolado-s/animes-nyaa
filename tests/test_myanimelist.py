@@ -95,6 +95,8 @@ class MalTests(unittest.TestCase):
             self.assertEqual(myanimelist.get_list_status(15), status)
             self.assertEqual(request.call_args.kwargs['token'], 'access')
             self.assertIn('fields=my_list_status', request.call_args.args[0])
+            self.assertIn('start_date', request.call_args.args[0])
+            self.assertIn('finish_date', request.call_args.args[0])
         with patch.object(myanimelist, '_request', return_value={}):
             self.assertIsNone(myanimelist.get_list_status(15))
 
