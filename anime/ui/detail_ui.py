@@ -106,7 +106,10 @@ class DetailUI:
         batch_search_inner.append(header_box)
 
         batch_search_row = Gtk.Box(spacing=8)
-        self.batch_search_query = Gtk.Entry(placeholder_text=tr('Consulta de batches no Nyaa'), hexpand=True)
+        self.batch_search_query = Gtk.Entry(
+            placeholder_text=tr('Consulta ou link do Nyaa (ex: https://nyaa.si/view/…)'),
+            hexpand=True,
+        )
         self.batch_search_query.set_activates_default(True)
         self.batch_search_query.connect('activate', lambda *_: self.search_edited_batches())
         batch_search_row.append(self.batch_search_query)
@@ -133,7 +136,7 @@ class DetailUI:
         self.batch_list.set_placeholder(Adw.StatusPage(
             icon_name='folder-videos-symbolic',
             title=tr('Nenhum batch salvo ainda'),
-            description=tr('Use “Buscar batches” para procurar releases no Nyaa.'),
+            description=tr('Use “Buscar batches” ou cole um link do Nyaa (nyaa.si/view/…).'),
         ))
         self.batch_scroll = Gtk.ScrolledWindow(vexpand=True)
         self.batch_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)

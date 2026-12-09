@@ -1,8 +1,14 @@
 """Small HTML client for the public Nyaa search page."""
 from html.parser import HTMLParser
 import re
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
+
+
+_VOID_HTML_TAGS = frozenset({
+    'area', 'base', 'br', 'col', 'embed', 'hr', 'img',
+    'input', 'link', 'meta', 'param', 'source', 'track', 'wbr',
+})
 
 
 class _SearchParser(HTMLParser):
@@ -23,9 +29,10 @@ class _SearchParser(HTMLParser):
             self.row.setdefault('_cells', []).append('')
         elif self.row is not None and tag == 'a':
             href = attrs.get('href', '')
+            classes = set((attrs.get('class') or '').split())
             if href.startswith('magnet:'):
                 self.row['magnet'] = href
-            elif self.cell == 1 and href.startswith('/view/'):
+            elif self.cell == 1 and href.startswith('/view/') and '#comments' not in href and 'comments' not in classes:
                 self.anchor = 'title'
 
     def handle_data(self, data):
@@ -54,14 +61,142 @@ class _SearchParser(HTMLParser):
             self.row = self.cell = None
 
 
+class _ViewParser(HTMLParser):
+    _META_LABELS = {
+        'date': 'date',
+        'seeders': 'seeders',
+        'leechers': 'leechers',
+        'file size': 'size',
+        'completed': 'downloads',
+    }
+
+    def __init__(self):
+        super().__init__()
+        self.row = {
+            'title': '', 'magnet': '', 'seeders': '', 'leechers': '',
+            'downloads': '', 'size': '', 'date': '',
+        }
+        self._in_title = False
+        self._title_depth = 0
+        self._title_parts = []
+        self._in_label = False
+        self._label_depth = 0
+        self._label_parts = []
+        self._pending_key = None
+        self._in_value = False
+        self._value_depth = 0
+        self._value_parts = []
+
+    def handle_starttag(self, tag, attrs):
+        attrs_dict = dict(attrs)
+        classes = set((attrs_dict.get('class') or '').split())
+        is_void = tag in _VOID_HTML_TAGS
+
+        if self._in_title and not is_void:
+            self._title_depth += 1
+        elif tag == 'h3' and 'panel-title' in classes and not self.row['title']:
+            self._in_title = True
+            self._title_depth = 1
+            self._title_parts = []
+
+        if self._in_label and not is_void:
+            self._label_depth += 1
+        elif tag == 'div' and 'col-md-1' in classes:
+            self._in_label = True
+            self._label_depth = 1
+            self._label_parts = []
+
+        if self._in_value and not is_void:
+            self._value_depth += 1
+        elif tag == 'div' and 'col-md-5' in classes and self._pending_key:
+            self._in_value = True
+            self._value_depth = 1
+            self._value_parts = []
+
+        if tag == 'a' and not self.row['magnet']:
+            href = attrs_dict.get('href', '')
+            if href.startswith('magnet:'):
+                self.row['magnet'] = href
+
+    def handle_data(self, data):
+        if self._in_title:
+            self._title_parts.append(data)
+        if self._in_label:
+            self._label_parts.append(data)
+        if self._in_value:
+            self._value_parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag in _VOID_HTML_TAGS:
+            return
+        if self._in_title:
+            self._title_depth -= 1
+            if self._title_depth == 0:
+                self._in_title = False
+                self.row['title'] = re.sub(r'\s+', ' ', ''.join(self._title_parts)).strip()
+        if self._in_label:
+            self._label_depth -= 1
+            if self._label_depth == 0:
+                self._in_label = False
+                label = re.sub(r'\s+', ' ', ''.join(self._label_parts)).strip().rstrip(':').lower()
+                key = self._META_LABELS.get(label)
+                self._pending_key = key if (key and not self.row[key]) else None
+        if self._in_value:
+            self._value_depth -= 1
+            if self._value_depth == 0:
+                self._in_value = False
+                if self._pending_key:
+                    self.row[self._pending_key] = re.sub(r'\s+', ' ', ''.join(self._value_parts)).strip()
+                    self._pending_key = None
+
+
+def _fetch_html(url):
+    request = Request(url, headers={'User-Agent': 'AnimeNyaa/1.0 (desktop app)'})
+    with urlopen(request, timeout=20) as response:
+        return response.read(3_000_000).decode('utf-8', errors='replace')
+
+
+def parse_view_url(query):
+    """Return a canonical Nyaa view URL if query points to a nyaa.si torrent page."""
+    text = (query or '').strip()
+    if not text:
+        return None
+    if not re.match(r'^https?://', text, re.IGNORECASE):
+        if re.match(r'^(?:www\.)?nyaa\.si/', text, re.IGNORECASE):
+            text = f'https://{text}'
+        else:
+            return None
+    parsed = urlparse(text)
+    if parsed.scheme.lower() not in ('http', 'https'):
+        return None
+    if (parsed.hostname or '').lower() not in ('nyaa.si', 'www.nyaa.si'):
+        return None
+    match = re.fullmatch(r'/(?:view/(\d+)|download/(\d+)\.torrent)/?', parsed.path)
+    if not match:
+        return None
+    torrent_id = match.group(1) or match.group(2)
+    return f'https://nyaa.si/view/{torrent_id}'
+
+
+def fetch_view(url):
+    """Fetch a single torrent entry from a Nyaa /view/<id> page."""
+    canonical = parse_view_url(url)
+    if not canonical:
+        raise ValueError('Link do Nyaa inválido.')
+    content = _fetch_html(canonical)
+    parser = _ViewParser()
+    parser.feed(content)
+    if not parser.row['title'] or not parser.row['magnet']:
+        raise ValueError('Não foi possível obter o torrent deste link do Nyaa.')
+    return parser.row
+
+
 def search(query, category='1_0', limit=50):
     query = query.strip()
     if not query:
         return []
     url = 'https://nyaa.si/?' + urlencode({'f': '0', 'c': category, 'q': query, 's': 'seeders', 'o': 'desc'})
-    request = Request(url, headers={'User-Agent': 'AnimeNyaa/1.0 (desktop app)'})
-    with urlopen(request, timeout=20) as response:
-        content = response.read(3_000_000).decode('utf-8', errors='replace')
+    content = _fetch_html(url)
     parser = _SearchParser()
     parser.feed(content)
     return parser.rows[:limit]
@@ -90,11 +225,32 @@ def sort_releases_by_trusted(rows):
     return sorted(rows, key=_rank)
 
 
+_BATCH_TITLE_RE = re.compile(
+    r'\b(batch|complete|season|collection|series\s+pack)\b'
+    r'|(?<![S\d])\d{1,3}\s*[-~–]\s*\d{1,3}(?!\d)'
+    r'|\b\d{1,3}\s+episodes\b'
+    r'|(?:^|[^a-zA-Z0-9])(?:S0*\d{1,2}[ ._-]*)?E(?:P)?0*\d{1,3}\s*[-~–]\s*E(?:P)?0*\d{1,3}(?!\d)'
+    r'|(?:^|[^a-zA-Z0-9])S0*\d{1,2}\s*[-~–]\s*S0*\d{1,2}(?!\d)',
+    re.IGNORECASE,
+)
+_SEASON_PACK_RE = re.compile(r'(?:^|[^a-zA-Z0-9])S0*\d{1,2}(?=$|[^a-zA-Z0-9])', re.IGNORECASE)
+_SINGLE_EPISODE_RE = re.compile(
+    r'(?:^|[^a-zA-Z0-9])(?:'
+    r'S0*\d{1,2}[ ._-]*E(?:P)?[ ._-]*\d+'
+    r'|(?:EP(?:ISODE)?|E)[ ._-]*\d+'
+    r'|S0*\d{1,2}\s*[-~–:]\s*0*\d{1,3}(?:v\d+)?(?!\.\d)(?=$|[\s._\-\[\)\]])'
+    r'|S0*\d{1,2}[ ._]+0*\d{1,3}(?:v\d+)?(?!\.\d)(?=$|[\s._\-\[\)\]])'
+    r')(?!\d)',
+    re.IGNORECASE,
+)
+
+
 def is_batch_title(title):
-    return bool(re.search(
-        r'\b(batch|complete|season|collection|series\s+pack)\b|(?<!\d)\d{1,3}\s*[-~–]\s*\d{1,3}(?!\d)|\b\d{1,3}\s+episodes\b',
-        title, re.IGNORECASE,
-    ))
+    if not title:
+        return False
+    if _BATCH_TITLE_RE.search(title):
+        return True
+    return bool(_SEASON_PACK_RE.search(title) and not _SINGLE_EPISODE_RE.search(title))
 
 
 def season_number_from_title(title):

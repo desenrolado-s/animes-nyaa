@@ -291,3 +291,87 @@ class DetailLayoutTests(unittest.TestCase):
         self.assertGreaterEqual(playback_content.get_margin_end(), 12)
         self.assertGreaterEqual(playback_content.get_spacing(), 12)
 
+    def test_batch_search_accepts_nyaa_view_link(self):
+        from anime.services import nyaa
+        from anime.ui import results_ui
+
+        fetched = {
+            'title': 'Monster S01 MULTi 480p NF WEB-DL AAC2.0 x264-Tsundere-Raws',
+            'magnet': 'magnet:?xt=urn:btih:b61e54a5fd9e162df5826045d5018317ed11bf30',
+            'size': '19.2 GiB',
+            'seeders': '29',
+            'leechers': '0',
+            'downloads': '667',
+            'date': '2026-06-28 04:53 UTC',
+        }
+
+        class SyncThread:
+            def __init__(self, target=None, daemon=None):
+                self._target = target
+
+            def start(self):
+                self._target()
+
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)), \
+                patch.object(nyaa, 'fetch_view', return_value=dict(fetched)) as fetch_mock, \
+                patch.object(results_ui.threading, 'Thread', SyncThread), \
+                patch.object(GLib, 'idle_add', side_effect=lambda fn, *args: fn(*args)):
+            self.app.batch_search_query.set_text('https://nyaa.si/view/2126205#comments')
+            self.app.batch_search_extra.set_visible(True)
+            self.app.batch_search_extra.set_text('1080p')
+            self.app.search_edited_batches()
+
+        fetch_mock.assert_called_once_with('https://nyaa.si/view/2126205')
+        self.assertEqual(self.app.batch_search_query.get_text(), 'https://nyaa.si/view/2126205')
+        self.assertEqual(len(self.app.batch_results), 1)
+        self.assertTrue(self.app.batch_results[0]['is_batch'])
+        row = self.app.batch_list.get_row_at_index(0)
+        self.assertIsNotNone(row)
+        self.assertEqual(row.get_title(), fetched['title'])
+
+    def test_edited_batch_search_keeps_non_standard_batch_titles(self):
+        from anime.services import nyaa
+        from anime.ui import results_ui
+
+        search_row = {
+            'title': 'Monster S01 MULTi 480p NF WEB-DL AAC2.0 x264-Tsundere-Raws',
+            'magnet': 'magnet:?xt=urn:btih:b61e54a5fd9e162df5826045d5018317ed11bf30',
+            'size': '19.2 GiB',
+            'seeders': '29',
+            'leechers': '0',
+            'downloads': '667',
+            'date': '2026-06-28 04:53 UTC',
+        }
+
+        class SyncThread:
+            def __init__(self, target=None, daemon=None):
+                self._target = target
+
+            def start(self):
+                self._target()
+
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)), \
+                patch.object(nyaa, 'search', return_value=[dict(search_row)]) as search_mock, \
+                patch.object(results_ui.threading, 'Thread', SyncThread), \
+                patch.object(GLib, 'idle_add', side_effect=lambda fn, *args: fn(*args)):
+            self.app.batch_search_query.set_text('Monster S01')
+            self.app.search_edited_batches()
+
+        search_mock.assert_called_once()
+        self.assertEqual(len(self.app.batch_results), 1)
+        self.assertEqual(self.app.batch_results[0]['title'], search_row['title'])
+
+    def test_default_batch_queries_include_season_code(self):
+        self.app.current_anime = {'id': 19, 'title': {'english': 'Monster'}}
+        self.assertEqual(
+            self.app.default_query_sets('batch', None),
+            [['Monster batch', 'Monster complete', 'Monster season', 'Monster S01']],
+        )
+        self.app.current_anime = {'id': 20, 'title': {'english': 'Show Season 2'}}
+        self.assertEqual(
+            self.app.default_query_sets('batch', None),
+            [['Show Season 2 batch', 'Show Season 2 complete', 'Show Season 2 season', 'Show S02']],
+        )
+

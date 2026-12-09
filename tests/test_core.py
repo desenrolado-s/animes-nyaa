@@ -13,7 +13,8 @@ from anime.ui.i18n import tr
 
 class SearchParsingTests(unittest.TestCase):
     def test_nyaa_search_parses_torrent_row(self):
-        html = '''<table><tr><td>Anime</td><td><a href="/view/1">[Group] Show - 01</a></td>
+        html = '''<table><tr><td>Anime</td><td><a href="/view/1#comments" class="comments">2</a>
+        <a href="/view/1">[Group] Show - 01</a></td>
         <td><a href="magnet:?xt=urn:btih:abc">magnet</a></td><td>1 GiB</td>
         <td>today</td><td>42</td><td>3</td><td>100</td></tr></table>'''
         parser = nyaa._SearchParser()
@@ -28,6 +29,88 @@ class SearchParsingTests(unittest.TestCase):
         self.assertTrue(nyaa.matches_episode('Show S02E003 1080p', 3))
         self.assertFalse(nyaa.matches_episode('Show S02E013 1080p', 3))
         self.assertTrue(nyaa.is_batch_title('Show Complete 01-24'))
+        self.assertTrue(nyaa.is_batch_title(
+            'Monster S01 MULTi 480p NF WEB-DL AAC2.0 x264-Tsundere-Raws (READNFO, Multi Subs)'
+        ))
+        self.assertTrue(nyaa.is_batch_title('Monster.2004.S01.1080p.BluRay.DUAL.FLAC.2.0.x264-Kitsune'))
+        self.assertTrue(nyaa.is_batch_title('Pokemon Horizons The Series S01E124-E136 1080p NF WEB-DL'))
+        self.assertTrue(nyaa.is_batch_title('Show S01-S02 1080p'))
+        self.assertFalse(nyaa.is_batch_title('Show S01E01 1080p'))
+        self.assertFalse(nyaa.is_batch_title('Show S01 E01 1080p'))
+        self.assertFalse(nyaa.is_batch_title('Show S01 - 01 [1080p]'))
+        self.assertFalse(nyaa.is_batch_title('Show S01 05 [1080p]'))
+
+    def test_parse_view_url(self):
+        self.assertEqual(nyaa.parse_view_url('https://nyaa.si/view/2126205'), 'https://nyaa.si/view/2126205')
+        self.assertEqual(nyaa.parse_view_url('http://www.nyaa.si/view/2126205/#comments'), 'https://nyaa.si/view/2126205')
+        self.assertEqual(nyaa.parse_view_url('  nyaa.si/view/2126205?tab=files  '), 'https://nyaa.si/view/2126205')
+        self.assertEqual(nyaa.parse_view_url('https://nyaa.si/download/2126205.torrent'), 'https://nyaa.si/view/2126205')
+        self.assertIsNone(nyaa.parse_view_url('Monster S01'))
+        self.assertIsNone(nyaa.parse_view_url('https://nyaa.si/?q=Monster'))
+        self.assertIsNone(nyaa.parse_view_url('https://example.com/view/2126205'))
+        self.assertIsNone(nyaa.parse_view_url('https://nyaa.si/view/not-a-number'))
+
+    def test_fetch_view_parses_torrent_page(self):
+        html = '''
+        <div class="panel panel-default">
+            <div class="panel-heading">
+                <h3 class="panel-title">
+                    Monster S01 &amp; Extras [Tsundere-Raws]
+                </h3>
+            </div>
+            <div class="panel-body">
+                <div class="row">
+                    <div class="col-md-1">Category:</div>
+                    <div class="col-md-5"><a href="/?c=1_2">English-translated</a></div>
+                    <div class="col-md-1">Date:</div>
+                    <div class="col-md-5">2026-06-28 04:53 UTC</div>
+                </div>
+                <div class="row">
+                    <div class="col-md-1">Submitter:</div>
+                    <div class="col-md-5">Tsundere-Raws</div>
+                    <div class="col-md-1">Seeders:</div>
+                    <div class="col-md-5"><span style="color: green;">29</span></div>
+                </div>
+                <div class="row">
+                    <div class="col-md-1">Information:</div>
+                    <div class="col-md-5">No info</div>
+                    <div class="col-md-1">Leechers:</div>
+                    <div class="col-md-5"><span style="color: red;">0</span></div>
+                </div>
+                <div class="row">
+                    <div class="col-md-1">File size:</div>
+                    <div class="col-md-5">19.2 GiB</div>
+                    <div class="col-md-1">Completed:</div>
+                    <div class="col-md-5">667</div>
+                </div>
+            </div>
+            <div class="panel-footer clearfix">
+                <a href="/download/2126205.torrent">Download</a>
+                <a href="magnet:?xt=urn:btih:abc123&amp;dn=Monster">Magnet</a>
+            </div>
+        </div>
+        <div class="panel panel-default">
+            <div class="panel-heading"><h3 class="panel-title">File list</h3></div>
+        </div>'''
+        with patch.object(nyaa, '_fetch_html', return_value=html) as fetch_mock:
+            row = nyaa.fetch_view('https://nyaa.si/view/2126205#comments')
+        fetch_mock.assert_called_once_with('https://nyaa.si/view/2126205')
+        self.assertEqual(row, {
+            'title': 'Monster S01 & Extras [Tsundere-Raws]',
+            'magnet': 'magnet:?xt=urn:btih:abc123&dn=Monster',
+            'seeders': '29',
+            'leechers': '0',
+            'downloads': '667',
+            'size': '19.2 GiB',
+            'date': '2026-06-28 04:53 UTC',
+        })
+
+    def test_fetch_view_rejects_incomplete_or_invalid_pages(self):
+        with self.assertRaises(ValueError):
+            nyaa.fetch_view('https://example.com/view/123')
+        with patch.object(nyaa, '_fetch_html', return_value='<html><body>Not found</body></html>'):
+            with self.assertRaises(ValueError):
+                nyaa.fetch_view('https://nyaa.si/view/2126205')
 
     def test_trusted_group_detection_and_sorting(self):
         self.assertTrue(nyaa.is_trusted_group('[Erai-raws] Jujutsu Kaisen - 01 [1080p]'))
