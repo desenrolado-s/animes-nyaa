@@ -1,0 +1,5 @@
+/* Global tokens and shared utility classes loaded before screen stylesheets. */
+
+.muted {
+  color: alpha(currentColor, 0.65);
+}

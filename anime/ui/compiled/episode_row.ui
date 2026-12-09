@@ -9,12 +9,16 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
   <object class="AdwActionRow" id="row">
     <property name="use-markup">false</property>
     <property name="activatable">true</property>
+    <style>
+      <class name="episode-row"/>
+    </style>
     <child type="prefix">
       <object class="GtkLabel" id="number_badge">
         <property name="width-request">28</property>
         <style>
           <class name="numeric"/>
           <class name="heading"/>
+          <class name="episode-number-badge"/>
         </style>
       </object>
     </child>
@@ -33,6 +37,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <property name="visible">false</property>
         <style>
           <class name="success"/>
+          <class name="episode-watched-badge"/>
         </style>
       </object>
     </child>

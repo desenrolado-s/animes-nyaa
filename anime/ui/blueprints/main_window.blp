@@ -9,10 +9,18 @@ Adw.ApplicationWindow window {
   content: Adw.ToolbarView {
     [top]
     Adw.HeaderBar {
+      styles [
+        "main-header",
+      ]
+
       [start]
       Gtk.ToggleButton sidebar_toggle {
         active: true;
         tooltip-text: _("Mostrar ou ocultar a barra lateral");
+
+        styles [
+          "sidebar-toggle-button",
+        ]
 
         child: Gtk.Image {
           icon-name: "sidebar-show-symbolic";
@@ -25,12 +33,20 @@ Adw.ApplicationWindow window {
         width-chars: 24;
         max-width-chars: 32;
         search-delay: 350;
+
+        styles [
+          "main-header-search",
+        ]
       }
 
       [end]
       Gtk.Button settings_button {
         icon-name: "emblem-system-symbolic";
         tooltip-text: _("Configurações");
+
+        styles [
+          "settings-button",
+        ]
       }
     }
 
@@ -67,6 +83,7 @@ Adw.ApplicationWindow window {
 
               styles [
                 "sidebar",
+                "main-sidebar",
               ]
 
               Gtk.Label {
@@ -77,6 +94,7 @@ Adw.ApplicationWindow window {
 
                 styles [
                   "caption-heading",
+                  "sidebar-section-title",
                 ]
               }
 
@@ -84,6 +102,10 @@ Adw.ApplicationWindow window {
                 has-frame: false;
                 hexpand: true;
                 halign: fill;
+
+                styles [
+                  "sidebar-nav-button",
+                ]
 
                 child: Gtk.Box {
                   spacing: 10;
@@ -108,6 +130,10 @@ Adw.ApplicationWindow window {
                 hexpand: true;
                 halign: fill;
 
+                styles [
+                  "sidebar-nav-button",
+                ]
+
                 child: Gtk.Box {
                   spacing: 10;
                   margin-start: 6;
@@ -130,6 +156,10 @@ Adw.ApplicationWindow window {
                 has-frame: false;
                 hexpand: true;
                 halign: fill;
+
+                styles [
+                  "sidebar-nav-button",
+                ]
 
                 child: Gtk.Box {
                   spacing: 10;
@@ -158,11 +188,16 @@ Adw.ApplicationWindow window {
 
                 styles [
                   "caption-heading",
+                  "sidebar-section-title",
                 ]
               }
 
               Gtk.DropDown category {
                 hexpand: true;
+
+                styles [
+                  "sidebar-category-dropdown",
+                ]
 
                 model: Gtk.StringList {
                   strings [
@@ -206,6 +241,7 @@ Adw.ApplicationWindow window {
 
             styles [
               "card",
+              "toast-card",
             ]
 
             Gtk.Box notice_content {
@@ -215,6 +251,10 @@ Adw.ApplicationWindow window {
               margin-bottom: 12;
               margin-start: 12;
               margin-end: 12;
+
+              styles [
+                "toast-content",
+              ]
 
               Gtk.Image {
                 icon-name: "dialog-information-symbolic";
@@ -235,6 +275,7 @@ Adw.ApplicationWindow window {
 
                 styles [
                   "flat",
+                  "toast-dismiss-button",
                 ]
               }
             }
@@ -257,6 +298,7 @@ Adw.ApplicationWindow window {
 
             styles [
               "card",
+              "playback-card",
             ]
 
             Gtk.Box playback_content {
@@ -266,6 +308,10 @@ Adw.ApplicationWindow window {
               margin-bottom: 12;
               margin-start: 16;
               margin-end: 16;
+
+              styles [
+                "playback-content",
+              ]
 
               Gtk.Spinner playback_spinner {
                 width-request: 24;
@@ -311,6 +357,7 @@ Adw.ApplicationWindow window {
 
                 styles [
                   "flat",
+                  "playback-cancel-button",
                 ]
               }
             }

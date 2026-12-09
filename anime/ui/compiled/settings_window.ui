@@ -11,10 +11,16 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
     <property name="title" translatable="yes">Configurações</property>
     <property name="default-width">700</property>
     <property name="default-height">620</property>
+    <style>
+      <class name="settings-window"/>
+    </style>
     <child>
       <object class="AdwPreferencesPage" id="general_page">
         <property name="title" translatable="yes">Geral</property>
         <property name="icon-name">preferences-system-symbolic</property>
+        <style>
+          <class name="settings-general-page"/>
+        </style>
         <child>
           <object class="AdwPreferencesGroup" id="language_group">
             <property name="title" translatable="yes">Idioma</property>

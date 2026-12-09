@@ -1,6 +1,10 @@
 using Gtk 4.0;
 
 Gtk.Popover popover {
+  styles [
+    "episode-context-menu",
+  ]
+
   child: Gtk.Box menu_box {
     orientation: vertical;
     spacing: 2;

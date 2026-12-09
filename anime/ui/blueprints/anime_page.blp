@@ -28,6 +28,10 @@ Gtk.Box anime_page {
       policy: wide;
       hexpand: true;
       halign: center;
+
+      styles [
+        "anime-switcher",
+      ]
     }
   }
 
@@ -57,6 +61,7 @@ Gtk.Box anime_page {
 
         styles [
           "card",
+          "anime-overview-card",
         ]
 
         Gtk.Picture anime_poster {
@@ -72,6 +77,7 @@ Gtk.Box anime_page {
 
           styles [
             "card",
+            "anime-poster",
           ]
         }
 
@@ -92,6 +98,7 @@ Gtk.Box anime_page {
 
             styles [
               "title-1",
+              "anime-overview-title",
             ]
           }
 
@@ -103,6 +110,7 @@ Gtk.Box anime_page {
 
             styles [
               "dim-label",
+              "anime-metadata",
             ]
           }
 
@@ -114,11 +122,16 @@ Gtk.Box anime_page {
 
             styles [
               "dim-label",
+              "anime-genres",
             ]
           }
 
           Gtk.Button my_list_button {
             label: _("＋ Minha lista");
+
+            styles [
+              "anime-my-list-button",
+            ]
           }
 
           Gtk.Label {
@@ -138,6 +151,7 @@ Gtk.Box anime_page {
 
             styles [
               "dim-label",
+              "anime-mal-status",
             ]
           }
 
@@ -163,6 +177,10 @@ Gtk.Box anime_page {
             wrap: true;
             lines: 4;
             ellipsize: end;
+
+            styles [
+              "anime-summary",
+            ]
           }
         }
       };
@@ -190,6 +208,10 @@ Gtk.Box anime_page {
               margin-bottom: 12;
               margin-start: 14;
               margin-end: 14;
+
+              styles [
+                "episode-panel",
+              ]
 
               Gtk.Box heading {
                 spacing: 8;
@@ -222,6 +244,10 @@ Gtk.Box anime_page {
                 placeholder-text: _("Filtrar episódios…");
                 search-delay: 120;
                 margin-bottom: 4;
+
+                styles [
+                  "episode-search",
+                ]
               }
 
               Gtk.Stack episode_content {
@@ -242,6 +268,7 @@ Gtk.Box anime_page {
 
                       styles [
                         "boxed-list",
+                        "episode-list",
                       ]
 
                       [placeholder]
@@ -298,12 +325,17 @@ Gtk.Box anime_page {
               margin-start: 14;
               margin-end: 14;
 
+              styles [
+                "batch-catalog-page",
+              ]
+
               Gtk.Box batch_search_card {
                 orientation: vertical;
                 margin-bottom: 6;
 
                 styles [
                   "card",
+                  "batch-search-card",
                 ]
 
                 Gtk.Box batch_search_inner {
@@ -425,6 +457,7 @@ Gtk.Box anime_page {
 
                   styles [
                     "boxed-list",
+                    "batch-list",
                   ]
 
                   [placeholder]
@@ -448,6 +481,10 @@ Gtk.Box anime_page {
               margin-bottom: 12;
               margin-start: 14;
               margin-end: 14;
+
+              styles [
+                "batch-episodes-page",
+              ]
 
               Gtk.Box batch_nav {
                 spacing: 8;
@@ -504,6 +541,7 @@ Gtk.Box anime_page {
 
                   styles [
                     "boxed-list",
+                    "batch-episode-list",
                   ]
 
                   [placeholder]

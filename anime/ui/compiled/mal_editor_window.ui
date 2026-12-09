@@ -11,6 +11,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
     <property name="modal">true</property>
     <property name="default-width">420</property>
     <property name="default-height">460</property>
+    <style>
+      <class name="mal-editor-window"/>
+    </style>
     <property name="child">
       <object class="GtkBox" id="editor_box">
         <property name="orientation">1</property>
@@ -19,6 +22,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <property name="margin-bottom">20</property>
         <property name="margin-start">20</property>
         <property name="margin-end">20</property>
+        <style>
+          <class name="mal-editor-box"/>
+        </style>
         <child>
           <object class="GtkLabel">
             <property name="label" translatable="yes">Situação</property>
@@ -110,6 +116,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
           <object class="GtkBox" id="dates_row">
             <property name="spacing">12</property>
             <property name="homogeneous">true</property>
+            <style>
+              <class name="mal-editor-dates"/>
+            </style>
             <child>
               <object class="GtkBox" id="start_box">
                 <property name="orientation">1</property>
@@ -160,6 +169,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <property name="label" translatable="yes">Salvar no MyAnimeList</property>
             <style>
               <class name="suggested-action"/>
+              <class name="mal-editor-save-button"/>
             </style>
           </object>
         </child>

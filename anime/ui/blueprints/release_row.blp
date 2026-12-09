@@ -5,6 +5,10 @@ Adw.ActionRow row {
   use-markup: false;
   activatable: true;
 
+  styles [
+    "release-row",
+  ]
+
   [prefix]
   Gtk.Image source_icon {
     icon-name: "package-x-generic-symbolic";
@@ -15,6 +19,7 @@ Adw.ActionRow row {
     styles [
       "success",
       "numeric",
+      "release-seeders",
     ]
   }
 
@@ -22,6 +27,7 @@ Adw.ActionRow row {
   Gtk.Label leechers_label {
     styles [
       "dim-label",
+      "release-leechers",
     ]
   }
 

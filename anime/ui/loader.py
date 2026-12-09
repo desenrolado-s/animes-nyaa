@@ -1,4 +1,4 @@
-"""Load compiled Blueprint (.ui) templates with runtime i18n translation.
+"""Load compiled Blueprint (.ui) templates and modular CSS stylesheets.
 
 When running from source and ``blueprint-compiler`` is available, templates
 whose ``.blp`` source is newer than the compiled ``.ui`` file are compiled
@@ -6,22 +6,28 @@ automatically so developers can edit ``.blp`` files without a manual build
 step. Packaged builds (PyInstaller / AppImage) and environments without
 ``blueprint-compiler`` load the precompiled ``.ui`` files directly.
 """
+import logging
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 from typing import TYPE_CHECKING
+from weakref import WeakKeyDictionary
 import xml.etree.ElementTree as ET
 
 if TYPE_CHECKING:
-    from gi.repository import Gtk
+    from gi.repository import Gdk, Gtk
 
 from ..storage import settings
 from .i18n import tr
 
-_COMPILED_DIR = Path(__file__).resolve().parent / 'compiled'
-_BLUEPRINT_DIR = Path(__file__).resolve().parent / 'blueprints'
+_LOGGER = logging.getLogger(__name__)
+_UI_DIR = Path(__file__).resolve().parent
+_COMPILED_DIR = _UI_DIR / 'compiled'
+_BLUEPRINT_DIR = _UI_DIR / 'blueprints'
+_STYLES_DIR = _UI_DIR / 'styles'
 _TEMPLATE_CACHE: dict[tuple[str, str], str] = {}
+_DISPLAY_CSS_PROVIDERS: WeakKeyDictionary = WeakKeyDictionary()
 
 
 def compiled_ui_path(name: str) -> Path:
@@ -37,6 +43,74 @@ def blueprint_dir() -> Path:
 def blueprint_path(name: str) -> Path:
     """Return the path to a source .blp Blueprint template."""
     return _BLUEPRINT_DIR / f'{name}.blp'
+
+
+def styles_dir() -> Path:
+    """Return the directory containing modular CSS stylesheets."""
+    return _STYLES_DIR
+
+
+def list_css_files() -> list[Path]:
+    """Return all CSS files ordered with base.css first, then alphabetically."""
+    directory = styles_dir()
+    if not directory.is_dir():
+        return []
+    files = sorted(directory.glob('*.css'), key=lambda path: path.name)
+    base = directory / 'base.css'
+    if base in files:
+        files.remove(base)
+        files.insert(0, base)
+    return files
+
+
+def _on_css_parsing_error(_provider, section, error):
+    file_obj = section.get_file()
+    source = file_obj.get_path() if file_obj else '<inline>'
+    location = section.get_start_location()
+    _LOGGER.warning(
+        'CSS parse error in %s:%s:%s: %s',
+        source,
+        location.lines + 1,
+        location.chars + 1,
+        error.message,
+    )
+
+
+def load_styles(display: 'Gdk.Display | None', *, force_reload: bool = False) -> list[Path]:
+    """Load all modular CSS stylesheets for ``display`` idempotently."""
+    if display is None:
+        return []
+
+    import gi
+    gi.require_version('Gtk', '4.0')
+    from gi.repository import Gtk
+
+    providers = _DISPLAY_CSS_PROVIDERS.get(display)
+    if providers is None:
+        providers = {}
+        _DISPLAY_CSS_PROVIDERS[display] = providers
+
+    loaded: list[Path] = []
+    for css_path in list_css_files():
+        provider = providers.get(css_path)
+        if provider is None:
+            provider = Gtk.CssProvider()
+            provider.connect('parsing-error', _on_css_parsing_error)
+            provider.load_from_path(str(css_path))
+            Gtk.StyleContext.add_provider_for_display(
+                display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION,
+            )
+            providers[css_path] = provider
+            loaded.append(css_path)
+        elif force_reload:
+            provider.load_from_path(str(css_path))
+            loaded.append(css_path)
+    return loaded
+
+
+def reload_styles(display: 'Gdk.Display | None') -> list[Path]:
+    """Reload all modular CSS stylesheets on ``display``."""
+    return load_styles(display, force_reload=True)
 
 
 def _load_raw_ui_xml(name: str) -> str:

@@ -33,6 +33,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <property name="policy">1</property>
             <property name="hexpand">true</property>
             <property name="halign">3</property>
+            <style>
+              <class name="anime-switcher"/>
+            </style>
           </object>
         </child>
       </object>
@@ -63,6 +66,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                 <property name="margin-end">8</property>
                 <style>
                   <class name="card"/>
+                  <class name="anime-overview-card"/>
                 </style>
                 <child>
                   <object class="GtkPicture" id="anime_poster">
@@ -77,6 +81,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                     <property name="margin-end">16</property>
                     <style>
                       <class name="card"/>
+                      <class name="anime-poster"/>
                     </style>
                   </object>
                 </child>
@@ -97,6 +102,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                         <property name="max-width-chars">30</property>
                         <style>
                           <class name="title-1"/>
+                          <class name="anime-overview-title"/>
                         </style>
                       </object>
                     </child>
@@ -108,6 +114,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                         <property name="justify">2</property>
                         <style>
                           <class name="dim-label"/>
+                          <class name="anime-metadata"/>
                         </style>
                       </object>
                     </child>
@@ -119,12 +126,16 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                         <property name="justify">2</property>
                         <style>
                           <class name="dim-label"/>
+                          <class name="anime-genres"/>
                         </style>
                       </object>
                     </child>
                     <child>
                       <object class="GtkButton" id="my_list_button">
                         <property name="label" translatable="yes">＋ Minha lista</property>
+                        <style>
+                          <class name="anime-my-list-button"/>
+                        </style>
                       </object>
                     </child>
                     <child>
@@ -144,6 +155,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                         <property name="wrap">true</property>
                         <style>
                           <class name="dim-label"/>
+                          <class name="anime-mal-status"/>
                         </style>
                       </object>
                     </child>
@@ -172,6 +184,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                         <property name="wrap">true</property>
                         <property name="lines">4</property>
                         <property name="ellipsize">3</property>
+                        <style>
+                          <class name="anime-summary"/>
+                        </style>
                       </object>
                     </child>
                   </object>
@@ -203,6 +218,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                             <property name="margin-bottom">12</property>
                             <property name="margin-start">14</property>
                             <property name="margin-end">14</property>
+                            <style>
+                              <class name="episode-panel"/>
+                            </style>
                             <child>
                               <object class="GtkBox" id="heading">
                                 <property name="spacing">8</property>
@@ -236,6 +254,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="placeholder-text" translatable="yes">Filtrar episódios…</property>
                                 <property name="search-delay">120</property>
                                 <property name="margin-bottom">4</property>
+                                <style>
+                                  <class name="episode-search"/>
+                                </style>
                               </object>
                             </child>
                             <child>
@@ -256,6 +277,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                             <property name="vexpand">true</property>
                                             <style>
                                               <class name="boxed-list"/>
+                                              <class name="episode-list"/>
                                             </style>
                                             <child type="placeholder">
                                               <object class="GtkLabel">
@@ -321,12 +343,16 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                             <property name="margin-bottom">12</property>
                             <property name="margin-start">14</property>
                             <property name="margin-end">14</property>
+                            <style>
+                              <class name="batch-catalog-page"/>
+                            </style>
                             <child>
                               <object class="GtkBox" id="batch_search_card">
                                 <property name="orientation">1</property>
                                 <property name="margin-bottom">6</property>
                                 <style>
                                   <class name="card"/>
+                                  <class name="batch-search-card"/>
                                 </style>
                                 <child>
                                   <object class="GtkBox" id="batch_search_inner">
@@ -458,6 +484,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                     <property name="selection-mode">1</property>
                                     <style>
                                       <class name="boxed-list"/>
+                                      <class name="batch-list"/>
                                     </style>
                                     <child type="placeholder">
                                       <object class="AdwStatusPage">
@@ -485,6 +512,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                             <property name="margin-bottom">12</property>
                             <property name="margin-start">14</property>
                             <property name="margin-end">14</property>
+                            <style>
+                              <class name="batch-episodes-page"/>
+                            </style>
                             <child>
                               <object class="GtkBox" id="batch_nav">
                                 <property name="spacing">8</property>
@@ -542,6 +572,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                     <property name="vexpand">true</property>
                                     <style>
                                       <class name="boxed-list"/>
+                                      <class name="batch-episode-list"/>
                                     </style>
                                     <child type="placeholder">
                                       <object class="GtkLabel">

@@ -9,6 +9,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
   <object class="AdwActionRow" id="row">
     <property name="use-markup">false</property>
     <property name="activatable">true</property>
+    <style>
+      <class name="batch-episode-row"/>
+    </style>
     <child type="prefix">
       <object class="GtkLabel" id="number_badge">
         <property name="width-request">28</property>

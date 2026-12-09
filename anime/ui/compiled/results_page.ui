@@ -13,6 +13,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
     <property name="margin-bottom">12</property>
     <property name="margin-start">14</property>
     <property name="margin-end">14</property>
+    <style>
+      <class name="results-page"/>
+    </style>
     <child>
       <object class="GtkBox" id="nav">
         <property name="spacing">8</property>
@@ -47,6 +50,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <property name="margin-bottom">6</property>
         <style>
           <class name="card"/>
+          <class name="results-search-card"/>
         </style>
         <child>
           <object class="GtkBox" id="search_inner">
@@ -188,6 +192,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <property name="selection-mode">1</property>
             <style>
               <class name="boxed-list"/>
+              <class name="release-list"/>
             </style>
             <child type="placeholder">
               <object class="AdwStatusPage">
@@ -203,6 +208,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
     <child>
       <object class="GtkBox" id="actions">
         <property name="spacing">10</property>
+        <style>
+          <class name="results-actions"/>
+        </style>
         <child>
           <object class="GtkButton" id="play_selected_button">
             <property name="label" translatable="yes">▶  Assistir selecionado</property>

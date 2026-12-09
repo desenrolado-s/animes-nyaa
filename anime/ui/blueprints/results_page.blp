@@ -9,6 +9,10 @@ Gtk.Box results_page {
   margin-start: 14;
   margin-end: 14;
 
+  styles [
+    "results-page",
+  ]
+
   Gtk.Box nav {
     spacing: 8;
     valign: center;
@@ -42,6 +46,7 @@ Gtk.Box results_page {
 
     styles [
       "card",
+      "results-search-card",
     ]
 
     Gtk.Box search_inner {
@@ -173,6 +178,7 @@ Gtk.Box results_page {
 
       styles [
         "boxed-list",
+        "release-list",
       ]
 
       [placeholder]
@@ -186,6 +192,10 @@ Gtk.Box results_page {
 
   Gtk.Box actions {
     spacing: 10;
+
+    styles [
+      "results-actions",
+    ]
 
     Gtk.Button play_selected_button {
       label: _("▶  Assistir selecionado");

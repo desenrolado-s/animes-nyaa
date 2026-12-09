@@ -19,7 +19,7 @@ from .ui.detail_ui import DetailUI
 from .ui.history_ui import HistoryUI
 from .ui.i18n import tr
 from .ui.library_ui import LibraryUI
-from .ui.loader import bind_widgets, clear_template_cache, load_ui
+from .ui.loader import bind_widgets, clear_template_cache, load_styles, load_ui
 from .ui.mal_ui import MalUI
 from .ui.results_ui import ResultsUI
 
@@ -92,6 +92,7 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         display = Gdk.Display.get_default()
         if display is not None:
             self._configure_bundled_icon_fallback(display)
+            load_styles(display)
             if self.smoke:
                 self.smoke_error = self._bundled_icon_smoke_error()
                 if self.smoke_error:

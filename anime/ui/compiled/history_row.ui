@@ -8,6 +8,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
   <requires lib="gtk" version="4.0"/>
   <object class="AdwActionRow" id="row">
     <property name="use-markup">false</property>
+    <style>
+      <class name="history-row"/>
+    </style>
     <child type="prefix">
       <object class="GtkImage">
         <property name="icon-name">media-playback-start-symbolic</property>

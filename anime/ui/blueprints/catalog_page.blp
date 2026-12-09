@@ -4,10 +4,18 @@ Gtk.Box catalog_page {
   orientation: vertical;
   spacing: 10;
 
+  styles [
+    "catalog-page",
+  ]
+
   Gtk.Label catalog_heading {
     label: _("Em alta no AniList");
     xalign: 0;
     wrap: true;
+
+    styles [
+      "catalog-heading",
+    ]
   }
 
   Gtk.Overlay {
@@ -26,6 +34,10 @@ Gtk.Box catalog_page {
         vexpand: true;
         activate-on-single-click: true;
         margin-bottom: 64;
+
+        styles [
+          "catalog-grid",
+        ]
       };
     };
 
@@ -40,6 +52,7 @@ Gtk.Box catalog_page {
 
       styles [
         "suggested-action",
+        "catalog-more-button",
       ]
     }
 
@@ -54,6 +67,7 @@ Gtk.Box catalog_page {
 
       styles [
         "card",
+        "catalog-more-loading",
       ]
 
       Gtk.Spinner more_spinner {

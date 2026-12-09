@@ -9,6 +9,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
   <object class="AdwPreferencesGroup" id="mal_group">
     <property name="title">MyAnimeList</property>
     <property name="description" translatable="yes">Acompanhe apenas os animes que você escolher.</property>
+    <style>
+      <class name="mal-settings-group"/>
+    </style>
     <child>
       <object class="AdwActionRow">
         <property name="title" translatable="yes">ID do cliente MyAnimeList</property>

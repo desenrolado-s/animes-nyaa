@@ -9,11 +9,17 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
   <object class="GtkBox" id="catalog_page">
     <property name="orientation">1</property>
     <property name="spacing">10</property>
+    <style>
+      <class name="catalog-page"/>
+    </style>
     <child>
       <object class="GtkLabel" id="catalog_heading">
         <property name="label" translatable="yes">Em alta no AniList</property>
         <property name="xalign">0</property>
         <property name="wrap">true</property>
+        <style>
+          <class name="catalog-heading"/>
+        </style>
       </object>
     </child>
     <child>
@@ -34,6 +40,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                 <property name="vexpand">true</property>
                 <property name="activate-on-single-click">true</property>
                 <property name="margin-bottom">64</property>
+                <style>
+                  <class name="catalog-grid"/>
+                </style>
               </object>
             </property>
           </object>
@@ -48,6 +57,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <property name="visible">false</property>
             <style>
               <class name="suggested-action"/>
+              <class name="catalog-more-button"/>
             </style>
           </object>
         </child>
@@ -61,6 +71,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <property name="visible">false</property>
             <style>
               <class name="card"/>
+              <class name="catalog-more-loading"/>
             </style>
             <child>
               <object class="GtkSpinner" id="more_spinner">

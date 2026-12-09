@@ -7,6 +7,7 @@ Gtk.Button card_button {
 
   styles [
     "flat",
+    "catalog-card-button",
   ]
 
   child: Gtk.Box card_box {
@@ -15,6 +16,7 @@ Gtk.Button card_button {
 
     styles [
       "card",
+      "catalog-card",
     ]
 
     Gtk.Picture cover_picture {
@@ -24,6 +26,10 @@ Gtk.Button card_button {
       can-shrink: true;
       halign: center;
       visible: false;
+
+      styles [
+        "catalog-cover",
+      ]
     }
 
     Gtk.Label cover_placeholder {
@@ -37,6 +43,7 @@ Gtk.Button card_button {
 
       styles [
         "muted",
+        "catalog-cover-placeholder",
       ]
     }
 
@@ -51,6 +58,7 @@ Gtk.Button card_button {
 
       styles [
         "heading",
+        "catalog-card-title",
       ]
     }
 
@@ -62,6 +70,7 @@ Gtk.Button card_button {
 
       styles [
         "muted",
+        "catalog-card-detail",
       ]
     }
   };

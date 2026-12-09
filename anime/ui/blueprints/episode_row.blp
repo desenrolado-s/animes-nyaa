@@ -5,6 +5,10 @@ Adw.ActionRow row {
   use-markup: false;
   activatable: true;
 
+  styles [
+    "episode-row",
+  ]
+
   [prefix]
   Gtk.Label number_badge {
     width-request: 28;
@@ -12,6 +16,7 @@ Adw.ActionRow row {
     styles [
       "numeric",
       "heading",
+      "episode-number-badge",
     ]
   }
 
@@ -32,6 +37,7 @@ Adw.ActionRow row {
 
     styles [
       "success",
+      "episode-watched-badge",
     ]
   }
 }

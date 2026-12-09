@@ -14,10 +14,16 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
       <object class="AdwToolbarView">
         <child type="top">
           <object class="AdwHeaderBar">
+            <style>
+              <class name="main-header"/>
+            </style>
             <child type="start">
               <object class="GtkToggleButton" id="sidebar_toggle">
                 <property name="active">true</property>
                 <property name="tooltip-text" translatable="yes">Mostrar ou ocultar a barra lateral</property>
+                <style>
+                  <class name="sidebar-toggle-button"/>
+                </style>
                 <property name="child">
                   <object class="GtkImage">
                     <property name="icon-name">sidebar-show-symbolic</property>
@@ -31,12 +37,18 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                 <property name="width-chars">24</property>
                 <property name="max-width-chars">32</property>
                 <property name="search-delay">350</property>
+                <style>
+                  <class name="main-header-search"/>
+                </style>
               </object>
             </child>
             <child type="end">
               <object class="GtkButton" id="settings_button">
                 <property name="icon-name">emblem-system-symbolic</property>
                 <property name="tooltip-text" translatable="yes">Configurações</property>
+                <style>
+                  <class name="settings-button"/>
+                </style>
               </object>
             </child>
           </object>
@@ -75,6 +87,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                             <property name="margin-end">4</property>
                             <style>
                               <class name="sidebar"/>
+                              <class name="main-sidebar"/>
                             </style>
                             <child>
                               <object class="GtkLabel">
@@ -84,6 +97,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="margin-start">8</property>
                                 <style>
                                   <class name="caption-heading"/>
+                                  <class name="sidebar-section-title"/>
                                 </style>
                               </object>
                             </child>
@@ -92,6 +106,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="has-frame">false</property>
                                 <property name="hexpand">true</property>
                                 <property name="halign">0</property>
+                                <style>
+                                  <class name="sidebar-nav-button"/>
+                                </style>
                                 <property name="child">
                                   <object class="GtkBox">
                                     <property name="spacing">10</property>
@@ -119,6 +136,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="has-frame">false</property>
                                 <property name="hexpand">true</property>
                                 <property name="halign">0</property>
+                                <style>
+                                  <class name="sidebar-nav-button"/>
+                                </style>
                                 <property name="child">
                                   <object class="GtkBox">
                                     <property name="spacing">10</property>
@@ -146,6 +166,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="has-frame">false</property>
                                 <property name="hexpand">true</property>
                                 <property name="halign">0</property>
+                                <style>
+                                  <class name="sidebar-nav-button"/>
+                                </style>
                                 <property name="child">
                                   <object class="GtkBox">
                                     <property name="spacing">10</property>
@@ -177,12 +200,16 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="margin-top">18</property>
                                 <style>
                                   <class name="caption-heading"/>
+                                  <class name="sidebar-section-title"/>
                                 </style>
                               </object>
                             </child>
                             <child>
                               <object class="GtkDropDown" id="category">
                                 <property name="hexpand">true</property>
+                                <style>
+                                  <class name="sidebar-category-dropdown"/>
+                                </style>
                                 <property name="model">
                                   <object class="GtkStringList">
                                     <items>
@@ -231,6 +258,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                         <property name="width-request">440</property>
                         <style>
                           <class name="card"/>
+                          <class name="toast-card"/>
                         </style>
                         <child>
                           <object class="GtkBox" id="notice_content">
@@ -240,6 +268,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                             <property name="margin-bottom">12</property>
                             <property name="margin-start">12</property>
                             <property name="margin-end">12</property>
+                            <style>
+                              <class name="toast-content"/>
+                            </style>
                             <child>
                               <object class="GtkImage">
                                 <property name="icon-name">dialog-information-symbolic</property>
@@ -261,6 +292,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="tooltip-text" translatable="yes">Fechar aviso</property>
                                 <style>
                                   <class name="flat"/>
+                                  <class name="toast-dismiss-button"/>
                                 </style>
                               </object>
                             </child>
@@ -285,6 +317,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                         <property name="width-request">520</property>
                         <style>
                           <class name="card"/>
+                          <class name="playback-card"/>
                         </style>
                         <child>
                           <object class="GtkBox" id="playback_content">
@@ -294,6 +327,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                             <property name="margin-bottom">12</property>
                             <property name="margin-start">16</property>
                             <property name="margin-end">16</property>
+                            <style>
+                              <class name="playback-content"/>
+                            </style>
                             <child>
                               <object class="GtkSpinner" id="playback_spinner">
                                 <property name="width-request">24</property>
@@ -340,6 +376,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="valign">3</property>
                                 <style>
                                   <class name="flat"/>
+                                  <class name="playback-cancel-button"/>
                                 </style>
                               </object>
                             </child>

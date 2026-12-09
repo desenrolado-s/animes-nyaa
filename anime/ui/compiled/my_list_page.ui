@@ -9,6 +9,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
   <object class="GtkBox" id="my_list_page">
     <property name="orientation">1</property>
     <property name="spacing">14</property>
+    <style>
+      <class name="my-list-page"/>
+    </style>
     <child>
       <object class="GtkBox" id="heading">
         <property name="spacing">10</property>

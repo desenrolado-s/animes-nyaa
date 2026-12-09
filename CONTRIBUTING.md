@@ -79,6 +79,7 @@ All GTK 4 / Libadwaita layouts live in [anime/ui/blueprints/](anime/ui/blueprint
   ```
 - **Translations:** Mark user-facing strings in `.blp` with `_("...")`. The template loader translates them at runtime via `anime/ui/i18n.py`.
 - **Naming convention:** Widget IDs in `.blp` match the Python attributes bound via `bind_widgets(...)` in `anime/application.py` and `anime/ui/*.py`.
+- **Modular CSS (`anime/ui/styles/`):** Stylesheets are split per screen, subview, and dialog (`base.css` loads first, followed by `anime_overview.css`, `batches.css`, `catalog.css`, `catalog_card.css`, `episodes.css`, `header.css`, `history.css`, `library.css`, `mal_editor.css`, `overlays.css`, `results.css`, `settings.css`, and `sidebar.css`). Add semantic classes via `styles [...]` in `.blp` alongside existing Libadwaita classes and edit only the matching `.css` file.
 
 ---
 

@@ -6,6 +6,10 @@ Gtk.Window mal_editor_window {
   default-width: 420;
   default-height: 460;
 
+  styles [
+    "mal-editor-window",
+  ]
+
   child: Gtk.Box editor_box {
     orientation: vertical;
     spacing: 12;
@@ -13,6 +17,10 @@ Gtk.Window mal_editor_window {
     margin-bottom: 20;
     margin-start: 20;
     margin-end: 20;
+
+    styles [
+      "mal-editor-box",
+    ]
 
     Gtk.Label {
       label: _("Situação");
@@ -86,6 +94,10 @@ Gtk.Window mal_editor_window {
       spacing: 12;
       homogeneous: true;
 
+      styles [
+        "mal-editor-dates",
+      ]
+
       Gtk.Box start_box {
         orientation: vertical;
         spacing: 6;
@@ -128,6 +140,7 @@ Gtk.Window mal_editor_window {
 
       styles [
         "suggested-action",
+        "mal-editor-save-button",
       ]
     }
   };

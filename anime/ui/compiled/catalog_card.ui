@@ -12,6 +12,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
     <property name="has-frame">false</property>
     <style>
       <class name="flat"/>
+      <class name="catalog-card-button"/>
     </style>
     <property name="child">
       <object class="GtkBox" id="card_box">
@@ -19,6 +20,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <property name="spacing">7</property>
         <style>
           <class name="card"/>
+          <class name="catalog-card"/>
         </style>
         <child>
           <object class="GtkPicture" id="cover_picture">
@@ -28,6 +30,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <property name="can-shrink">true</property>
             <property name="halign">3</property>
             <property name="visible">false</property>
+            <style>
+              <class name="catalog-cover"/>
+            </style>
           </object>
         </child>
         <child>
@@ -41,6 +46,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <property name="justify">2</property>
             <style>
               <class name="muted"/>
+              <class name="catalog-cover-placeholder"/>
             </style>
           </object>
         </child>
@@ -55,6 +61,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <property name="justify">2</property>
             <style>
               <class name="heading"/>
+              <class name="catalog-card-title"/>
             </style>
           </object>
         </child>
@@ -66,6 +73,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <property name="justify">2</property>
             <style>
               <class name="muted"/>
+              <class name="catalog-card-detail"/>
             </style>
           </object>
         </child>

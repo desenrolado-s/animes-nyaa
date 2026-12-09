@@ -7,9 +7,17 @@ Adw.PreferencesWindow settings_window {
   default-width: 700;
   default-height: 620;
 
+  styles [
+    "settings-window",
+  ]
+
   Adw.PreferencesPage general_page {
     title: _("Geral");
     icon-name: "preferences-system-symbolic";
+
+    styles [
+      "settings-general-page",
+    ]
 
     Adw.PreferencesGroup language_group {
       title: _("Idioma");

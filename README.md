@@ -54,7 +54,7 @@ Pre-built binaries (AppImage and `.tar.gz`) are available on the [Releases](http
 - `anime-nyaa`: Launcher script.
 - `anime_app.py`: Application entry point.
 - `anime/application.py`: Window setup and page routing.
-- `anime/ui/`: Blueprint templates (`blueprints/*.blp`, `compiled/*.ui`), template loader, and GTK view controllers.
+- `anime/ui/`: Blueprint templates (`blueprints/*.blp`, `compiled/*.ui`), modular CSS stylesheets (`styles/*.css`), template/style loader, and GTK view controllers.
 - `anime/services/`: AniList, Nyaa, torrent, and Last.fm integrations.
 - `anime/storage/`: Local cache and persistent state (`~/.local/share/anime-nyaa/`).
 

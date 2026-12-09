@@ -1,4 +1,4 @@
-"""Tests for Blueprint templates, compilation sync, loader caching, and GTK instantiation."""
+"""Tests for Blueprint templates, modular CSS stylesheets, compilation sync, and GTK instantiation."""
 import os
 from pathlib import Path
 import shutil
@@ -11,6 +11,23 @@ import xml.etree.ElementTree as ET
 
 from anime.storage import settings
 from anime.ui import loader
+
+EXPECTED_STYLE_FILES = (
+    'base.css',
+    'anime_overview.css',
+    'batches.css',
+    'catalog.css',
+    'catalog_card.css',
+    'episodes.css',
+    'header.css',
+    'history.css',
+    'library.css',
+    'mal_editor.css',
+    'overlays.css',
+    'results.css',
+    'settings.css',
+    'sidebar.css',
+)
 
 try:
     import gi
@@ -33,6 +50,14 @@ class BlueprintFilesTests(unittest.TestCase):
         ui_names = sorted(p.stem for p in compiled_dir.glob('*.ui'))
         self.assertTrue(blp_names)
         self.assertEqual(blp_names, ui_names)
+
+    def test_modular_css_files_exist_and_load_with_base_first(self):
+        css_files = loader.list_css_files()
+        names = [path.name for path in css_files]
+        self.assertEqual(names[0], 'base.css')
+        self.assertEqual(names, list(EXPECTED_STYLE_FILES))
+        for path in css_files:
+            self.assertTrue(path.read_text(encoding='utf-8').strip(), f'{path.name} is empty')
 
     @unittest.skipUnless(shutil.which('blueprint-compiler'), 'blueprint-compiler is not installed')
     def test_compiled_ui_files_match_blueprint_sources(self):
@@ -110,6 +135,24 @@ class BlueprintRuntimeTests(unittest.TestCase):
                     self.assertGreater(len(builder.get_objects()), 0, f'{blp_file.stem} produced no objects')
             settings.set_language('pt')
             loader.clear_template_cache()
+
+    def test_all_modular_css_files_parse_without_errors_and_load_idempotently(self):
+        errors = []
+        for css_path in loader.list_css_files():
+            provider = Gtk.CssProvider()
+            provider.connect('parsing-error', lambda _p, _s, err, name=css_path.name: errors.append((name, err.message)))
+            provider.load_from_path(str(css_path))
+        self.assertEqual(errors, [])
+
+        display = Gdk.Display.get_default()
+        self.assertIsNotNone(display)
+        loader._DISPLAY_CSS_PROVIDERS.clear()
+        first_load = loader.load_styles(display)
+        second_load = loader.load_styles(display)
+        reloaded = loader.reload_styles(display)
+        self.assertEqual(len(first_load), len(EXPECTED_STYLE_FILES))
+        self.assertEqual(second_load, [])
+        self.assertEqual(len(reloaded), len(EXPECTED_STYLE_FILES))
 
     def test_language_switch_rebuilds_main_window_from_blueprints(self):
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):

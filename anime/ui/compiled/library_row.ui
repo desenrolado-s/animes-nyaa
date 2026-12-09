@@ -8,10 +8,16 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
   <requires lib="gtk" version="4.0"/>
   <object class="AdwActionRow" id="row">
     <property name="use-markup">false</property>
+    <style>
+      <class name="library-row"/>
+    </style>
     <child type="prefix">
       <object class="GtkOverlay" id="poster_overlay">
         <property name="width-request">64</property>
         <property name="height-request">90</property>
+        <style>
+          <class name="library-poster"/>
+        </style>
         <property name="child">
           <object class="GtkImage">
             <property name="icon-name">image-x-generic-symbolic</property>

@@ -9,6 +9,9 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
   <object class="AdwActionRow" id="row">
     <property name="use-markup">false</property>
     <property name="activatable">true</property>
+    <style>
+      <class name="release-row"/>
+    </style>
     <child type="prefix">
       <object class="GtkImage" id="source_icon">
         <property name="icon-name">package-x-generic-symbolic</property>
@@ -19,6 +22,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <style>
           <class name="success"/>
           <class name="numeric"/>
+          <class name="release-seeders"/>
         </style>
       </object>
     </child>
@@ -26,6 +30,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
       <object class="GtkLabel" id="leechers_label">
         <style>
           <class name="dim-label"/>
+          <class name="release-leechers"/>
         </style>
       </object>
     </child>
