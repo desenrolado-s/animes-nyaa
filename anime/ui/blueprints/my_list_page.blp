@@ -1,0 +1,59 @@
+using Gtk 4.0;
+using Adw 1;
+
+Gtk.Box my_list_page {
+  orientation: vertical;
+  spacing: 14;
+
+  styles [
+    "my-list-page",
+  ]
+
+  Gtk.Box heading {
+    spacing: 10;
+    valign: center;
+
+    Gtk.Label {
+      label: _("Minha lista");
+      xalign: 0;
+      wrap: true;
+      hexpand: true;
+
+      styles [
+        "title-1",
+      ]
+    }
+
+    Gtk.Label my_list_count {
+      label: "";
+      xalign: 0;
+      wrap: true;
+
+      styles [
+        "dim-label",
+      ]
+    }
+  }
+
+  Gtk.ScrolledWindow {
+    vexpand: true;
+    hscrollbar-policy: never;
+    vscrollbar-policy: automatic;
+
+    child: Gtk.ListBox my_list_rows {
+      selection-mode: none;
+      vexpand: true;
+
+      styles [
+        "boxed-list",
+      ]
+
+      [placeholder]
+      Adw.StatusPage {
+        icon-name: "starred-symbolic";
+        title: _("Sua lista está vazia");
+        description: _("Abra um anime e use “Minha lista” para guardá-lo aqui.");
+      }
+    };
+  }
+}

@@ -6,12 +6,12 @@ from urllib.request import Request, urlopen
 import gi
 gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
-gi.require_version('Pango', '1.0')
-from gi.repository import Gdk, GLib, Gtk, Pango
+from gi.repository import Gdk, GLib
 
 from ..services import anilist
 from .common import IMAGE_POOL
 from .i18n import tr
+from .loader import bind_widgets, load_ui
 
 
 class CatalogUI:
@@ -24,47 +24,15 @@ class CatalogUI:
         self.show_notice('Escolha um anime do catálogo para pesquisar releases no Nyaa.')
 
     def build_catalog_page(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        self.catalog_heading = self.label('Em alta no AniList')
-        page.append(self.catalog_heading)
-        self.catalog_grid = Gtk.FlowBox(
-            selection_mode=Gtk.SelectionMode.NONE,
-            min_children_per_line=2,
-            max_children_per_line=7,
-            row_spacing=12,
-            column_spacing=10,
-            homogeneous=True,
-            vexpand=True,
+        builder = load_ui('catalog_page')
+        bind_widgets(
+            self, builder,
+            'catalog_heading', 'catalog_grid',
+            'more_button', 'more_loading', 'more_spinner',
         )
-        self.catalog_grid.set_activate_on_single_click(True)
-        # Keep the last row clear of the floating pagination button.
-        self.catalog_grid.set_margin_bottom(64)
-        scroller = Gtk.ScrolledWindow(vexpand=True)
-        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_child(self.catalog_grid)
-
-        overlay = Gtk.Overlay()
-        overlay.set_child(scroller)
-        self.more_button = self.button('Carregar mais', self.load_more)
-        self.more_button.set_size_request(150, -1)
-        self.more_button.set_halign(Gtk.Align.CENTER)
-        self.more_button.set_valign(Gtk.Align.END)
-        self.more_button.set_margin_bottom(15)
-        self.more_button.add_css_class('suggested-action')
-        self.more_button.set_visible(False)
-        overlay.add_overlay(self.more_button)
-
-        self.more_loading = Gtk.Box(halign=Gtk.Align.CENTER, valign=Gtk.Align.END)
-        self.more_loading.set_margin_bottom(15)
-        self.more_loading.set_size_request(48, 48)
-        self.more_loading.add_css_class('card')
-        self.more_spinner = Gtk.Spinner(width_request=24, height_request=24,
-                                        halign=Gtk.Align.CENTER, valign=Gtk.Align.CENTER)
-        self.more_loading.append(self.more_spinner)
-        self.more_loading.set_visible(False)
-        overlay.add_overlay(self.more_loading)
-        page.append(overlay)
-        return page
+        self.more_button.connect('clicked', lambda *_: self.load_more())
+        self.set_pointer_cursor(self.more_button)
+        return builder.get_object('catalog_page')
 
     def search_catalog(self):
         self.stack.set_visible_child_name('catalog')
@@ -132,31 +100,18 @@ class CatalogUI:
 
     def add_media_card(self, media):
         title = anilist.display_title(media)
-        card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=7)
-        card.add_css_class('card')
-        placeholder = self.label('Capa indisponível', 'muted')
-        placeholder.set_size_request(96, 140)
-        placeholder.set_halign(Gtk.Align.CENTER)
-        placeholder.set_justify(Gtk.Justification.CENTER)
-        card.append(placeholder)
-        title_label = self.label(title, 'heading')
-        title_label.set_max_width_chars(17)
-        title_label.set_lines(2)
-        title_label.set_ellipsize(Pango.EllipsizeMode.END)
-        title_label.set_justify(Gtk.Justification.CENTER)
-        title_label.set_xalign(0.5)
-        card.append(title_label)
+        builder = load_ui('catalog_card')
+        choice = builder.get_object('card_button')
+        picture = builder.get_object('cover_picture')
+        placeholder = builder.get_object('cover_placeholder')
+        title_label = builder.get_object('title_label')
+        detail_label = builder.get_object('detail_label')
+
+        title_label.set_text(title)
         details = [media.get('format') or 'Anime']
         if media.get('seasonYear'):
             details.append(str(media['seasonYear']))
-        detail_label = self.label(' · '.join(details), 'muted')
-        detail_label.set_justify(Gtk.Justification.CENTER)
-        detail_label.set_xalign(0.5)
-        card.append(detail_label)
-        choice = Gtk.Button(child=card)
-        choice.set_size_request(138, 202)
-        choice.add_css_class('flat')
-        choice.set_has_frame(False)
+        detail_label.set_text(' · '.join(details))
         choice.set_tooltip_text(title)
         choice.connect('clicked', lambda *_args, item=media: self.open_anime(item))
         self.catalog_grid.append(choice)
@@ -164,7 +119,9 @@ class CatalogUI:
         cover = (media.get('coverImage') or {}).get('large') or (media.get('coverImage') or {}).get('medium')
         if cover:
             future = IMAGE_POOL.submit(self.cached_cover, media.get('id'), cover)
-            future.add_done_callback(lambda result, target=placeholder: GLib.idle_add(self.set_cover, target, result))
+            future.add_done_callback(
+                lambda result, img=picture, fallback=placeholder: GLib.idle_add(self.set_cover, img, fallback, result)
+            )
 
     @staticmethod
     def cached_cover(media_id, url):
@@ -181,19 +138,13 @@ class CatalogUI:
         return path
 
     @staticmethod
-    def set_cover(placeholder, future):
+    def set_cover(picture, placeholder, future):
         try:
             path = future.result()
             texture = Gdk.Texture.new_from_filename(str(path))
-            picture = Gtk.Picture.new_for_paintable(texture)
-            picture.set_size_request(96, 140)
-            picture.set_content_fit(Gtk.ContentFit.COVER)
-            picture.set_can_shrink(True)
-            picture.set_halign(Gtk.Align.CENTER)
-            parent = placeholder.get_parent()
-            if parent:
-                parent.insert_child_after(picture, None)
-                parent.remove(placeholder)
+            picture.set_paintable(texture)
+            picture.set_visible(True)
+            placeholder.set_visible(False)
         except Exception:
             pass
         return False

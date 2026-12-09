@@ -1,0 +1,43 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.ActionRow row {
+  use-markup: false;
+  activatable: true;
+
+  styles [
+    "episode-row",
+  ]
+
+  [prefix]
+  Gtk.Label number_badge {
+    width-request: 28;
+
+    styles [
+      "numeric",
+      "heading",
+      "episode-number-badge",
+    ]
+  }
+
+  [suffix]
+  Gtk.Button search_button {
+    icon-name: "system-search-symbolic";
+
+    styles [
+      "flat",
+    ]
+  }
+
+  [suffix]
+  Gtk.Image watched_badge {
+    icon-name: "emblem-ok-symbolic";
+    tooltip-text: _("Assistido");
+    visible: false;
+
+    styles [
+      "success",
+      "episode-watched-badge",
+    ]
+  }
+}
