@@ -1,237 +1,91 @@
-name: Build and release Linux app
+name: Release Linux app
 
 on:
   push:
-    branches: [main, dev]
-  pull_request:
-    branches: [main, dev]
+    tags:
+      - 'v*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
-  version:
-    if: github.ref != 'refs/heads/main'
+  validate-tag:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: read
+    timeout-minutes: 5
     outputs:
-      tag: ${{ steps.version.outputs.tag }}
-      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.validate.outputs.tag }}
+      prerelease: ${{ steps.validate.outputs.prerelease }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - id: version
-        run: |
-          tag="v$(bash scripts/next-version.sh)"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
-
-  reserve-version:
-    if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    outputs:
-      tag: ${{ steps.version.outputs.tag }}
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - id: version
+      - name: Validate release tag format
+        id: validate
         env:
-          GH_TOKEN: ${{ github.token }}
-          RELEASE_SHA: ${{ github.sha }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          tag_reserved=false
-          for attempt in $(seq 1 20); do
-            git fetch --force --tags origin
-            # Recheck the release SHA after every fetch: a previous attempt or
-            # a concurrent run may have created its tag while this job waited.
-            tag=$(git tag --points-at "$RELEASE_SHA" --list 'v[0-9]*' | sort -V | tail -n 1)
-            if [[ -n "$tag" ]]; then
-              tag_reserved=true
-              break
-            fi
-
-            tag="v$(bash scripts/next-version.sh)"
-            existing_sha=$(git rev-parse --verify "refs/tags/${tag}^{commit}" 2>/dev/null || true)
-            if [[ -n "$existing_sha" ]]; then
-              sleep 1
-              continue
-            fi
-            if gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
-              -f ref="refs/tags/${tag}" -f sha="${RELEASE_SHA}" >/dev/null; then
-              tag_reserved=true
-              break
-            fi
-            sleep 1
-          done
-          if [[ "$tag_reserved" != true ]]; then
-            echo 'Could not reserve a version tag.' >&2
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Tag '$RELEASE_TAG' does not match SemVer (expected vX.Y.Z or vX.Y.Z-prerelease)." >&2
             exit 1
           fi
-          git fetch --force --tags origin
-          tag_sha=$(git rev-parse --verify "refs/tags/${tag}^{commit}")
-          if [[ "$tag_sha" != "$RELEASE_SHA" ]]; then
-            echo "Tag $tag points to $tag_sha, expected $RELEASE_SHA." >&2
-            exit 1
+          prerelease=false
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            prerelease=true
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "version=${tag#v}" >> "$GITHUB_OUTPUT"
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
 
   build:
-    needs: [version, reserve-version]
-    if: >-
-      !cancelled() &&
-      (needs.version.result == 'success' || needs.reserve-version.result == 'success')
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install GTK build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 adwaita-icon-theme python3-venv xvfb xauth dbus-x11 zsync
-      - name: Run offline tests
-        run: /usr/bin/python3 -m unittest discover -s tests -v
-      - name: Build executable bundle
-        run: |
-          /usr/bin/python3 -m venv --system-site-packages .venv
-          .venv/bin/python -m pip install -r requirements-build.txt
-          .venv/bin/python -m PyInstaller --noconfirm --clean anime-nyaa.spec
-          # GTK/PyGObject must use the host's coherent GLib/GTK runtime.
-          find dist/anime-nyaa \( -name 'libglib-2.0.so*' -o -name 'libgobject-2.0.so*' -o -name 'libgio-2.0.so*' -o -name 'libgmodule-2.0.so*' -o -name 'libgirepository-*.so*' \) -delete
-          # GIO loads the host libmount at runtime. Bundling Ubuntu's older
-          # libmount/blkid/systemd overrides the distro versions on Arch and
-          # openSUSE and can break GIO's required symbol versions.
-          find dist/anime-nyaa \( -name 'libmount.so*' -o -name 'libblkid.so*' -o -name 'libsystemd.so*' \) -delete
-          rm -rf dist/anime-nyaa/_internal/gio_modules dist/anime-nyaa/gio_modules
-          rm -rf dist/anime-nyaa/_internal/share/glib-2.0/schemas
-          bash scripts/remove-bundled-gtk-libs.sh dist/anime-nyaa/_internal
-          # Keep UI symbols and app icons available when the host theme lacks them.
-          bash scripts/bundle-gtk-icons.sh dist/anime-nyaa/_internal/share/icons
-          bash scripts/bundle-ca-certificates.sh dist/anime-nyaa/_internal/certs
-          bash scripts/bundle-gtk-typelibs.sh dist/anime-nyaa/_internal/gi_typelibs
-          bash scripts/bundle-node-webtorrent.sh dist/anime-nyaa/_internal
-          mkdir -p dist/anime-nyaa
-          release_version='${{ needs.reserve-version.outputs.version || needs.version.outputs.version }}'
-          sed -e "s|@APPIMAGE_VERSION@|${release_version}|" \
-            -e 's|@APPIMAGE_ARCH@|x86_64|' packaging/linux/anime-nyaa.desktop > dist/anime-nyaa/anime-nyaa.desktop
-          cp packaging/linux/anime-nyaa.png dist/anime-nyaa/
-          cat > dist/anime-nyaa/README.txt <<'EOF'
-          Anime Nyaa executable bundle
-
-          Run ./anime-nyaa to start the application.
-          System requirements: Linux x86_64, GTK 4, Libadwaita and mpv.
-          Node.js and WebTorrent CLI are included in the bundle.
-          A small icon fallback is included; Adwaita icon copyright and license are in _internal/licenses.
-          EOF
-      - name: Verify bundled Node.js and WebTorrent CLI
-        run: |
-          node=dist/anime-nyaa/_internal/node/bin/node
-          cli=dist/anime-nyaa/_internal/webtorrent-cli/node_modules/webtorrent-cli/bin/cmd.js
-          helper=dist/anime-nyaa/_internal/anime/services/stream_episode.mjs
-          "$node" --version
-          "$node" "$cli" --help >/dev/null
-          test -s "$helper"
-          "$node" --check "$helper"
-          (cd dist/anime-nyaa/_internal/webtorrent-cli && \
-            "$GITHUB_WORKSPACE/dist/anime-nyaa/_internal/node/bin/node" \
-              --input-type=module -e "import('node-datachannel')")
-      - name: Smoke test packaged GTK app
-        timeout-minutes: 3
-        env:
-          GDK_BACKEND: x11
-          NO_AT_BRIDGE: '1'
-          GTK_A11Y: none
-          GSK_RENDERER: cairo
-        run: |
-          set -o pipefail
-          dbus-run-session -- xvfb-run -a dist/anime-nyaa/anime-nyaa --smoke-test 2>&1 \
-            | tee /tmp/anime-nyaa-bundle-smoke.log
-          if grep -q 'Traceback (most recent call last):' /tmp/anime-nyaa-bundle-smoke.log; then
-            echo 'The packaged GTK startup logged a Python traceback.' >&2
-            exit 1
-          fi
-          if grep -Eq 'AdwActionRow .* placed into GtkBox' /tmp/anime-nyaa-bundle-smoke.log; then
-            echo 'The packaged GTK app placed an Adw.ActionRow into an unsupported GtkBox.' >&2
-            exit 1
-          fi
-      - name: Build Linux AppImage
-        env:
-          APPIMAGE_VERSION: ${{ needs.reserve-version.outputs.version || needs.version.outputs.version }}
-          APPIMAGE_UPDATE_INFO: zsync|https://github.com/${{ github.repository }}/releases/download/${{ needs.reserve-version.outputs.tag || needs.version.outputs.tag }}/anime-nyaa-linux-x86_64-${{ needs.reserve-version.outputs.tag || needs.version.outputs.tag }}.AppImage.zsync
-        run: bash scripts/build-appimage.sh
-      - name: Smoke test AppImage
-        timeout-minutes: 3
-        env:
-          GDK_BACKEND: x11
-          NO_AT_BRIDGE: '1'
-          GTK_A11Y: none
-          GSK_RENDERER: cairo
-        run: |
-          set -o pipefail
-          dbus-run-session -- xvfb-run -a dist/anime-nyaa-linux-x86_64-v${{ needs.reserve-version.outputs.version || needs.version.outputs.version }}.AppImage --appimage-extract-and-run --smoke-test 2>&1 \
-            | tee /tmp/anime-nyaa-appimage-smoke.log
-          if grep -q 'Traceback (most recent call last):' /tmp/anime-nyaa-appimage-smoke.log; then
-            echo 'The AppImage startup logged a Python traceback.' >&2
-            exit 1
-          fi
-          if grep -Eq 'AdwActionRow .* placed into GtkBox' /tmp/anime-nyaa-appimage-smoke.log; then
-            echo 'The AppImage placed an Adw.ActionRow into an unsupported GtkBox.' >&2
-            exit 1
-          fi
-      - name: Archive executable bundle
-        env:
-          RELEASE_TAG: ${{ needs.reserve-version.outputs.tag || needs.version.outputs.tag }}
-        run: tar -czf "dist/anime-nyaa-linux-x86_64-${RELEASE_TAG}.tar.gz" -C dist anime-nyaa
-      - name: Create source archive
-        env:
-          RELEASE_TAG: ${{ needs.reserve-version.outputs.tag || needs.version.outputs.tag }}
-        run: git archive --format=tar --prefix=anime-nyaa/ HEAD | gzip -n > "dist/anime-nyaa-source-${RELEASE_TAG}.tar.gz"
-      - name: Generate checksums
-        working-directory: dist
-        run: sha256sum anime-nyaa-linux-x86_64-*.AppImage* anime-nyaa-*.tar.gz > SHA256SUMS.txt
-      - uses: actions/upload-artifact@v4
-        with:
-          name: anime-nyaa-release-assets
-          path: dist/*
-          if-no-files-found: error
+    needs: validate-tag
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      release_tag: ${{ needs.validate-tag.outputs.tag }}
+      artifact_name: anime-nyaa-release-assets
+      retention_days: 14
+      run_tests: true
 
   release:
-    needs: [reserve-version, build]
-    if: >-
-      !cancelled() &&
-      github.ref == 'refs/heads/main' &&
-      needs.reserve-version.result == 'success' &&
-      needs.build.result == 'success'
+    needs: [validate-tag, build]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - name: Download release assets
+        uses: actions/download-artifact@v4
         with:
           name: anime-nyaa-release-assets
           path: release-assets
-      - name: Publish release assets
+
+      - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.reserve-version.outputs.tag }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.validate-tag.outputs.prerelease }}
         run: |
+          shopt -s nullglob
           assets=(
-            release-assets/anime-nyaa-linux-x86_64-*.AppImage*
+            release-assets/anime-nyaa-linux-x86_64-*.AppImage
+            release-assets/anime-nyaa-linux-x86_64-*.AppImage.zsync
             release-assets/anime-nyaa-*.tar.gz
             release-assets/SHA256SUMS.txt
           )
+          if (( ${#assets[@]} == 0 )); then
+            echo 'No release assets found to publish.' >&2
+            exit 1
+          fi
           if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           else
+            extra_args=()
+            if [[ "$IS_PRERELEASE" == "true" ]]; then
+              extra_args+=(--prerelease)
+            fi
             gh release create "$RELEASE_TAG" "${assets[@]}" \
               --repo "$GITHUB_REPOSITORY" \
               --verify-tag \
               --title "Anime Nyaa $RELEASE_TAG" \
-              --generate-notes
+              --generate-notes \
+              "${extra_args[@]}"
           fi
