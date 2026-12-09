@@ -1,4 +1,6 @@
 """MyAnimeList account controls and asynchronous progress synchronization."""
+from datetime import date, datetime
+import re
 import threading
 import webbrowser
 from urllib.parse import urlparse
@@ -6,8 +8,39 @@ from urllib.parse import urlparse
 from gi.repository import Adw, GLib, Gtk
 
 from ..services import anilist, mal_callback, mal_sync, myanimelist
-from ..storage import settings
+from ..storage import history, settings
 from .i18n import tr
+
+
+_MAL_DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+
+
+def _default_start_date(anime_id):
+    """Return the earliest local watch date for an anime, or today's ISO date."""
+    dates = []
+    for entry in history.load():
+        if str(entry.get('anilist_id') or '') != str(anime_id):
+            continue
+        watched_at = entry.get('watched_at') or ''
+        try:
+            parsed = datetime.fromisoformat(watched_at)
+        except ValueError:
+            continue
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone()
+        dates.append(parsed.date().isoformat())
+    today = date.today().isoformat()
+    return min(min(dates), today) if dates else today
+
+
+def _is_valid_mal_date(value):
+    if not _MAL_DATE_RE.fullmatch(value):
+        return False
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return False
+    return True
 
 
 class MalUI:
@@ -246,7 +279,7 @@ class MalUI:
         status = status or {}
         username = settings.mal_credentials()['username']
         window = Gtk.Window(title=tr('Editar MyAnimeList'), transient_for=self.window, modal=True)
-        window.set_default_size(420, 400)
+        window.set_default_size(420, 460)
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
         box.set_margin_top(20)
         box.set_margin_bottom(20)
@@ -280,8 +313,61 @@ class MalUI:
         box.append(rewatch_count)
         rewatch_count_changed = [False]
         rewatch_count.connect('value-changed', lambda *_: rewatch_count_changed.__setitem__(0, True))
+        initial_start = (status.get('start_date') or '').strip()
+        initial_finish = (status.get('finish_date') or '').strip()
+        dates_row = Gtk.Box(spacing=12, homogeneous=True)
+        start_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        start_box.append(Gtk.Label(label=tr('Data de início (AAAA-MM-DD)'), xalign=0))
+        start_entry = Gtk.Entry(text=initial_start, placeholder_text='AAAA-MM-DD', hexpand=True)
+        start_box.append(start_entry)
+        finish_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+        finish_box.append(Gtk.Label(label=tr('Data de término (AAAA-MM-DD)'), xalign=0))
+        finish_entry = Gtk.Entry(text=initial_finish, placeholder_text='AAAA-MM-DD', hexpand=True)
+        finish_box.append(finish_entry)
+        dates_row.append(start_box)
+        dates_row.append(finish_box)
+        box.append(dates_row)
+
+        auto_filled = {'start': False, 'finish': False}
+        updating_dates = [False]
+
+        def _set_date_entry(entry, value):
+            updating_dates[0] = True
+            try:
+                entry.set_text(value)
+            finally:
+                updating_dates[0] = False
+
+        def _on_start_changed(*_args):
+            if not updating_dates[0]:
+                auto_filled['start'] = False
+
+        def _on_finish_changed(*_args):
+            if not updating_dates[0]:
+                auto_filled['finish'] = False
+
+        def _on_state_changed(*_args):
+            if states[state.get_selected()] == 'completed':
+                if not start_entry.get_text().strip():
+                    _set_date_entry(start_entry, _default_start_date(media['id']))
+                    auto_filled['start'] = True
+                if not finish_entry.get_text().strip():
+                    _set_date_entry(finish_entry, date.today().isoformat())
+                    auto_filled['finish'] = True
+            else:
+                if auto_filled['start']:
+                    _set_date_entry(start_entry, initial_start)
+                    auto_filled['start'] = False
+                if auto_filled['finish']:
+                    _set_date_entry(finish_entry, initial_finish)
+                    auto_filled['finish'] = False
+
+        start_entry.connect('changed', _on_start_changed)
+        finish_entry.connect('changed', _on_finish_changed)
+        state.connect('notify::selected', _on_state_changed)
+
         initial = (state.get_selected(), count.get_value_as_int(), score.get_value_as_int(),
-                   rewatch.get_active(), rewatch_count.get_value_as_int())
+                   rewatch.get_active(), rewatch_count.get_value_as_int(), initial_start, initial_finish)
         feedback = Gtk.Label(label='', wrap=True, xalign=0)
         box.append(feedback)
         save = Gtk.Button(label=tr('Salvar no MyAnimeList'))
@@ -292,8 +378,14 @@ class MalUI:
             if not mal_sync.is_tracked(media['id']):
                 feedback.set_text(tr('Este anime não está vinculado.'))
                 return
+            start_value = start_entry.get_text().strip()
+            finish_value = finish_entry.get_text().strip()
+            if (start_value and not _is_valid_mal_date(start_value)) or (
+                    finish_value and not _is_valid_mal_date(finish_value)):
+                feedback.set_text(tr('Use o formato AAAA-MM-DD para as datas.'))
+                return
             current = (state.get_selected(), count.get_value_as_int(), score.get_value_as_int(),
-                       rewatch.get_active(), rewatch_count.get_value_as_int())
+                       rewatch.get_active(), rewatch_count.get_value_as_int(), start_value, finish_value)
             changes = {}
             if new_entry or current[0] != initial[0]:
                 changes['status'] = states[current[0]]
@@ -305,6 +397,10 @@ class MalUI:
                 changes['is_rewatching'] = 'true' if current[3] else 'false'
             if rewatch_count_changed[0]:
                 changes['num_times_rewatched'] = current[4]
+            if current[5] != initial[5]:
+                changes['start_date'] = current[5]
+            if current[6] != initial[6]:
+                changes['finish_date'] = current[6]
             if not changes:
                 window.close()
                 return

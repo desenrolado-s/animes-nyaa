@@ -137,6 +137,108 @@ class DetailLayoutTests(unittest.TestCase):
             update.assert_called_once_with(20, {'num_watched_episodes': 301, 'is_rewatching': 'true'})
             window.close()
 
+    def test_mal_editor_sets_start_and_finish_dates_when_marked_completed(self):
+        from datetime import date
+        from anime.services import mal_sync
+        from anime.storage import history, settings
+
+        today = date.today().isoformat()
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)), \
+                patch('anime.services.myanimelist.update_list_status') as update, \
+                patch.object(self.app, 'queue_mal_sync'):
+            settings.set_mal_credentials(username='alice', refresh_token='token')
+            mal_sync.set_tracked(100, True)
+            history._write([{
+                'title': 'Black Clover',
+                'magnet': 'magnet:1',
+                'watched_at': '2026-12-01T10:00:00+00:00',
+                'anilist_id': 100,
+            }])
+            self.app._show_mal_editor(self.app.current_anime, 20,
+                                      {'status': 'watching', 'num_episodes_watched': 11,
+                                       'score': 0, 'is_rewatching': False}, False)
+            windows = Gtk.Window.get_toplevels()
+            window = next(windows.get_item(i) for i in range(windows.get_n_items())
+                          if windows.get_item(i).get_transient_for() == self.app.window)
+            box = window.get_child()
+            widgets = []
+            child = box.get_first_child()
+            while child:
+                widgets.append(child)
+                child = child.get_next_sibling()
+            dropdown = next(c for c in widgets if isinstance(c, Gtk.DropDown))
+            dropdown.set_selected(1)  # completed
+            save_button = next(c for c in widgets if isinstance(c, Gtk.Button))
+            save_button.emit('clicked')
+            deadline = time.monotonic() + 2
+            while not update.called and time.monotonic() < deadline:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(0.01)
+            update.assert_called_once_with(20, {
+                'status': 'completed',
+                'start_date': '2026-12-01',
+                'finish_date': today,
+            })
+            window.close()
+
+    def test_mal_editor_preserves_existing_start_date_and_validates_dates(self):
+        from datetime import date
+        from anime.services import mal_sync
+        from anime.storage import settings
+        from anime.ui.i18n import tr
+
+        today = date.today().isoformat()
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)), \
+                patch('anime.services.myanimelist.update_list_status') as update, \
+                patch.object(self.app, 'queue_mal_sync'):
+            settings.set_mal_credentials(username='alice', refresh_token='token')
+            mal_sync.set_tracked(100, True)
+            self.app._show_mal_editor(self.app.current_anime, 20,
+                                      {'status': 'watching', 'num_episodes_watched': 11,
+                                       'start_date': '2026-01-10', 'score': 0, 'is_rewatching': False}, False)
+            windows = Gtk.Window.get_toplevels()
+            window = next(windows.get_item(i) for i in range(windows.get_n_items())
+                          if windows.get_item(i).get_transient_for() == self.app.window)
+            box = window.get_child()
+            widgets = []
+            child = box.get_first_child()
+            while child:
+                widgets.append(child)
+                child = child.get_next_sibling()
+            dropdown = next(c for c in widgets if isinstance(c, Gtk.DropDown))
+            dropdown.set_selected(1)  # completed
+            entries = []
+            for widget in widgets:
+                if isinstance(widget, Gtk.Box):
+                    col = widget.get_first_child()
+                    while col:
+                        if isinstance(col, Gtk.Box):
+                            inner = col.get_first_child()
+                            while inner:
+                                if isinstance(inner, Gtk.Entry):
+                                    entries.append(inner)
+                                inner = inner.get_next_sibling()
+                        col = col.get_next_sibling()
+            self.assertEqual(entries[0].get_text(), '2026-01-10')
+            self.assertEqual(entries[1].get_text(), today)
+            entries[1].set_text('invalid-date')
+            save_button = next(c for c in widgets if isinstance(c, Gtk.Button))
+            save_button.emit('clicked')
+            update.assert_not_called()
+            feedback = next(c for c in reversed(widgets) if isinstance(c, Gtk.Label))
+            self.assertEqual(feedback.get_text(), tr('Use o formato AAAA-MM-DD para as datas.'))
+            entries[1].set_text(today)
+            save_button.emit('clicked')
+            deadline = time.monotonic() + 2
+            while not update.called and time.monotonic() < deadline:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(0.01)
+            update.assert_called_once_with(20, {
+                'status': 'completed',
+                'finish_date': today,
+            })
+            window.close()
+
     def test_episode_search_keeps_overview_visible(self):
         with patch.object(self.app, 'search_releases'):
             self.app.search_episode(1)
@@ -290,4 +392,88 @@ class DetailLayoutTests(unittest.TestCase):
         self.assertGreaterEqual(playback_content.get_margin_start(), 12)
         self.assertGreaterEqual(playback_content.get_margin_end(), 12)
         self.assertGreaterEqual(playback_content.get_spacing(), 12)
+
+    def test_batch_search_accepts_nyaa_view_link(self):
+        from anime.services import nyaa
+        from anime.ui import results_ui
+
+        fetched = {
+            'title': 'Monster S01 MULTi 480p NF WEB-DL AAC2.0 x264-Tsundere-Raws',
+            'magnet': 'magnet:?xt=urn:btih:b61e54a5fd9e162df5826045d5018317ed11bf30',
+            'size': '19.2 GiB',
+            'seeders': '29',
+            'leechers': '0',
+            'downloads': '667',
+            'date': '2026-06-28 04:53 UTC',
+        }
+
+        class SyncThread:
+            def __init__(self, target=None, daemon=None):
+                self._target = target
+
+            def start(self):
+                self._target()
+
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)), \
+                patch.object(nyaa, 'fetch_view', return_value=dict(fetched)) as fetch_mock, \
+                patch.object(results_ui.threading, 'Thread', SyncThread), \
+                patch.object(GLib, 'idle_add', side_effect=lambda fn, *args: fn(*args)):
+            self.app.batch_search_query.set_text('https://nyaa.si/view/2126205#comments')
+            self.app.batch_search_extra.set_visible(True)
+            self.app.batch_search_extra.set_text('1080p')
+            self.app.search_edited_batches()
+
+        fetch_mock.assert_called_once_with('https://nyaa.si/view/2126205')
+        self.assertEqual(self.app.batch_search_query.get_text(), 'https://nyaa.si/view/2126205')
+        self.assertEqual(len(self.app.batch_results), 1)
+        self.assertTrue(self.app.batch_results[0]['is_batch'])
+        row = self.app.batch_list.get_row_at_index(0)
+        self.assertIsNotNone(row)
+        self.assertEqual(row.get_title(), fetched['title'])
+
+    def test_edited_batch_search_keeps_non_standard_batch_titles(self):
+        from anime.services import nyaa
+        from anime.ui import results_ui
+
+        search_row = {
+            'title': 'Monster S01 MULTi 480p NF WEB-DL AAC2.0 x264-Tsundere-Raws',
+            'magnet': 'magnet:?xt=urn:btih:b61e54a5fd9e162df5826045d5018317ed11bf30',
+            'size': '19.2 GiB',
+            'seeders': '29',
+            'leechers': '0',
+            'downloads': '667',
+            'date': '2026-06-28 04:53 UTC',
+        }
+
+        class SyncThread:
+            def __init__(self, target=None, daemon=None):
+                self._target = target
+
+            def start(self):
+                self._target()
+
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)), \
+                patch.object(nyaa, 'search', return_value=[dict(search_row)]) as search_mock, \
+                patch.object(results_ui.threading, 'Thread', SyncThread), \
+                patch.object(GLib, 'idle_add', side_effect=lambda fn, *args: fn(*args)):
+            self.app.batch_search_query.set_text('Monster S01')
+            self.app.search_edited_batches()
+
+        search_mock.assert_called_once()
+        self.assertEqual(len(self.app.batch_results), 1)
+        self.assertEqual(self.app.batch_results[0]['title'], search_row['title'])
+
+    def test_default_batch_queries_include_season_code(self):
+        self.app.current_anime = {'id': 19, 'title': {'english': 'Monster'}}
+        self.assertEqual(
+            self.app.default_query_sets('batch', None),
+            [['Monster batch', 'Monster complete', 'Monster season', 'Monster S01']],
+        )
+        self.app.current_anime = {'id': 20, 'title': {'english': 'Show Season 2'}}
+        self.assertEqual(
+            self.app.default_query_sets('batch', None),
+            [['Show Season 2 batch', 'Show Season 2 complete', 'Show Season 2 season', 'Show S02']],
+        )
 
