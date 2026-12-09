@@ -408,11 +408,12 @@ class DetailLayoutTests(unittest.TestCase):
         }
 
         class SyncThread:
-            def __init__(self, target=None, daemon=None):
+            def __init__(self, target=None, args=(), daemon=None):
                 self._target = target
+                self._args = args
 
             def start(self):
-                self._target()
+                self._target(*self._args)
 
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(Path, 'home', return_value=Path(home)), \
@@ -447,11 +448,12 @@ class DetailLayoutTests(unittest.TestCase):
         }
 
         class SyncThread:
-            def __init__(self, target=None, daemon=None):
+            def __init__(self, target=None, args=(), daemon=None):
                 self._target = target
+                self._args = args
 
             def start(self):
-                self._target()
+                self._target(*self._args)
 
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(Path, 'home', return_value=Path(home)), \
@@ -493,11 +495,12 @@ class DetailLayoutTests(unittest.TestCase):
         }
 
         class SyncThread:
-            def __init__(self, target=None, daemon=None):
+            def __init__(self, target=None, args=(), daemon=None):
                 self._target = target
+                self._args = args
 
             def start(self):
-                self._target()
+                self._target(*self._args)
 
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(Path, 'home', return_value=Path(home)), \
@@ -515,4 +518,68 @@ class DetailLayoutTests(unittest.TestCase):
         self.assertEqual(len(self.app.batch_results), 1)
         self.assertEqual(self.app.batch_results[0]['title'], fetched['title'])
         self.assertFalse(self.app.busy)
+
+    def test_pasting_archive_link_loads_batch_lists_episodes_and_plays_via_mpv(self):
+        from anime.services import archive
+        from anime.storage import history
+        from anime.ui import results_ui
+
+        fetched = {
+            'title': 'Monster - Legendado (portugues) PT-BR',
+            'magnet': 'https://archive.org/download/monster-ptbr',
+            'source_type': 'archive',
+            'size': '579 MB',
+            'seeders': '—',
+            'leechers': '—',
+            'downloads': '—',
+            'date': '',
+            'file_count': 1,
+            'archive_files': [{
+                'index': 0,
+                'name': 'TIPE MKV/Monster - Chapter 11 - Kinderheim 511.mkv',
+                'size': '579 MB',
+                'url': 'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2011%20-%20Kinderheim%20511.mkv',
+            }],
+        }
+
+        class SyncThread:
+            def __init__(self, target=None, args=(), daemon=None):
+                self._target = target
+                self._args = args
+
+            def start(self):
+                self._target(*self._args)
+
+        proc = type('Proc', (), {'pid': 12345, 'stdout': None, 'returncode': 0, 'wait': lambda self: 0})()
+
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)), \
+                patch.object(archive, 'fetch_item', return_value=dict(fetched)) as fetch_mock, \
+                patch.object(results_ui.threading, 'Thread', SyncThread), \
+                patch.object(GLib, 'idle_add', side_effect=lambda fn, *args: fn(*args)), \
+                patch.object(results_ui.shutil, 'which', side_effect=lambda name: '/usr/bin/mpv' if name == 'mpv' else None), \
+                patch.object(results_ui.subprocess, 'Popen', return_value=proc) as popen_mock:
+            self.app.batch_search_query.set_text('https://archive.org/download/monster-ptbr')
+            deadline = time.monotonic() + 2
+            while not fetch_mock.called and time.monotonic() < deadline:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(0.01)
+
+            self.assertEqual(len(self.app.batch_results), 1)
+            row = self.app.batch_list.get_row_at_index(0)
+            self.assertIn('Internet Archive', row.get_subtitle())
+            self.app.load_batch_episodes(self.app.batch_results[0])
+            self.assertEqual(self.app.batch_view.get_visible_child_name(), 'episodes')
+            self.assertEqual(len(self.app.batch_episode_files), 1)
+            self.assertEqual(self.app.batch_episode_files[0][0], 11)
+
+            self.app.play_batch_episode(self.app.batch_episode_files[0][2])
+            popen_mock.assert_called_once()
+            self.assertEqual(
+                popen_mock.call_args.args[0],
+                ['/usr/bin/mpv', '--really-quiet', '--loop=no', '--ontop', fetched['archive_files'][0]['url']],
+            )
+            saved_history = history.load()
+            self.assertEqual(saved_history[0]['stream_url'], fetched['archive_files'][0]['url'])
+            self.assertEqual(saved_history[0]['episode_number'], 11)
 

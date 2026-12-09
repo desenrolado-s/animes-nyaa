@@ -16,7 +16,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Pango', '1.0')
 from gi.repository import Adw, GLib, Gtk, Pango
 
-from ..services import anilist, lastfm, mal_sync, nyaa, torrent
+from ..services import anilist, archive, lastfm, mal_sync, nyaa, torrent
 from ..storage import history, lastfm_progress, library, settings
 from .common import CATEGORY_CODES
 from .i18n import tr
@@ -185,10 +185,12 @@ class ResultsUI:
                    for key in ('english', 'romaji', 'native')]
         season = next((value for value in seasons if value is not None), None)
         view_url = nyaa.parse_view_url(query) if mode == 'batch' else None
-        if view_url:
-            display_queries = [view_url]
-            editable_query = view_url
-            self._last_auto_batch_url = view_url
+        archive_url = archive.parse_url(query) if (mode == 'batch' and not view_url) else None
+        direct_url = view_url or archive_url
+        if direct_url:
+            display_queries = [direct_url]
+            editable_query = direct_url
+            self._last_auto_batch_url = direct_url
         else:
             base_query_sets = [[query]] if edited else self.default_query_sets(mode, episode)
             query_sets = [[f'{term} {extra_pattern}'.strip() for term in terms] for terms in base_query_sets]
@@ -212,6 +214,11 @@ class ResultsUI:
                 if view_url:
                     searched.append(view_url)
                     result = nyaa.fetch_view(view_url)
+                    result['is_batch'] = True
+                    rows.append(result)
+                elif archive_url:
+                    searched.append(archive_url)
+                    result = archive.fetch_item(archive_url)
                     result['is_batch'] = True
                     rows.append(result)
                 else:
@@ -359,12 +366,20 @@ class ResultsUI:
             row.set_use_markup(False)
             row.set_title(item.get('title') or tr('Batch sem título'))
             size = item.get('size') or '—'
-            seeders = item.get('seeders') or '0'
-            leechers = item.get('leechers') or '0'
-            downloads = item.get('downloads') or '0'
-            row.set_subtitle(
-                f"{size}   ·   ↑ {seeders}   ·   ↓ {leechers}   ·   {downloads} downloads"
-            )
+            if item.get('source_type') == 'archive' or archive.parse_url(item.get('magnet', '')):
+                file_count = item.get('file_count')
+                subtitle_parts = [size]
+                if file_count:
+                    subtitle_parts.append(tr(f'{file_count} vídeos'))
+                subtitle_parts.append('Internet Archive')
+                row.set_subtitle('   ·   '.join(subtitle_parts))
+            else:
+                seeders = item.get('seeders') or '0'
+                leechers = item.get('leechers') or '0'
+                downloads = item.get('downloads') or '0'
+                row.set_subtitle(
+                    f"{size}   ·   ↑ {seeders}   ·   ↓ {leechers}   ·   {downloads} downloads"
+                )
             if nyaa.is_trusted_group(item.get('title', '')):
                 trusted_icon = Gtk.Image.new_from_icon_name('emblem-default-symbolic')
                 trusted_icon.set_tooltip_text(tr('Fonte recomendada (grupo confiável)'))
@@ -453,7 +468,15 @@ class ResultsUI:
 
         def worker():
             try:
-                files = torrent.list_video_files(item['magnet'], torrent_url=item.get('torrent_url'))
+                if item.get('archive_files'):
+                    files = list(item['archive_files'])
+                elif item.get('source_type') == 'archive' or archive.parse_url(item.get('magnet', '')):
+                    loaded = archive.fetch_item(item['magnet'])
+                    item['archive_files'] = loaded['archive_files']
+                    item['file_count'] = loaded['file_count']
+                    files = list(loaded['archive_files'])
+                else:
+                    files = torrent.list_video_files(item['magnet'], torrent_url=item.get('torrent_url'))
                 error = None
             except Exception as exc:
                 files, error = [], exc
@@ -547,48 +570,64 @@ class ResultsUI:
 
     def play_batch_episode(self, file):
         if getattr(self, 'selected_batch', None):
-            self.play_item(self.selected_batch, file_index=file['index'], file_name=file['name'])
+            self.play_item(
+                self.selected_batch,
+                file_index=file['index'],
+                file_name=file['name'],
+                stream_url=file.get('url'),
+            )
+
+    @staticmethod
+    def _child_environment():
+        child_environment = os.environ.copy()
+        # PyInstaller prepends its private libraries for Python and GTK.
+        # External Node/npm native modules and the host mpv must use the
+        # distro libraries instead of incompatible bundled OpenSSL/libffi.
+        original_library_path = child_environment.pop('LD_LIBRARY_PATH_ORIG', None)
+        if original_library_path:
+            child_environment['LD_LIBRARY_PATH'] = original_library_path
+        else:
+            child_environment.pop('LD_LIBRARY_PATH', None)
+        return child_environment
 
     def play_item(self, item, use_current_anime=True, file_index=None, file_name=None,
-                  episode_number=None):
-        webtorrent = shutil.which('webtorrent')
-        node = shutil.which('node')
+                  episode_number=None, stream_url=None):
+        direct_url = stream_url or item.get('stream_url')
         mpv = shutil.which('mpv')
         if not mpv:
             self.show_notice('Instale o mpv para reproduzir torrents.')
             return
-        if not webtorrent or not node:
-            self.show_notice('Node.js e WebTorrent CLI não foram encontrados. Reinstale o aplicativo.')
-            return
+        if not direct_url:
+            webtorrent = shutil.which('webtorrent')
+            node = shutil.which('node')
+            if not webtorrent or not node:
+                self.show_notice('Node.js e WebTorrent CLI não foram encontrados. Reinstale o aplicativo.')
+                return
         playback_directory = None
         try:
-            temporary_directory = settings.temporary_directory()
-            temporary_directory.mkdir(parents=True, exist_ok=True)
-            playback_directory = Path(tempfile.mkdtemp(prefix='anime-nyaa-', dir=temporary_directory))
-            ACTIVE_PLAYBACK_DIRECTORIES.add(playback_directory)
-            helper = Path(__file__).resolve().parents[1] / 'services' / 'stream_episode.mjs'
-            command = [node, str(helper), webtorrent, item['magnet'],
-                       str(file_index) if file_index is not None else '-1',
-                       str(playback_directory), mpv]
-            child_environment = os.environ.copy()
-            # PyInstaller prepends its private libraries for Python and GTK.
-            # External Node/npm native modules and the host mpv must use the
-            # distro libraries instead of incompatible bundled OpenSSL/libffi.
-            original_library_path = child_environment.pop('LD_LIBRARY_PATH_ORIG', None)
-            if original_library_path:
-                child_environment['LD_LIBRARY_PATH'] = original_library_path
+            child_environment = self._child_environment()
+            if direct_url:
+                command = [mpv, '--really-quiet', '--loop=no', '--ontop', direct_url]
             else:
-                child_environment.pop('LD_LIBRARY_PATH', None)
+                temporary_directory = settings.temporary_directory()
+                temporary_directory.mkdir(parents=True, exist_ok=True)
+                playback_directory = Path(tempfile.mkdtemp(prefix='anime-nyaa-', dir=temporary_directory))
+                ACTIVE_PLAYBACK_DIRECTORIES.add(playback_directory)
+                helper = Path(__file__).resolve().parents[1] / 'services' / 'stream_episode.mjs'
+                command = [node, str(helper), webtorrent, item['magnet'],
+                           str(file_index) if file_index is not None else '-1',
+                           str(playback_directory), mpv]
             process = subprocess.Popen(
                 command, cwd=str(Path.home()), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 env=child_environment,
                 start_new_session=True,
             )
-            try:
-                (playback_directory / 'session.pid').write_text(str(process.pid), encoding='ascii')
-            except OSError:
-                pass
+            if playback_directory is not None:
+                try:
+                    (playback_directory / 'session.pid').write_text(str(process.pid), encoding='ascii')
+                except OSError:
+                    pass
         except (OSError, KeyError, ValueError) as exc:
             if playback_directory is not None:
                 ACTIVE_PLAYBACK_DIRECTORIES.discard(playback_directory)
@@ -610,7 +649,7 @@ class ResultsUI:
             self.show_notice(tr(f'A reprodução iniciou, mas não foi possível salvar o progresso: {exc}'))
         try:
             history.record(item, anime, file_index=file_index, file_name=file_name,
-                           episode_number=episode_number)
+                           episode_number=episode_number, stream_url=direct_url)
         except Exception as exc:
             self.show_notice(tr(f'A reprodução iniciou, mas não foi possível salvar no histórico: {exc}'))
         if anime_id and (self.current_anime or {}).get('id') == anime_id:
@@ -628,11 +667,13 @@ class ResultsUI:
         self.current_playback_session_id = session_id
         threading.Thread(
             target=self.monitor_playback,
-            args=(process, file_name or item['title'], playback_directory, session_id), daemon=True,
+            args=(process, file_name or item['title'], playback_directory, session_id, bool(direct_url)),
+            daemon=True,
         ).start()
         display_title = file_name or item.get('title', 'Anime')
+        initial_status = tr('Abrindo o reprodutor mpv…') if direct_url else tr('Conectando ao WebTorrent…')
         if hasattr(self, 'show_playback_status'):
-            self.show_playback_status(display_title, tr('Conectando ao WebTorrent…'), process, session_id=session_id)
+            self.show_playback_status(display_title, initial_status, process, session_id=session_id)
         else:
             self.show_notice(tr(f'Abrindo no mpv: {display_title}'))
 
@@ -655,9 +696,11 @@ class ResultsUI:
             lastfm_progress.release(anime_id, episode_number)
             GLib.idle_add(self.show_notice, tr(f'Falha ao enviar os temas ao Last.fm: {exc}'))
 
-    def monitor_playback(self, process, title, playback_directory=None, session_id=None):
+    def monitor_playback(self, process, title, playback_directory=None, session_id=None, direct_stream=False):
         output_lines = []
         try:
+            if direct_stream and hasattr(self, 'update_playback_status'):
+                GLib.idle_add(self.update_playback_status, tr('Reproduzindo no mpv'), True, session_id)
             if process.stdout:
                 for line in iter(process.stdout.readline, ''):
                     output_lines.append(line)

@@ -11,7 +11,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Pango', '1.0')
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from ..services import anilist, episode_titles, mal_sync, nyaa
+from ..services import anilist, archive, episode_titles, mal_sync, nyaa
 from ..storage import library, watch_progress
 from .common import IMAGE_POOL
 from .i18n import tr
@@ -107,7 +107,7 @@ class DetailUI:
 
         batch_search_row = Gtk.Box(spacing=8)
         self.batch_search_query = Gtk.Entry(
-            placeholder_text=tr('Consulta ou link do Nyaa (ex: https://nyaa.si/view/…)'),
+            placeholder_text=tr('Consulta ou link (Nyaa / Archive.org)'),
             hexpand=True,
         )
         self.batch_search_query.set_activates_default(True)
@@ -137,7 +137,7 @@ class DetailUI:
         self.batch_list.set_placeholder(Adw.StatusPage(
             icon_name='folder-videos-symbolic',
             title=tr('Nenhum batch salvo ainda'),
-            description=tr('Use “Buscar batches” ou cole um link do Nyaa (nyaa.si/view/…).'),
+            description=tr('Use “Buscar batches” ou cole um link do Nyaa ou Archive.org.'),
         ))
         self.batch_scroll = Gtk.ScrolledWindow(vexpand=True)
         self.batch_scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -626,24 +626,28 @@ class DetailUI:
             GLib.source_remove(source)
             self._batch_link_source = 0
 
+    @staticmethod
+    def _parse_batch_link(text):
+        return nyaa.parse_view_url(text) or archive.parse_url(text)
+
     def batch_query_changed(self, *_args):
         if getattr(self, '_updating_batch_query', False):
             return
         text = self.batch_search_query.get_text().strip()
-        view_url = nyaa.parse_view_url(text)
-        if not view_url:
+        batch_url = self._parse_batch_link(text)
+        if not batch_url:
             self._cancel_batch_link_timer()
             self._last_auto_batch_url = ''
             return
-        if view_url == getattr(self, '_last_auto_batch_url', ''):
+        if batch_url == getattr(self, '_last_auto_batch_url', ''):
             return
         self._cancel_batch_link_timer()
-        self._last_auto_batch_url = view_url
-        self._batch_link_source = GLib.timeout_add(120, self._trigger_pasted_batch_link, view_url)
+        self._last_auto_batch_url = batch_url
+        self._batch_link_source = GLib.timeout_add(120, self._trigger_pasted_batch_link, batch_url)
 
     def _trigger_pasted_batch_link(self, expected_url):
         self._batch_link_source = 0
-        if nyaa.parse_view_url(self.batch_search_query.get_text().strip()) == expected_url:
+        if self._parse_batch_link(self.batch_search_query.get_text().strip()) == expected_url:
             self.search_edited_batches()
         return False
 
