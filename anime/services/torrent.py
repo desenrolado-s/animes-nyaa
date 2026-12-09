@@ -144,7 +144,10 @@ def episode_number(filename):
     season = re.search(r'\bS\d{1,2}[ ._-]*E(?:P)?0*(\d{1,3})(?!\d)', filename, re.IGNORECASE)
     if season:
         return int(season.group(1))
-    explicit = re.search(r'\b(?:EP(?:ISODE)?)[ ._-]*0*(\d{1,3})(?!\d)', filename, re.IGNORECASE)
+    explicit = re.search(
+        r'\b(?:EP(?:IS[ÓO]DIO|ISODE)?|CAP(?:[IÍ]TULO)?|CHAPTER)[ ._-]*0*(\d{1,3})(?!\d)',
+        filename, re.IGNORECASE,
+    )
     if explicit:
         return int(explicit.group(1))
     after_separator = re.search(r'[-~–]\s*0*(\d{1,3})(?=\s|[._\[(]|$)', filename)

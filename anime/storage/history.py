@@ -16,7 +16,7 @@ def load():
         return []
 
 
-def record(item, anime=None, file_index=None, file_name=None, episode_number=None):
+def record(item, anime=None, file_index=None, file_name=None, episode_number=None, stream_url=None):
     rows = load()
     entry = {
         'title': (anime or {}).get('display_title') or item['title'],
@@ -24,6 +24,8 @@ def record(item, anime=None, file_index=None, file_name=None, episode_number=Non
         'size': item.get('size', ''),
         'watched_at': datetime.now(timezone.utc).isoformat(),
     }
+    if stream_url:
+        entry['stream_url'] = stream_url
     if file_index is not None:
         entry['file_index'] = file_index
     if file_name:

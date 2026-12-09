@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from anime.services import lastfm, nyaa, torrent
+from anime.services import archive, lastfm, nyaa, torrent
 from anime.storage import history, lastfm_progress, settings, watch_progress
 from anime.ui.i18n import tr
 
@@ -132,6 +132,47 @@ class SearchParsingTests(unittest.TestCase):
         with patch.object(nyaa, '_fetch_html', return_value='<html><body>Not found</body></html>'):
             with self.assertRaises(ValueError):
                 nyaa.fetch_view('https://nyaa.si/view/2126205')
+
+    def test_archive_url_parsing_and_metadata_extraction(self):
+        self.assertEqual(
+            archive.parse_url('https://archive.org/download/monster-ptbr'),
+            'https://archive.org/download/monster-ptbr',
+        )
+        self.assertEqual(
+            archive.parse_url('https://www.archive.org/details/monster-ptbr/#top'),
+            'https://archive.org/download/monster-ptbr',
+        )
+        self.assertEqual(
+            archive.parse_url('archive.org/download/monster-ptbr/TIPE%20MKV/'),
+            'https://archive.org/download/monster-ptbr/TIPE%20MKV',
+        )
+        self.assertIsNone(archive.parse_url('https://nyaa.si/view/2126205'))
+        self.assertIsNone(archive.parse_url('https://archive.org/about/'))
+
+        metadata = {
+            'metadata': {'title': 'Monster PT-BR', 'date': '2024-01-01'},
+            'files': [
+                {'name': 'LEIA.txt', 'size': '100', 'source': 'original'},
+                {'name': 'TIPE MKV/Monster - Chapter 11 - Kinderheim 511.mkv', 'size': '500000000', 'source': 'original'},
+                {'name': 'TIPE MKV/Monster - Chapter 11 - Kinderheim 511.mp4', 'size': '300000000', 'source': 'derivative'},
+                {'name': 'Other/Extra.mkv', 'size': '100000000', 'source': 'original'},
+            ],
+        }
+        with patch.object(archive, '_fetch_metadata', return_value=metadata):
+            item = archive.fetch_item('https://archive.org/download/monster-ptbr/TIPE%20MKV')
+        self.assertEqual(item['title'], 'Monster PT-BR')
+        self.assertEqual(item['source_type'], 'archive')
+        self.assertEqual(item['magnet'], 'https://archive.org/download/monster-ptbr/TIPE%20MKV')
+        self.assertEqual(item['file_count'], 1)
+        self.assertEqual(item['size'], '500 MB')
+        self.assertEqual(item['archive_files'], [{
+            'index': 0,
+            'name': 'TIPE MKV/Monster - Chapter 11 - Kinderheim 511.mkv',
+            'size': '500 MB',
+            'url': 'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2011%20-%20Kinderheim%20511.mkv',
+        }])
+        self.assertEqual(torrent.episode_number('TIPE MKV/Monster - Chapter 11 - Kinderheim 511.mkv'), 11)
+        self.assertEqual(torrent.episode_number('Monster - Chapter 55 - Room Number 402.mkv'), 55)
 
     def test_trusted_group_detection_and_sorting(self):
         self.assertTrue(nyaa.is_trusted_group('[Erai-raws] Jujutsu Kaisen - 01 [1080p]'))
