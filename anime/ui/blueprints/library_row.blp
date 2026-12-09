@@ -1,0 +1,35 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.ActionRow row {
+  use-markup: false;
+
+  [prefix]
+  Gtk.Overlay poster_overlay {
+    width-request: 64;
+    height-request: 90;
+
+    child: Gtk.Image {
+      icon-name: "image-x-generic-symbolic";
+    };
+
+    [overlay]
+    Gtk.Picture cover_picture {
+      width-request: 64;
+      height-request: 90;
+      content-fit: cover;
+      can-shrink: true;
+      visible: false;
+    }
+  }
+
+  [suffix]
+  Gtk.Button open_button {
+    label: _("Abrir");
+  }
+
+  [suffix]
+  Gtk.Button remove_button {
+    label: _("Remover");
+  }
+}

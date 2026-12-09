@@ -1,42 +1,19 @@
 """History page with readable release details and playback actions."""
 from datetime import datetime
 
-import gi
-gi.require_version('Adw', '1')
-gi.require_version('Gtk', '4.0')
-from gi.repository import Adw, Gtk
-
 from ..storage import history
 from .i18n import tr
+from .loader import bind_widgets, load_ui
 
 
 class HistoryUI:
     def build_history_page(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        heading = Gtk.Box(spacing=10, valign=Gtk.Align.CENTER)
-        title = self.label('Histórico', 'title-1')
-        title.set_hexpand(True)
-        heading.append(title)
-        self.history_count = self.label('', 'dim-label')
-        heading.append(self.history_count)
-        clear_button = self.button('Limpar histórico', self.clear_history)
-        clear_button.add_css_class('destructive-action')
-        heading.append(clear_button)
-        page.append(heading)
-
-        self.history_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-        self.history_list.add_css_class('boxed-list')
-        self.history_list.set_vexpand(True)
-        self.history_list.set_placeholder(Adw.StatusPage(
-            icon_name='document-open-recent-symbolic',
-            title=tr('Seu histórico está vazio'),
-            description=tr('Os animes reproduzidos aparecerão aqui.'),
-        ))
-        scroller = Gtk.ScrolledWindow(vexpand=True)
-        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_child(self.history_list)
-        page.append(scroller)
-        return page
+        builder = load_ui('history_page')
+        bind_widgets(self, builder, 'history_count', 'history_list')
+        clear_button = builder.get_object('clear_history_button')
+        clear_button.connect('clicked', lambda *_: self.clear_history())
+        self.set_pointer_cursor(clear_button)
+        return builder.get_object('history_page')
 
     def show_history(self):
         self.refresh_history_page()
@@ -53,15 +30,18 @@ class HistoryUI:
             released = item.get('release') or ''
             watched = self.history_timestamp(item.get('watched_at', ''))
             details = '   ·   '.join(value for value in (episode, item.get('size', ''), watched) if value)
-            row = Adw.ActionRow()
-            row.set_use_markup(False)
+
+            builder = load_ui('history_row')
+            row = builder.get_object('row')
             row.set_title(title)
             row.set_subtitle(details)
-            row.add_prefix(Gtk.Image.new_from_icon_name('media-playback-start-symbolic'))
             if released and released != episode:
                 row.set_tooltip_text(released)
-            row.add_suffix(self.button('Reproduzir', lambda selected=item: self.play_history_item(selected)))
-            row.add_suffix(self.button('Remover', lambda selected=item: self.remove_history_item(selected)))
+            play_button = builder.get_object('play_button')
+            play_button.connect('clicked', lambda *_args, selected=item: self.play_history_item(selected))
+            remove_button = builder.get_object('remove_button')
+            remove_button.connect('clicked', lambda *_args, selected=item: self.remove_history_item(selected))
+            self.set_pointer_cursor(play_button, remove_button)
             self.history_list.append(row)
 
     @staticmethod

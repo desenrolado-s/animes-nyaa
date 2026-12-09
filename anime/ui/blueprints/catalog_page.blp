@@ -1,0 +1,67 @@
+using Gtk 4.0;
+
+Gtk.Box catalog_page {
+  orientation: vertical;
+  spacing: 10;
+
+  Gtk.Label catalog_heading {
+    label: _("Em alta no AniList");
+    xalign: 0;
+    wrap: true;
+  }
+
+  Gtk.Overlay {
+    child: Gtk.ScrolledWindow {
+      vexpand: true;
+      hscrollbar-policy: never;
+      vscrollbar-policy: automatic;
+
+      child: Gtk.FlowBox catalog_grid {
+        selection-mode: none;
+        min-children-per-line: 2;
+        max-children-per-line: 7;
+        row-spacing: 12;
+        column-spacing: 10;
+        homogeneous: true;
+        vexpand: true;
+        activate-on-single-click: true;
+        margin-bottom: 64;
+      };
+    };
+
+    [overlay]
+    Gtk.Button more_button {
+      label: _("Carregar mais");
+      width-request: 150;
+      halign: center;
+      valign: end;
+      margin-bottom: 15;
+      visible: false;
+
+      styles [
+        "suggested-action",
+      ]
+    }
+
+    [overlay]
+    Gtk.Box more_loading {
+      halign: center;
+      valign: end;
+      margin-bottom: 15;
+      width-request: 48;
+      height-request: 48;
+      visible: false;
+
+      styles [
+        "card",
+      ]
+
+      Gtk.Spinner more_spinner {
+        width-request: 24;
+        height-request: 24;
+        halign: center;
+        valign: center;
+      }
+    }
+  }
+}

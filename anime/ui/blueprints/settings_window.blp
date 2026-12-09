@@ -1,0 +1,129 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesWindow settings_window {
+  modal: true;
+  title: _("Configurações");
+  default-width: 700;
+  default-height: 620;
+
+  Adw.PreferencesPage general_page {
+    title: _("Geral");
+    icon-name: "preferences-system-symbolic";
+
+    Adw.PreferencesGroup language_group {
+      title: _("Idioma");
+
+      Adw.ActionRow language_row {
+        title: _("Idioma do aplicativo");
+        subtitle: _("A interface é atualizada imediatamente.");
+
+        [suffix]
+        Gtk.DropDown language_dropdown {
+          valign: center;
+
+          model: Gtk.StringList {
+            strings [
+              _("English"),
+              _("Português"),
+            ]
+          };
+        }
+      }
+    }
+
+    Adw.PreferencesGroup downloads_group {
+      title: _("Downloads temporários");
+      description: _("Escolha onde o WebTorrent armazena os dados enquanto reproduz vídeos.");
+
+      Adw.ActionRow temp_dir_row {
+        title: _("Pasta dos vídeos temporários");
+
+        [suffix]
+        Gtk.Box {
+          orientation: horizontal;
+          spacing: 6;
+          valign: center;
+
+          Gtk.Button choose_temp_dir_button {
+            label: _("Escolher pasta");
+          }
+
+          Gtk.Button reset_temp_dir_button {
+            label: _("Usar /tmp");
+          }
+        }
+      }
+    }
+
+    Adw.PreferencesGroup lastfm_group {
+      title: "Last.fm";
+      description: _("Envie a abertura e o encerramento de cada episódio na primeira reprodução.");
+
+      Adw.ActionRow {
+        title: _("Chave de API");
+
+        [suffix]
+        Gtk.Entry lastfm_api_key_entry {
+          placeholder-text: _("Chave de API do Last.fm");
+          hexpand: true;
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Segredo da API");
+
+        [suffix]
+        Gtk.PasswordEntry lastfm_api_secret_entry {
+          placeholder-text: _("Segredo da API");
+          hexpand: true;
+          show-peek-icon: true;
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Enviar temas ao Last.fm");
+        subtitle: _("Cada episódio é enviado uma única vez.");
+        activatable-widget: lastfm_enabled_switch;
+
+        [suffix]
+        Gtk.Switch lastfm_enabled_switch {
+          valign: center;
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Conectar conta");
+
+        [suffix]
+        Gtk.Label lastfm_status {
+          xalign: 1;
+          wrap: true;
+          max-width-chars: 30;
+        }
+
+        [suffix]
+        Gtk.Button lastfm_connect_button {
+          label: _("Autorizar");
+        }
+
+        [suffix]
+        Gtk.Button lastfm_finish_button {
+          label: _("Concluir conexão");
+          visible: false;
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Credenciais do aplicativo");
+        subtitle: _("Crie uma chave em last.fm/api/account/create. Os dados ficam neste computador.");
+
+        [suffix]
+        Gtk.LinkButton {
+          uri: "https://www.last.fm/api/account/create";
+          label: _("Obter chave");
+        }
+      }
+    }
+  }
+}

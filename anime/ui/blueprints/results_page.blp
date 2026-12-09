@@ -1,0 +1,202 @@
+using Gtk 4.0;
+using Adw 1;
+
+Gtk.Box results_page {
+  orientation: vertical;
+  spacing: 10;
+  margin-top: 10;
+  margin-bottom: 12;
+  margin-start: 14;
+  margin-end: 14;
+
+  Gtk.Box nav {
+    spacing: 8;
+    valign: center;
+    margin-bottom: 2;
+
+    Gtk.Button back_to_episodes_button {
+      icon-name: "go-previous-symbolic";
+      tooltip-text: _("Voltar aos episódios");
+
+      styles [
+        "flat",
+      ]
+    }
+
+    Gtk.Label results_heading {
+      label: "";
+      xalign: 0;
+      wrap: true;
+      hexpand: true;
+      ellipsize: end;
+
+      styles [
+        "title-2",
+      ]
+    }
+  }
+
+  Gtk.Box search_card {
+    orientation: vertical;
+    margin-bottom: 6;
+
+    styles [
+      "card",
+    ]
+
+    Gtk.Box search_inner {
+      orientation: vertical;
+      spacing: 8;
+      margin-top: 14;
+      margin-bottom: 14;
+      margin-start: 14;
+      margin-end: 14;
+
+      Gtk.Box header_box {
+        spacing: 8;
+        valign: center;
+
+        Gtk.Label {
+          label: _("Consulta enviada ao Nyaa");
+          xalign: 0;
+          wrap: true;
+          hexpand: true;
+
+          styles [
+            "caption-heading",
+          ]
+        }
+
+        Gtk.MenuButton search_info_button {
+          icon-name: "dialog-information-symbolic";
+          tooltip-text: _("Ver termos de busca alternativos");
+          valign: center;
+          visible: false;
+
+          styles [
+            "flat",
+          ]
+
+          popover: Gtk.Popover {
+            child: Gtk.Box {
+              orientation: vertical;
+              spacing: 6;
+              margin-top: 10;
+              margin-bottom: 10;
+              margin-start: 12;
+              margin-end: 12;
+
+              Gtk.Label {
+                label: _("Consultas enviadas ao Nyaa");
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "heading",
+                ]
+              }
+
+              Gtk.Label search_trace {
+                label: "";
+                xalign: 0;
+                wrap: true;
+                max-width-chars: 42;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+            };
+          };
+        }
+      }
+
+      Gtk.Box query_row {
+        spacing: 8;
+
+        Gtk.Entry release_query {
+          placeholder-text: _("Termos usados na pesquisa");
+          hexpand: true;
+          activates-default: true;
+        }
+
+        Gtk.Button search_releases_button {
+          label: _("Buscar");
+
+          styles [
+            "suggested-action",
+          ]
+        }
+      }
+
+      Gtk.Revealer extra_pattern_revealer {
+        transition-type: slide_down;
+
+        child: Gtk.Entry extra_pattern {
+          placeholder-text: "E.g. 1080p, [Group], dual audio";
+          tooltip-text: _("Este termo será acrescentado à consulta principal.");
+          hexpand: true;
+        };
+      }
+
+      Gtk.Box pattern_actions {
+        spacing: 8;
+
+        Gtk.Button extra_pattern_button {
+          label: _("＋ Adicionar padrão de pesquisa");
+
+          styles [
+            "flat",
+          ]
+        }
+      }
+    }
+  }
+
+  Gtk.Label results_count {
+    label: _("Resultados encontrados");
+    xalign: 0;
+    wrap: true;
+
+    styles [
+      "heading",
+    ]
+  }
+
+  Gtk.ScrolledWindow {
+    vexpand: true;
+    hscrollbar-policy: never;
+    vscrollbar-policy: automatic;
+
+    child: Gtk.ListBox release_list {
+      selection-mode: single;
+
+      styles [
+        "boxed-list",
+      ]
+
+      [placeholder]
+      Adw.StatusPage {
+        icon-name: "system-search-symbolic";
+        title: _("Nenhuma release encontrada");
+        description: _("Altere os termos da consulta e tente novamente.");
+      }
+    };
+  }
+
+  Gtk.Box actions {
+    spacing: 10;
+
+    Gtk.Button play_selected_button {
+      label: _("▶  Assistir selecionado");
+
+      styles [
+        "suggested-action",
+      ]
+    }
+
+    Gtk.Button open_nyaa_button {
+      label: _("Busca no Nyaa");
+    }
+  }
+}

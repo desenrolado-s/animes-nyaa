@@ -2,10 +2,8 @@
 from concurrent.futures import ThreadPoolExecutor
 
 import gi
-gi.require_version('Adw', '1')
 gi.require_version('Gtk', '4.0')
-from gi.repository import Adw, Gtk
-from gi.repository import GLib
+from gi.repository import GLib, Gtk
 
 from .i18n import tr
 
@@ -14,17 +12,10 @@ CATEGORY_CODES = ('1_0', '1_2', '1_3', '1_4')
 
 
 class CommonUI:
-    def label(self, text, style=''):
-        item = Gtk.Label(label=tr(text), xalign=0, wrap=True)
-        if style:
-            item.add_css_class(style)
-        return item
-
-    def button(self, text, callback):
-        item = Gtk.Button(label=tr(text))
-        item.set_cursor_from_name('pointer')
-        item.connect('clicked', lambda *_: callback())
-        return item
+    @staticmethod
+    def set_pointer_cursor(*widgets):
+        for widget in widgets:
+            widget.set_cursor_from_name('pointer')
 
     def show_notice(self, message):
         self.notification_label.set_text(tr(message))

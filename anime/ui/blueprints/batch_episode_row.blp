@@ -1,0 +1,37 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.ActionRow row {
+  use-markup: false;
+  activatable: true;
+
+  [prefix]
+  Gtk.Label number_badge {
+    width-request: 28;
+
+    styles [
+      "numeric",
+      "heading",
+    ]
+  }
+
+  [suffix]
+  Gtk.Button play_button {
+    icon-name: "media-playback-start-symbolic";
+
+    styles [
+      "suggested-action",
+    ]
+  }
+
+  [suffix]
+  Gtk.Image watched_badge {
+    icon-name: "emblem-ok-symbolic";
+    tooltip-text: _("Assistido");
+    visible: false;
+
+    styles [
+      "success",
+    ]
+  }
+}

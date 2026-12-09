@@ -69,6 +69,17 @@ Run the unit test suite before opening a Pull Request:
 python3 -m unittest discover -s tests -v
 ```
 
+### Editing the UI (Blueprint)
+All GTK 4 / Libadwaita layouts live in [anime/ui/blueprints/](anime/ui/blueprints/) as `.blp` Blueprint files, with precompiled `.ui` files in [anime/ui/compiled/](anime/ui/compiled/).
+
+- **Automatic dev reload:** When running `./anime-nyaa` from source with `blueprint-compiler` installed, any `.blp` file newer than its compiled `.ui` file is automatically recompiled on load.
+- **Before committing UI changes:** Recompile all templates so users and CI environments without `blueprint-compiler` stay in sync:
+  ```sh
+  ./scripts/compile-blueprints.sh
+  ```
+- **Translations:** Mark user-facing strings in `.blp` with `_("...")`. The template loader translates them at runtime via `anime/ui/i18n.py`.
+- **Naming convention:** Widget IDs in `.blp` match the Python attributes bound via `bind_widgets(...)` in `anime/application.py` and `anime/ui/*.py`.
+
 ---
 
 ## 4. Commits and Pull Request

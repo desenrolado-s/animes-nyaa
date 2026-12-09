@@ -1,0 +1,21 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.ActionRow row {
+  use-markup: false;
+
+  [prefix]
+  Gtk.Image {
+    icon-name: "media-playback-start-symbolic";
+  }
+
+  [suffix]
+  Gtk.Button play_button {
+    label: _("Reproduzir");
+  }
+
+  [suffix]
+  Gtk.Button remove_button {
+    label: _("Remover");
+  }
+}

@@ -1,0 +1,529 @@
+using Gtk 4.0;
+using Adw 1;
+
+Gtk.Box anime_page {
+  orientation: vertical;
+  spacing: 8;
+  margin-bottom: 6;
+
+  Gtk.Box nav {
+    spacing: 12;
+    valign: center;
+    margin-top: 8;
+    margin-bottom: 2;
+    margin-start: 12;
+    margin-end: 12;
+
+    Gtk.Button back_to_catalog_button {
+      icon-name: "go-previous-symbolic";
+      tooltip-text: _("Voltar ao catálogo");
+
+      styles [
+        "flat",
+      ]
+    }
+
+    Adw.ViewSwitcher anime_switcher {
+      stack: anime_tabs;
+      policy: wide;
+      hexpand: true;
+      halign: center;
+    }
+  }
+
+  Gtk.Paned anime_paned {
+    orientation: horizontal;
+    wide-handle: true;
+    vexpand: true;
+    hexpand: true;
+    resize-start-child: false;
+    resize-end-child: true;
+    shrink-start-child: false;
+    position: 390;
+
+    start-child: Gtk.ScrolledWindow {
+      vexpand: true;
+      hscrollbar-policy: never;
+      vscrollbar-policy: automatic;
+
+      child: Gtk.Box overview_panel {
+        orientation: vertical;
+        spacing: 12;
+        width-request: 340;
+        margin-top: 10;
+        margin-bottom: 12;
+        margin-start: 14;
+        margin-end: 8;
+
+        styles [
+          "card",
+        ]
+
+        Gtk.Picture anime_poster {
+          width-request: 180;
+          height-request: 250;
+          content-fit: cover;
+          can-shrink: true;
+          halign: center;
+          margin-top: 18;
+          margin-bottom: 4;
+          margin-start: 16;
+          margin-end: 16;
+
+          styles [
+            "card",
+          ]
+        }
+
+        Gtk.Box anime_info {
+          orientation: vertical;
+          spacing: 10;
+          margin-top: 8;
+          margin-bottom: 20;
+          margin-start: 22;
+          margin-end: 22;
+
+          Gtk.Label overview_title {
+            label: "";
+            xalign: 0.5;
+            wrap: true;
+            justify: center;
+            max-width-chars: 30;
+
+            styles [
+              "title-1",
+            ]
+          }
+
+          Gtk.Label anime_metadata {
+            label: "";
+            xalign: 0.5;
+            wrap: true;
+            justify: center;
+
+            styles [
+              "dim-label",
+            ]
+          }
+
+          Gtk.Label anime_genres {
+            label: "";
+            xalign: 0.5;
+            wrap: true;
+            justify: center;
+
+            styles [
+              "dim-label",
+            ]
+          }
+
+          Gtk.Button my_list_button {
+            label: _("＋ Minha lista");
+          }
+
+          Gtk.Label {
+            label: "MyAnimeList";
+            xalign: 0;
+            wrap: true;
+
+            styles [
+              "caption-heading",
+            ]
+          }
+
+          Gtk.Label anime_mal_status {
+            label: "";
+            xalign: 0;
+            wrap: true;
+
+            styles [
+              "dim-label",
+            ]
+          }
+
+          Gtk.Button mal_track_button {}
+
+          Gtk.Button mal_edit_button {
+            label: _("Editar MyAnimeList");
+          }
+
+          Gtk.Label {
+            label: _("SINOPSE");
+            xalign: 0;
+            wrap: true;
+
+            styles [
+              "caption-heading",
+            ]
+          }
+
+          Gtk.Label anime_summary {
+            label: "";
+            xalign: 0;
+            wrap: true;
+            lines: 4;
+            ellipsize: end;
+          }
+        }
+      };
+    };
+
+    end-child: Adw.ViewStack anime_tabs {
+      vexpand: true;
+      hexpand: true;
+
+      Adw.ViewStackPage {
+        name: "episodes";
+        title: _("Episódios");
+
+        child: Gtk.Stack episode_tab_stack {
+          vexpand: true;
+          transition-type: crossfade;
+
+          Gtk.StackPage {
+            name: "episodes";
+
+            child: Gtk.Box episode_panel {
+              orientation: vertical;
+              spacing: 12;
+              margin-top: 10;
+              margin-bottom: 12;
+              margin-start: 14;
+              margin-end: 14;
+
+              Gtk.Box heading {
+                spacing: 8;
+                valign: center;
+                margin-bottom: 2;
+
+                Gtk.Label {
+                  label: _("Episódios");
+                  xalign: 0;
+                  wrap: true;
+                  hexpand: true;
+
+                  styles [
+                    "title-2",
+                  ]
+                }
+
+                Gtk.Label episode_count_label {
+                  label: "";
+                  xalign: 0;
+                  wrap: true;
+
+                  styles [
+                    "dim-label",
+                  ]
+                }
+              }
+
+              Gtk.SearchEntry episode_search {
+                placeholder-text: _("Filtrar episódios…");
+                search-delay: 120;
+                margin-bottom: 4;
+              }
+
+              Gtk.Stack episode_content {
+                vexpand: true;
+                transition-type: crossfade;
+
+                Gtk.StackPage {
+                  name: "list";
+
+                  child: Gtk.ScrolledWindow episode_scroll {
+                    vexpand: true;
+                    hscrollbar-policy: never;
+                    vscrollbar-policy: automatic;
+
+                    child: Gtk.ListBox episode_list {
+                      selection-mode: none;
+                      vexpand: true;
+
+                      styles [
+                        "boxed-list",
+                      ]
+
+                      [placeholder]
+                      Gtk.Label {
+                        label: _("Nenhum episódio corresponde à busca.");
+                        xalign: 0;
+                        wrap: true;
+                        margin-top: 24;
+                        halign: center;
+
+                        styles [
+                          "dim-label",
+                        ]
+                      }
+                    };
+                  };
+                }
+
+                Gtk.StackPage {
+                  name: "empty";
+
+                  child: Adw.StatusPage {
+                    icon-name: "view-list-symbolic";
+                    title: _("Episódios indisponíveis");
+                    description: _("AniList não informa a quantidade de episódios. Confira os batches disponíveis.");
+
+                    child: Gtk.Button empty_view_batches_button {
+                      label: _("Ver batches");
+                    };
+                  };
+                }
+              }
+            };
+          }
+        };
+      }
+
+      Adw.ViewStackPage {
+        name: "batches";
+        title: "Batches";
+
+        child: Gtk.Stack batch_view {
+          vexpand: true;
+          transition-type: crossfade;
+
+          Gtk.StackPage {
+            name: "catalog";
+
+            child: Gtk.Box batch_catalog_page {
+              orientation: vertical;
+              spacing: 10;
+              margin-top: 10;
+              margin-bottom: 12;
+              margin-start: 14;
+              margin-end: 14;
+
+              Gtk.Box batch_search_card {
+                orientation: vertical;
+                margin-bottom: 6;
+
+                styles [
+                  "card",
+                ]
+
+                Gtk.Box batch_search_inner {
+                  orientation: vertical;
+                  spacing: 10;
+                  margin-top: 14;
+                  margin-bottom: 14;
+                  margin-start: 14;
+                  margin-end: 14;
+
+                  Gtk.Box header_box {
+                    spacing: 8;
+                    valign: center;
+
+                    Gtk.Image {
+                      icon-name: "folder-videos-symbolic";
+                    }
+
+                    Gtk.Label {
+                      label: _("Pesquisar batches no Nyaa");
+                      xalign: 0;
+                      wrap: true;
+                      hexpand: true;
+
+                      styles [
+                        "caption-heading",
+                      ]
+                    }
+
+                    Gtk.MenuButton batch_search_info_button {
+                      icon-name: "dialog-information-symbolic";
+                      tooltip-text: _("Ver termos de busca alternativos");
+                      valign: center;
+                      visible: false;
+
+                      styles [
+                        "flat",
+                      ]
+
+                      popover: Gtk.Popover {
+                        child: Gtk.Box {
+                          orientation: vertical;
+                          spacing: 6;
+                          margin-top: 10;
+                          margin-bottom: 10;
+                          margin-start: 12;
+                          margin-end: 12;
+
+                          Gtk.Label {
+                            label: _("Consultas de batches enviadas ao Nyaa");
+                            xalign: 0;
+                            wrap: true;
+
+                            styles [
+                              "heading",
+                            ]
+                          }
+
+                          Gtk.Label batch_search_trace {
+                            label: "";
+                            xalign: 0;
+                            wrap: true;
+                            max-width-chars: 42;
+
+                            styles [
+                              "dim-label",
+                            ]
+                          }
+                        };
+                      };
+                    }
+                  }
+
+                  Gtk.Box batch_search_row {
+                    spacing: 8;
+
+                    Gtk.Entry batch_search_query {
+                      placeholder-text: _("Consulta ou link (Nyaa / Archive.org)");
+                      hexpand: true;
+                      activates-default: true;
+                    }
+
+                    Gtk.Button batch_search_button {
+                      label: _("Buscar batches");
+
+                      styles [
+                        "suggested-action",
+                      ]
+                    }
+                  }
+
+                  Gtk.Entry batch_search_extra {
+                    placeholder-text: _("Padrão adicional (opcional)");
+                    hexpand: true;
+                    visible: false;
+                  }
+
+                  Gtk.Box pattern_actions {
+                    spacing: 8;
+
+                    Gtk.Button batch_pattern_button {
+                      label: _("＋ Adicionar padrão");
+
+                      styles [
+                        "flat",
+                      ]
+                    }
+                  }
+                }
+              }
+
+              Gtk.ScrolledWindow batch_scroll {
+                vexpand: true;
+                hscrollbar-policy: never;
+                vscrollbar-policy: automatic;
+
+                child: Gtk.ListBox batch_list {
+                  selection-mode: single;
+
+                  styles [
+                    "boxed-list",
+                  ]
+
+                  [placeholder]
+                  Adw.StatusPage {
+                    icon-name: "folder-videos-symbolic";
+                    title: _("Nenhum batch salvo ainda");
+                    description: _("Use “Buscar batches” ou cole um link do Nyaa ou Archive.org.");
+                  }
+                };
+              }
+            };
+          }
+
+          Gtk.StackPage {
+            name: "episodes";
+
+            child: Gtk.Box batch_episodes_page {
+              orientation: vertical;
+              spacing: 10;
+              margin-top: 10;
+              margin-bottom: 12;
+              margin-start: 14;
+              margin-end: 14;
+
+              Gtk.Box batch_nav {
+                spacing: 8;
+                valign: center;
+                margin-bottom: 2;
+
+                Gtk.Button back_to_batches_button {
+                  icon-name: "go-previous-symbolic";
+                  tooltip-text: _("Voltar aos batches");
+
+                  styles [
+                    "flat",
+                  ]
+                }
+
+                Gtk.Label batch_episode_heading {
+                  label: "";
+                  xalign: 0;
+                  wrap: true;
+                  hexpand: true;
+                  max-width-chars: 56;
+                  ellipsize: end;
+
+                  styles [
+                    "title-3",
+                  ]
+                }
+
+                Gtk.Label batch_episode_count {
+                  label: "";
+                  xalign: 0;
+                  wrap: true;
+
+                  styles [
+                    "dim-label",
+                  ]
+                }
+              }
+
+              Gtk.SearchEntry batch_episode_search {
+                placeholder-text: _("Filtrar arquivos do batch…");
+                search-delay: 120;
+                margin-bottom: 4;
+              }
+
+              Gtk.ScrolledWindow batch_episode_scroll {
+                vexpand: true;
+                hscrollbar-policy: never;
+                vscrollbar-policy: automatic;
+
+                child: Gtk.ListBox batch_episode_list {
+                  selection-mode: none;
+                  vexpand: true;
+
+                  styles [
+                    "boxed-list",
+                  ]
+
+                  [placeholder]
+                  Gtk.Label {
+                    label: _("Nenhum episódio corresponde à busca.");
+                    xalign: 0;
+                    wrap: true;
+                    margin-top: 24;
+                    halign: center;
+
+                    styles [
+                      "dim-label",
+                    ]
+                  }
+                };
+              }
+            };
+          }
+        };
+      }
+    };
+  }
+}

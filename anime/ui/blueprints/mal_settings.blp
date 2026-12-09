@@ -1,0 +1,82 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.PreferencesGroup mal_group {
+  title: "MyAnimeList";
+  description: _("Acompanhe apenas os animes que você escolher.");
+
+  Adw.ActionRow {
+    title: _("ID do cliente MyAnimeList");
+
+    [suffix]
+    Gtk.Entry mal_client_entry {
+      hexpand: true;
+    }
+  }
+
+  Adw.ActionRow {
+    title: _("Segredo do cliente (se houver)");
+
+    [suffix]
+    Gtk.PasswordEntry mal_secret_entry {
+      hexpand: true;
+      show-peek-icon: true;
+    }
+  }
+
+  Adw.ActionRow {
+    title: _("URL de redirecionamento");
+
+    [suffix]
+    Gtk.Entry mal_redirect_entry {
+      hexpand: true;
+    }
+  }
+
+  Adw.ActionRow {
+    title: _("Aplicativo MyAnimeList");
+    subtitle: _("Crie um cliente de API e use a mesma URL de redirecionamento.");
+
+    [suffix]
+    Gtk.LinkButton {
+      uri: "https://myanimelist.net/apiconfig";
+      label: _("Criar cliente");
+    }
+  }
+
+  Adw.ActionRow {
+    title: _("Conectar conta");
+
+    [suffix]
+    Gtk.Label mal_status {
+      xalign: 1;
+      wrap: true;
+      max-width-chars: 28;
+    }
+
+    [suffix]
+    Gtk.Button mal_auth_button {
+      label: _("Autorizar");
+    }
+
+    [suffix]
+    Gtk.Button mal_disconnect_button {
+      label: _("Desconectar");
+    }
+  }
+
+  Adw.ActionRow {
+    title: _("URL após autorização");
+    subtitle: _("Se a conexão automática falhar, cole a URL completa de retorno.");
+
+    [suffix]
+    Gtk.Entry mal_callback_entry {
+      hexpand: true;
+    }
+
+    [suffix]
+    Gtk.Button mal_finish_button {
+      label: _("Concluir conexão");
+    }
+  }
+}

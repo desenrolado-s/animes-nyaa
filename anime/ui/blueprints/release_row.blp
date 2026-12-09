@@ -1,0 +1,37 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.ActionRow row {
+  use-markup: false;
+  activatable: true;
+
+  [prefix]
+  Gtk.Image source_icon {
+    icon-name: "package-x-generic-symbolic";
+  }
+
+  [suffix]
+  Gtk.Label seeders_label {
+    styles [
+      "success",
+      "numeric",
+    ]
+  }
+
+  [suffix]
+  Gtk.Label leechers_label {
+    styles [
+      "dim-label",
+    ]
+  }
+
+  [suffix]
+  Gtk.Button play_button {
+    icon-name: "media-playback-start-symbolic";
+    tooltip-text: _("Reproduzir esta release");
+
+    styles [
+      "suggested-action",
+    ]
+  }
+}
