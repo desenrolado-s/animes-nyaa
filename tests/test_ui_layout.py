@@ -137,6 +137,108 @@ class DetailLayoutTests(unittest.TestCase):
             update.assert_called_once_with(20, {'num_watched_episodes': 301, 'is_rewatching': 'true'})
             window.close()
 
+    def test_mal_editor_sets_start_and_finish_dates_when_marked_completed(self):
+        from datetime import date
+        from anime.services import mal_sync
+        from anime.storage import history, settings
+
+        today = date.today().isoformat()
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)), \
+                patch('anime.services.myanimelist.update_list_status') as update, \
+                patch.object(self.app, 'queue_mal_sync'):
+            settings.set_mal_credentials(username='alice', refresh_token='token')
+            mal_sync.set_tracked(100, True)
+            history._write([{
+                'title': 'Black Clover',
+                'magnet': 'magnet:1',
+                'watched_at': '2026-12-01T10:00:00+00:00',
+                'anilist_id': 100,
+            }])
+            self.app._show_mal_editor(self.app.current_anime, 20,
+                                      {'status': 'watching', 'num_episodes_watched': 11,
+                                       'score': 0, 'is_rewatching': False}, False)
+            windows = Gtk.Window.get_toplevels()
+            window = next(windows.get_item(i) for i in range(windows.get_n_items())
+                          if windows.get_item(i).get_transient_for() == self.app.window)
+            box = window.get_child()
+            widgets = []
+            child = box.get_first_child()
+            while child:
+                widgets.append(child)
+                child = child.get_next_sibling()
+            dropdown = next(c for c in widgets if isinstance(c, Gtk.DropDown))
+            dropdown.set_selected(1)  # completed
+            save_button = next(c for c in widgets if isinstance(c, Gtk.Button))
+            save_button.emit('clicked')
+            deadline = time.monotonic() + 2
+            while not update.called and time.monotonic() < deadline:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(0.01)
+            update.assert_called_once_with(20, {
+                'status': 'completed',
+                'start_date': '2026-12-01',
+                'finish_date': today,
+            })
+            window.close()
+
+    def test_mal_editor_preserves_existing_start_date_and_validates_dates(self):
+        from datetime import date
+        from anime.services import mal_sync
+        from anime.storage import settings
+        from anime.ui.i18n import tr
+
+        today = date.today().isoformat()
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)), \
+                patch('anime.services.myanimelist.update_list_status') as update, \
+                patch.object(self.app, 'queue_mal_sync'):
+            settings.set_mal_credentials(username='alice', refresh_token='token')
+            mal_sync.set_tracked(100, True)
+            self.app._show_mal_editor(self.app.current_anime, 20,
+                                      {'status': 'watching', 'num_episodes_watched': 11,
+                                       'start_date': '2026-01-10', 'score': 0, 'is_rewatching': False}, False)
+            windows = Gtk.Window.get_toplevels()
+            window = next(windows.get_item(i) for i in range(windows.get_n_items())
+                          if windows.get_item(i).get_transient_for() == self.app.window)
+            box = window.get_child()
+            widgets = []
+            child = box.get_first_child()
+            while child:
+                widgets.append(child)
+                child = child.get_next_sibling()
+            dropdown = next(c for c in widgets if isinstance(c, Gtk.DropDown))
+            dropdown.set_selected(1)  # completed
+            entries = []
+            for widget in widgets:
+                if isinstance(widget, Gtk.Box):
+                    col = widget.get_first_child()
+                    while col:
+                        if isinstance(col, Gtk.Box):
+                            inner = col.get_first_child()
+                            while inner:
+                                if isinstance(inner, Gtk.Entry):
+                                    entries.append(inner)
+                                inner = inner.get_next_sibling()
+                        col = col.get_next_sibling()
+            self.assertEqual(entries[0].get_text(), '2026-01-10')
+            self.assertEqual(entries[1].get_text(), today)
+            entries[1].set_text('invalid-date')
+            save_button = next(c for c in widgets if isinstance(c, Gtk.Button))
+            save_button.emit('clicked')
+            update.assert_not_called()
+            feedback = next(c for c in reversed(widgets) if isinstance(c, Gtk.Label))
+            self.assertEqual(feedback.get_text(), tr('Use o formato AAAA-MM-DD para as datas.'))
+            entries[1].set_text(today)
+            save_button.emit('clicked')
+            deadline = time.monotonic() + 2
+            while not update.called and time.monotonic() < deadline:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(0.01)
+            update.assert_called_once_with(20, {
+                'status': 'completed',
+                'finish_date': today,
+            })
+            window.close()
+
     def test_episode_search_keeps_overview_visible(self):
         with patch.object(self.app, 'search_releases'):
             self.app.search_episode(1)

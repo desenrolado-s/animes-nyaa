@@ -106,7 +106,8 @@ def user_name(token):
 
 
 def get_list_status(mal_id):
-    result = _request(f'{API_URL}/anime/{int(mal_id)}?fields=my_list_status', token=access_token())
+    fields = 'my_list_status{status,score,num_episodes_watched,is_rewatching,num_times_rewatched,start_date,finish_date,updated_at}'
+    result = _request(f'{API_URL}/anime/{int(mal_id)}?fields={fields}', token=access_token())
     return result.get('my_list_status')
 
 
