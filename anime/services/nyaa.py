@@ -32,6 +32,8 @@ class _SearchParser(HTMLParser):
             classes = set((attrs.get('class') or '').split())
             if href.startswith('magnet:'):
                 self.row['magnet'] = href
+            elif href.startswith('/download/') and href.endswith('.torrent'):
+                self.row['torrent_url'] = f'https://nyaa.si{href}'
             elif self.cell == 1 and href.startswith('/view/') and '#comments' not in href and 'comments' not in classes:
                 self.anchor = 'title'
 
@@ -113,10 +115,12 @@ class _ViewParser(HTMLParser):
             self._value_depth = 1
             self._value_parts = []
 
-        if tag == 'a' and not self.row['magnet']:
+        if tag == 'a':
             href = attrs_dict.get('href', '')
-            if href.startswith('magnet:'):
+            if href.startswith('magnet:') and not self.row['magnet']:
                 self.row['magnet'] = href
+            elif href.startswith('/download/') and href.endswith('.torrent') and not self.row.get('torrent_url'):
+                self.row['torrent_url'] = f'https://nyaa.si{href}'
 
     def handle_data(self, data):
         if self._in_title:
@@ -188,6 +192,8 @@ def fetch_view(url):
     parser.feed(content)
     if not parser.row['title'] or not parser.row['magnet']:
         raise ValueError('Não foi possível obter o torrent deste link do Nyaa.')
+    torrent_id = canonical.rsplit('/', 1)[-1]
+    parser.row.setdefault('torrent_url', f'https://nyaa.si/download/{torrent_id}.torrent')
     return parser.row
 
 

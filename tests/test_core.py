@@ -98,12 +98,33 @@ class SearchParsingTests(unittest.TestCase):
         self.assertEqual(row, {
             'title': 'Monster S01 & Extras [Tsundere-Raws]',
             'magnet': 'magnet:?xt=urn:btih:abc123&dn=Monster',
+            'torrent_url': 'https://nyaa.si/download/2126205.torrent',
             'seeders': '29',
             'leechers': '0',
             'downloads': '667',
             'size': '19.2 GiB',
             'date': '2026-06-28 04:53 UTC',
         })
+
+    def test_torrent_bencode_extraction_preserves_video_indexes_and_falls_back(self):
+        payload = (
+            b'd4:infod5:filesl'
+            b'd6:lengthi1024e4:pathl9:notes.txtee'
+            b'd6:lengthi169000000e4:pathl13:Show - 01.mkvee'
+            b'e4:name4:Showee'
+        )
+        with patch.object(torrent, 'download_torrent_file', return_value=payload):
+            files = torrent.list_video_files('magnet:test', torrent_url='https://nyaa.si/download/1.torrent')
+        self.assertEqual(files, [{'index': 1, 'name': 'Show/Show - 01.mkv', 'size': '169 MB'}])
+
+        fallback = type('Result', (), {'returncode': 0,
+                                      'stdout': '0 Show/Show - 01.mkv (1 GB)\n',
+                                      'stderr': ''})()
+        with patch.object(torrent, 'download_torrent_file', side_effect=OSError('offline')), \
+                patch.object(torrent.shutil, 'which', return_value='/usr/bin/webtorrent'), \
+                patch.object(torrent.subprocess, 'run', return_value=fallback):
+            files = torrent.list_video_files('magnet:test', torrent_url='https://nyaa.si/download/1.torrent')
+        self.assertEqual(files, [{'index': 0, 'name': 'Show/Show - 01.mkv', 'size': '1 GB'}])
 
     def test_fetch_view_rejects_incomplete_or_invalid_pages(self):
         with self.assertRaises(ValueError):

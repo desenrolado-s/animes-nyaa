@@ -477,3 +477,42 @@ class DetailLayoutTests(unittest.TestCase):
             [['Show Season 2 batch', 'Show Season 2 complete', 'Show Season 2 season', 'Show S02']],
         )
 
+    def test_pasting_nyaa_link_auto_loads_even_when_busy(self):
+        from anime.services import nyaa
+        from anime.ui import results_ui
+
+        fetched = {
+            'title': 'Monster.S01.rerip.480p.NF.WEB-DL.AAC2.0.x264.Dual.Audio.and.Multi.Subs-Emmid',
+            'magnet': 'magnet:?xt=urn:btih:0d97310b5654c77f4fab4487d5a3edc8173f758c',
+            'torrent_url': 'https://nyaa.si/download/1637315.torrent',
+            'size': '11.8 GiB',
+            'seeders': '3',
+            'leechers': '0',
+            'downloads': '1311',
+            'date': '2023-02-13 22:41 UTC',
+        }
+
+        class SyncThread:
+            def __init__(self, target=None, daemon=None):
+                self._target = target
+
+            def start(self):
+                self._target()
+
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)), \
+                patch.object(nyaa, 'fetch_view', return_value=dict(fetched)) as fetch_mock, \
+                patch.object(results_ui.threading, 'Thread', SyncThread), \
+                patch.object(GLib, 'idle_add', side_effect=lambda fn, *args: fn(*args)):
+            self.app.busy = True
+            self.app.batch_search_query.set_text('https://nyaa.si/view/1637315')
+            deadline = time.monotonic() + 2
+            while not fetch_mock.called and time.monotonic() < deadline:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(0.01)
+
+        fetch_mock.assert_called_once_with('https://nyaa.si/view/1637315')
+        self.assertEqual(len(self.app.batch_results), 1)
+        self.assertEqual(self.app.batch_results[0]['title'], fetched['title'])
+        self.assertFalse(self.app.busy)
+

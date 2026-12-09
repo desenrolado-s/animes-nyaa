@@ -170,8 +170,8 @@ class ResultsUI:
                     tr('Você pode buscar batches ou favoritar um para encontrá-lo aqui depois.'))
 
     def search_releases(self, query, mode='episode', episode=None, edited=False):
-        if self.busy:
-            return
+        self.release_search_request = getattr(self, 'release_search_request', 0) + 1
+        request_id = self.release_search_request
         self.busy = True
         self.show_notice('Buscando releases no Nyaa…')
         self.clear_release_rows()
@@ -188,13 +188,17 @@ class ResultsUI:
         if view_url:
             display_queries = [view_url]
             editable_query = view_url
+            self._last_auto_batch_url = view_url
         else:
             base_query_sets = [[query]] if edited else self.default_query_sets(mode, episode)
             query_sets = [[f'{term} {extra_pattern}'.strip() for term in terms] for terms in base_query_sets]
             display_queries = list(dict.fromkeys(term for terms in query_sets for term in terms))
             editable_query = query if edited else (base_query_sets[0][0] if base_query_sets and base_query_sets[0] else query)
         if mode == 'batch':
-            self.batch_search_query.set_text(editable_query)
+            if hasattr(self, '_set_batch_query_text'):
+                self._set_batch_query_text(editable_query)
+            else:
+                self.batch_search_query.set_text(editable_query)
             self.update_batch_search_trace(tr('Consultas: ') + '  ·  '.join(display_queries))
         else:
             self.release_query.set_text(editable_query)
@@ -232,7 +236,7 @@ class ResultsUI:
             except Exception as exc:
                 rows, error, searched = [], exc, []
             callback = self.finish_batches if mode == 'batch' else self.finish_releases
-            GLib.idle_add(callback, rows, error, query, searched)
+            GLib.idle_add(callback, rows, error, query, searched, request_id)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -307,7 +311,9 @@ class ResultsUI:
             else:
                 self.show_saved_batches()
 
-    def finish_batches(self, rows, error, query='', searched=None):
+    def finish_batches(self, rows, error, query='', searched=None, request_id=None):
+        if request_id is not None and request_id != getattr(self, 'release_search_request', request_id):
+            return False
         self.busy = False
         if error:
             self.show_notice(tr(f'Falha ao consultar batches no Nyaa: {tr(str(error))}'))
@@ -381,7 +387,9 @@ class ResultsUI:
         self.batch_results = self.sort_batches_by_favorite(self.batch_results)
         self.render_batch_rows()
 
-    def finish_releases(self, rows, error, query='', searched=None):
+    def finish_releases(self, rows, error, query='', searched=None, request_id=None):
+        if request_id is not None and request_id != getattr(self, 'release_search_request', request_id):
+            return False
         self.busy = False
         if error:
             self.show_notice(tr(f'Falha ao consultar Nyaa: {error}'))
@@ -445,7 +453,8 @@ class ResultsUI:
 
         def worker():
             try:
-                files, error = torrent.list_video_files(item['magnet']), None
+                files = torrent.list_video_files(item['magnet'], torrent_url=item.get('torrent_url'))
+                error = None
             except Exception as exc:
                 files, error = [], exc
             GLib.idle_add(self.finish_batch_episodes, files, error, item, request_id)

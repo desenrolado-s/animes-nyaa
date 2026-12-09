@@ -11,7 +11,7 @@ gi.require_version('Gtk', '4.0')
 gi.require_version('Pango', '1.0')
 from gi.repository import Adw, Gdk, GLib, Gtk, Pango
 
-from ..services import anilist, episode_titles, mal_sync
+from ..services import anilist, episode_titles, mal_sync, nyaa
 from ..storage import library, watch_progress
 from .common import IMAGE_POOL
 from .i18n import tr
@@ -112,6 +112,7 @@ class DetailUI:
         )
         self.batch_search_query.set_activates_default(True)
         self.batch_search_query.connect('activate', lambda *_: self.search_edited_batches())
+        self.batch_search_query.connect('changed', self.batch_query_changed)
         batch_search_row.append(self.batch_search_query)
         search_btn = self.button(tr('Buscar batches'), self.search_edited_batches)
         search_btn.add_css_class('suggested-action')
@@ -348,7 +349,9 @@ class DetailUI:
             self.episode_tab_stack.set_visible_child_name('episodes')
         self.anime_tabs.set_visible_child_name('episodes')
         self.batch_view.set_visible_child_name('catalog')
-        self.batch_search_query.set_text('')
+        self._cancel_batch_link_timer()
+        self._last_auto_batch_url = ''
+        self._set_batch_query_text('')
         self.update_batch_search_trace('')
         self.batch_search_performed = False
         self.populate_episodes(count)
@@ -610,7 +613,42 @@ class DetailUI:
         visible = not self.batch_search_extra.get_visible()
         self.batch_search_extra.set_visible(visible)
 
+    def _set_batch_query_text(self, text):
+        self._updating_batch_query = True
+        try:
+            self.batch_search_query.set_text(text)
+        finally:
+            self._updating_batch_query = False
+
+    def _cancel_batch_link_timer(self):
+        source = getattr(self, '_batch_link_source', 0)
+        if source:
+            GLib.source_remove(source)
+            self._batch_link_source = 0
+
+    def batch_query_changed(self, *_args):
+        if getattr(self, '_updating_batch_query', False):
+            return
+        text = self.batch_search_query.get_text().strip()
+        view_url = nyaa.parse_view_url(text)
+        if not view_url:
+            self._cancel_batch_link_timer()
+            self._last_auto_batch_url = ''
+            return
+        if view_url == getattr(self, '_last_auto_batch_url', ''):
+            return
+        self._cancel_batch_link_timer()
+        self._last_auto_batch_url = view_url
+        self._batch_link_source = GLib.timeout_add(120, self._trigger_pasted_batch_link, view_url)
+
+    def _trigger_pasted_batch_link(self, expected_url):
+        self._batch_link_source = 0
+        if nyaa.parse_view_url(self.batch_search_query.get_text().strip()) == expected_url:
+            self.search_edited_batches()
+        return False
+
     def search_batches(self, edited=False):
+        self._cancel_batch_link_timer()
         self.search_mode = 'batch'
         self.active_episode = None
         self.active_query = anilist.torrent_query(self.current_anime)
