@@ -7,12 +7,17 @@ on:
     branches: [main, dev]
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
   tests:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -21,3 +26,14 @@ jobs:
       - name: Run offline tests
         run: python -m unittest discover -s tests -v
 
+  build-check:
+    needs: tests
+    if: >-
+      (github.event_name == 'pull_request' && github.base_ref == 'main') ||
+      github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/build-linux.yml
+    with:
+      release_tag: v0.0.0-ci.${{ github.run_number }}
+      artifact_name: anime-nyaa-ci-assets
+      retention_days: 7
+      run_tests: false
