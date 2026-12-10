@@ -39,7 +39,9 @@ cp packaging/linux/anime-nyaa.png "$appdir/"
 cp packaging/linux/anime-nyaa.png "$appdir/.DirIcon"
 cp packaging/linux/anime-nyaa.png "$appdir/usr/share/icons/hicolor/256x256/apps/anime-nyaa.png"
 test -s "$appdir/anime-nyaa.png"
-cp "packaging/linux/${app_id}.metainfo.xml" "$appdir/usr/share/metainfo/${app_id}.metainfo.xml"
+# NOTE: appimagetool specifically looks for <desktop-basename>.appdata.xml in
+# usr/share/metainfo/ and ignores .metainfo.xml, emitting a missing-metadata warning.
+cp "packaging/linux/${app_id}.metainfo.xml" "$appdir/usr/share/metainfo/${app_id}.appdata.xml"
 
 cat > "$appdir/AppRun" <<'RUN'
 #!/bin/sh
