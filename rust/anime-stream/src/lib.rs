@@ -127,12 +127,14 @@ async fn stream_with_session(
     args: &StreamArgs,
     ipc_socket: &Path,
 ) -> Result<i32> {
+    let explicit_only_files = args.file_index.map(|idx| vec![idx]);
     let response = session
         .add_torrent(
             AddTorrent::from_url(args.magnet.as_str()),
             Some(AddTorrentOptions {
                 overwrite: true,
-                paused: true,
+                paused: explicit_only_files.is_none(),
+                only_files: explicit_only_files.clone(),
                 ..Default::default()
             }),
         )
@@ -168,15 +170,22 @@ async fn stream_with_session(
 
     emit_status("Metadados carregados. Preparando episódio…");
 
-    let only_files = HashSet::from([selected_index]);
-    session
-        .update_only_files(&handle, &only_files)
+    handle
+        .wait_until_initialized()
         .await
-        .context("failed to select target episode file")?;
-    session
-        .unpause(&handle)
-        .await
-        .context("failed to start torrent download")?;
+        .context("failed while initializing torrent")?;
+
+    if explicit_only_files.is_none() {
+        let only_files = HashSet::from([selected_index]);
+        session
+            .update_only_files(&handle, &only_files)
+            .await
+            .context("failed to select target episode file")?;
+        session
+            .unpause(&handle)
+            .await
+            .context("failed to start torrent download")?;
+    }
 
     let handle_for_server = Arc::clone(&handle);
     let server = StreamServer::start(file_len, move || {
