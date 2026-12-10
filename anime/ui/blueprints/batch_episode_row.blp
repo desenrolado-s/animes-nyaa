@@ -20,15 +20,6 @@ Adw.ActionRow row {
   }
 
   [suffix]
-  Gtk.Button play_button {
-    icon-name: "media-playback-start-symbolic";
-
-    styles [
-      "suggested-action",
-    ]
-  }
-
-  [suffix]
   Gtk.Image watched_badge {
     icon-name: "emblem-ok-symbolic";
     tooltip-text: _("Assistido");
@@ -36,6 +27,16 @@ Adw.ActionRow row {
 
     styles [
       "success",
+      "episode-watched-badge",
+    ]
+  }
+
+  [suffix]
+  Gtk.Button play_button {
+    icon-name: "media-playback-start-symbolic";
+
+    styles [
+      "suggested-action",
     ]
   }
 }

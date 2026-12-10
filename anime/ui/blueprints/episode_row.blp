@@ -21,15 +21,6 @@ Adw.ActionRow row {
   }
 
   [suffix]
-  Gtk.Button search_button {
-    icon-name: "system-search-symbolic";
-
-    styles [
-      "flat",
-    ]
-  }
-
-  [suffix]
   Gtk.Image watched_badge {
     icon-name: "emblem-ok-symbolic";
     tooltip-text: _("Assistido");
@@ -38,6 +29,15 @@ Adw.ActionRow row {
     styles [
       "success",
       "episode-watched-badge",
+    ]
+  }
+
+  [suffix]
+  Gtk.Button search_button {
+    icon-name: "system-search-symbolic";
+
+    styles [
+      "flat",
     ]
   }
 }
