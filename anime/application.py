@@ -1,9 +1,13 @@
 """GTK application shell and composition of the UI components."""
+from __future__ import annotations
+
 import os
 import signal
+import subprocess
 import sys
 import threading
 import webbrowser
+from typing import TYPE_CHECKING, Any
 
 import gi
 gi.require_version('Adw', '1')
@@ -25,6 +29,45 @@ from .ui.results_ui import ResultsUI
 
 
 class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, HistoryUI, LibraryUI, MalUI):
+    if TYPE_CHECKING:
+        window: Adw.ApplicationWindow
+        query: Gtk.SearchEntry
+        sidebar_revealer: Gtk.Revealer
+        sidebar_toggle: Gtk.ToggleButton
+        category: Gtk.DropDown
+        stack: Gtk.Stack
+        sidebar_paned: Gtk.Paned
+        main_overlay: Gtk.Overlay
+        notification_revealer: Gtk.Revealer
+        notification_label: Gtk.Label
+        playback_revealer: Gtk.Revealer
+        playback_spinner: Gtk.Spinner
+        playback_title_label: Gtk.Label
+        playback_status_label: Gtk.Label
+        playback_cancel_button: Gtk.Button
+
+        language_dropdown: Gtk.DropDown
+        lastfm_api_key_entry: Gtk.Entry
+        lastfm_api_secret_entry: Gtk.PasswordEntry
+        lastfm_enabled_switch: Gtk.Switch
+        lastfm_status: Gtk.Label
+        lastfm_connect_button: Gtk.Button
+        lastfm_finish_button: Gtk.Button
+
+        sidebar_position: int
+        sidebar_animating: bool
+        sidebar_animation_source: int
+        playback_process: subprocess.Popen[str] | None
+        playback_dismiss_timeout: int
+        notification_timeout: int
+        settings_window: Adw.PreferencesWindow | None
+        folder_chooser: Gtk.FileChooserNative | None
+        smoke_error: str | None
+        results: list[dict[str, Any]]
+        current_anime: dict[str, Any] | None
+        current_playback_session_id: int | None
+        cancelled_playback_sessions: set[int]
+
     def __init__(self, smoke=False):
         Adw.Application.__init__(self, application_id='io.github.desenrolado_s.AnimeNyaa')
         self.smoke = smoke
@@ -252,7 +295,7 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         if settings_window:
             settings_window.close()
         self.window.close()
-        self.window = None
+        self.window = None  # type: ignore[assignment]
         self.do_activate()
 
         def restore_page():

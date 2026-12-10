@@ -49,7 +49,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
       </object>
     </child>
     <child>
-      <object class="GtkScrolledWindow">
+      <object class="GtkScrolledWindow" id="history_scroll">
         <property name="vexpand">true</property>
         <property name="hscrollbar-policy">2</property>
         <property name="vscrollbar-policy">1</property>

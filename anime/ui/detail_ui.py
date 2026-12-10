@@ -1,10 +1,15 @@
 """Anime overview, searchable episode list and batch navigation."""
-from concurrent.futures import Future
-from html.parser import HTMLParser
-from html import unescape
+
+from __future__ import annotations
+
 import threading
+from concurrent.futures import Future
+from html import unescape
+from html.parser import HTMLParser
+from typing import TYPE_CHECKING, Any, Sequence
 
 import gi
+
 gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, GLib, Gtk
@@ -14,6 +19,11 @@ from ..storage import library, watch_progress
 from .common import IMAGE_POOL
 from .i18n import tr
 from .loader import bind_widgets, load_ui
+
+if TYPE_CHECKING:
+    from gi.repository import Adw
+
+    from .contracts import AnimeAppProtocol
 
 
 EPISODE_RENDER_BATCH_SIZE = 40
@@ -30,21 +40,99 @@ class _PlainText(HTMLParser):
 
 
 class DetailUI:
-    def build_anime_page(self):
+    if TYPE_CHECKING:
+        anime_tabs: Adw.ViewStack
+        anime_switcher: Adw.ViewSwitcher
+        anime_paned: Gtk.Paned
+        anime_ep_scroll: Gtk.ScrolledWindow
+        anime_poster: Gtk.Picture
+        anime_info: Gtk.Box
+        overview_title: Gtk.Label
+        anime_metadata: Gtk.Label
+        anime_genres: Gtk.Label
+        my_list_button: Gtk.Button
+        anime_mal_status: Gtk.Label
+        mal_track_button: Gtk.Button
+        mal_edit_button: Gtk.Button
+        anime_summary: Gtk.Label
+        episode_tab_stack: Gtk.Stack
+        episode_count_label: Gtk.Label
+        episode_search: Gtk.SearchEntry
+        episode_list: Gtk.ListBox
+        episode_scroll: Gtk.ScrolledWindow
+        episode_content: Gtk.Stack
+        batch_view: Gtk.Stack
+        batch_search_info_button: Gtk.MenuButton
+        batch_search_trace: Gtk.Label
+        batch_search_query: Gtk.Entry
+        batch_search_extra: Gtk.Entry
+        batch_list: Gtk.ListBox
+        batch_scroll: Gtk.ScrolledWindow
+        batch_episode_heading: Gtk.Label
+        batch_episode_count: Gtk.Label
+        batch_episode_search: Gtk.SearchEntry
+        batch_episode_list: Gtk.ListBox
+        batch_episode_scroll: Gtk.ScrolledWindow
+
+        episode_count: int
+        current_episode_titles: dict[int, str]
+        current_episode_covers: dict[int, str]
+        current_episode_dates: dict[int, str]
+        episode_filter_query: str
+        episode_filtered_numbers: Sequence[int]
+        episode_rendered_count: int
+        episode_rows: list[tuple[int, Adw.ActionRow]]
+        episode_watched_badges: dict[int, Gtk.Image]
+        episode_cover_widgets: dict[int, tuple[Any, ...]]
+        watched_episodes: set[int]
+        _scroll_loader_pending: set[int]
+        _updating_batch_query: bool
+        _batch_link_source: int
+        _last_auto_batch_url: str
+        batch_search_performed: bool
+        batch_episode_files: list[tuple[int, str, dict[str, Any]]]
+        batch_filtered_files: list[tuple[int, str, dict[str, Any]]]
+        batch_episode_filter_query: str
+        batch_files_rendered: int
+        batch_episode_rows: list[tuple[int, str, Adw.ActionRow, dict[str, Any]]]
+
+    def build_anime_page(self: AnimeAppProtocol):
         builder = load_ui('anime_page')
         bind_widgets(
-            self, builder,
-            'anime_tabs', 'anime_switcher', 'anime_paned',
-            'anime_poster', 'anime_info', 'overview_title',
-            'anime_metadata', 'anime_genres', 'my_list_button',
-            'anime_mal_status', 'mal_track_button', 'mal_edit_button',
+            self,
+            builder,
+            'anime_tabs',
+            'anime_switcher',
+            'anime_paned',
+            'anime_ep_scroll',
+            'anime_poster',
+            'anime_info',
+            'overview_title',
+            'anime_metadata',
+            'anime_genres',
+            'my_list_button',
+            'anime_mal_status',
+            'mal_track_button',
+            'mal_edit_button',
             'anime_summary',
-            'episode_tab_stack', 'episode_count_label', 'episode_search',
-            'episode_list', 'episode_scroll', 'episode_content',
-            'batch_view', 'batch_search_info_button', 'batch_search_trace',
-            'batch_search_query', 'batch_search_extra', 'batch_list',
-            'batch_scroll', 'batch_episode_heading', 'batch_episode_count',
-            'batch_episode_search', 'batch_episode_list', 'batch_episode_scroll',
+            'episode_tab_stack',
+            'episode_count_label',
+            'episode_search',
+            'episode_list',
+            'episode_scroll',
+            'episode_content',
+            'batch_view',
+            'batch_search_info_button',
+            'batch_search_trace',
+            'batch_search_query',
+            'batch_search_extra',
+            'batch_list',
+            'batch_scroll',
+            'batch_episode_heading',
+            'batch_episode_count',
+            'batch_episode_search',
+            'batch_episode_list',
+            'batch_episode_scroll',
         )
 
         self.episode_tab_stack.add_named(self.build_results_page(), 'results')
@@ -58,7 +146,9 @@ class DetailUI:
         self.episode_search.connect('search-changed', self.filter_episodes)
 
         empty_view_batches = builder.get_object('empty_view_batches_button')
-        empty_view_batches.connect('clicked', lambda *_: self.anime_tabs.set_visible_child_name('batches'))
+        empty_view_batches.connect(
+            'clicked', lambda *_: self.anime_tabs.set_visible_child_name('batches')
+        )
 
         self.batch_search_query.connect('activate', lambda *_: self.search_edited_batches())
         self.batch_search_query.connect('changed', self.batch_query_changed)
@@ -67,34 +157,59 @@ class DetailUI:
         batch_pattern_button = builder.get_object('batch_pattern_button')
         batch_pattern_button.connect('clicked', lambda *_: self.toggle_batch_pattern())
         back_to_batches = builder.get_object('back_to_batches_button')
-        back_to_batches.connect('clicked', lambda *_: self.batch_view.set_visible_child_name('catalog'))
+        back_to_batches.connect(
+            'clicked', lambda *_: self.batch_view.set_visible_child_name('catalog')
+        )
         self.batch_episode_search.connect('search-changed', self.filter_batch_episodes)
 
         self.set_pointer_cursor(
-            self.my_list_button, empty_view_batches, batch_search_button, batch_pattern_button,
+            self.my_list_button,
+            empty_view_batches,
+            batch_search_button,
+            batch_pattern_button,
         )
 
         self._connect_scroll_loader(self.episode_scroll, self.load_more_episodes)
         self._connect_scroll_loader(self.batch_scroll, self.load_more_batch_rows)
         self._connect_scroll_loader(self.batch_episode_scroll, self.load_more_batch_episodes)
+        self._install_smooth_scroll(self.anime_ep_scroll)
+        self._install_smooth_scroll(self.episode_scroll)
+        self._install_smooth_scroll(self.batch_scroll)
+
+        self._install_smooth_scroll(self.batch_episode_scroll)
 
         self.episode_count = 0
         self.current_episode_titles = {}
+        self.current_episode_covers = {}
+        self.current_episode_dates = {}
         self.episode_filter_query = ''
         self.episode_filtered_numbers = []
         self.episode_rendered_count = 0
         self.episode_rows = []
+        self.episode_cover_widgets = {}
         self.batch_episode_files = []
+        self.batch_episode_meta = {}
+        self.batch_episode_arcs = {}
+        self.batch_has_multiple_seasons = False
+        self.batch_target_season = None
+        self.batch_has_multiple_arcs = False
+        self.batch_target_arc = None
         self.batch_filtered_files = []
         self.batch_episode_filter_query = ''
         self.batch_files_rendered = 0
         self.batch_episode_rows = []
         return builder.get_object('anime_page')
 
-    def open_anime(self, media):
+    def open_anime(self: AnimeAppProtocol, media):
         self.current_anime = dict(media)
         self.current_anime['display_title'] = anilist.display_title(media)
-        self.current_episode_titles = {}
+        seed_titles, seed_covers = anilist.streaming_episodes_metadata(media)
+        self.current_episode_titles = seed_titles
+        self.current_episode_covers = seed_covers
+        self.current_episode_dates = episode_titles.get_cached_airdates(
+            mal_id=media.get('idMal'),
+            anilist_id=media.get('id'),
+        )
         self.update_my_list_button()
         self.query.set_text(self.current_anime['display_title'])
         self.overview_title.set_text(self.current_anime['display_title'])
@@ -104,8 +219,9 @@ class DetailUI:
         self.anime_metadata.set_text(self.anime_meta_text(media, count))
         genres = media.get('genres') or []
         self.anime_genres.set_text('  ·  '.join(genres[:5]))
-        self.anime_summary.set_text(self.plain_description(media.get('description') or '') or
-                                    tr('Sinopse indisponível.'))
+        self.anime_summary.set_text(
+            self.plain_description(media.get('description') or '') or tr('Sinopse indisponível.')
+        )
         self.load_anime_poster(media)
 
         if hasattr(self, 'episode_tab_stack'):
@@ -122,12 +238,17 @@ class DetailUI:
         self.fetch_episode_titles(media)
         self.queue_mal_sync(self.current_anime)
         self.stack.set_visible_child_name('anime')
-        self.show_notice(tr(f'{count} episódios no catálogo.') if count else
-                    tr('AniList não informa o total de episódios; você ainda pode buscar batches.'))
+        self.show_notice(
+            tr(f'{count} episódios no catálogo.')
+            if count
+            else tr('AniList não informa o total de episódios; você ainda pode buscar batches.')
+        )
 
-    def fetch_episode_titles(self, media):
+    def fetch_episode_titles(self: AnimeAppProtocol, media):
         media_id = media.get('id')
         mal_id = media.get('idMal')
+        media_titles = media.get('title')
+        seed_titles, seed_covers = anilist.streaming_episodes_metadata(media)
 
         def worker():
             resolved_mal_id = mal_id
@@ -136,33 +257,77 @@ class DetailUI:
                     resolved_mal_id = anilist.mal_id(media_id)
                 except Exception:
                     resolved_mal_id = None
-            titles = episode_titles.get_episode_titles(resolved_mal_id) if resolved_mal_id else {}
-            GLib.idle_add(self.finish_episode_titles, media_id, titles, resolved_mal_id)
+            titles, covers = episode_titles.get_episode_metadata(
+                mal_id=resolved_mal_id,
+                anilist_id=media_id,
+                titles=media_titles,
+                seed_titles=seed_titles,
+                seed_covers=seed_covers,
+                on_update=lambda t, c: GLib.idle_add(
+                    self.finish_episode_titles, media_id, t, resolved_mal_id, c,
+                ),
+            )
+            GLib.idle_add(self.finish_episode_titles, media_id, titles, resolved_mal_id, covers)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def finish_episode_titles(self, media_id, titles, mal_id=None):
+    def _episode_tab_title_and_subtitle(self: AnimeAppProtocol, number: int) -> tuple[str, str]:
+        title = self.current_episode_titles.get(number)
+        airdate = self.format_episode_airdate(getattr(self, 'current_episode_dates', {}).get(number, ''))
+        if title:
+            return f'{number}. {title}', airdate
+        return tr(f'Episódio {number:02d}'), (airdate if airdate else tr('Pesquisar releases no Nyaa'))
+
+    def finish_episode_titles(self: AnimeAppProtocol, media_id, titles, mal_id=None, covers=None):
         if not self.current_anime or self.current_anime.get('id') != media_id:
             return False
         if mal_id and not self.current_anime.get('idMal'):
             self.current_anime['idMal'] = mal_id
             library.update_anime_metadata(self.current_anime)
-        self.current_episode_titles = titles
+        self.current_episode_titles = titles or {}
+        self.current_episode_covers = covers or {}
+        self.current_episode_dates = episode_titles.get_cached_airdates(
+            mal_id=mal_id or self.current_anime.get('idMal'),
+            anilist_id=media_id,
+        )
+        watched = getattr(self, 'watched_episodes', set())
+        cover_widgets = getattr(self, 'episode_cover_widgets', {})
         for number, row in self.episode_rows:
-            title = titles.get(number)
-            if title:
-                row.set_subtitle(title)
-        for number, _filename, row, _file in getattr(self, 'batch_episode_rows', []):
-            title = titles.get(number)
-            if title:
-                row.set_title(tr(f'Episódio {number:02d} · {title}'))
+            row_title, row_subtitle = self._episode_tab_title_and_subtitle(number)
+            row.set_title(row_title)
+            row.set_subtitle(row_subtitle)
+            if id(row) in cover_widgets:
+                frame, picture, num_badge, cw_badge, cw_bar, sw_badge = cover_widgets[id(row)]
+                self._load_episode_cover(
+                    frame, picture, number,
+                    number_badge=num_badge,
+                    cover_watched_badge=cw_badge,
+                    cover_watched_bar=cw_bar,
+                    suffix_watched_badge=sw_badge,
+                    is_watched=number in watched,
+                )
+        batch_covers = getattr(self, 'batch_episode_cover_widgets', {})
+        for number, _filename, row, file in getattr(self, 'batch_episode_rows', []):
+            if self._batch_file_tracks_progress(file):
+                row.set_title(self._batch_episode_row_title(number, file))
+                row.set_subtitle(self._batch_episode_row_subtitle(number, file))
+                if id(row) in batch_covers:
+                    frame, picture, num_badge, cw_badge, cw_bar, sw_badge = batch_covers[id(row)]
+                    self._load_episode_cover(
+                        frame, picture, number,
+                        number_badge=num_badge,
+                        cover_watched_badge=cw_badge,
+                        cover_watched_bar=cw_bar,
+                        suffix_watched_badge=sw_badge,
+                        is_watched=number in watched,
+                    )
         if getattr(self, 'episode_filter_query', ''):
             self.filter_episodes()
-        if getattr(self, 'active_episode', None) in titles:
+        if getattr(self, 'active_episode', None) in self.current_episode_titles:
             self.results_heading.set_text(self.episode_row_title(self.active_episode))
         return False
 
-    def episode_row_title(self, number):
+    def episode_row_title(self: AnimeAppProtocol, number):
         title = self.current_episode_titles.get(number)
         return tr(f'Episódio {number:02d} · {title}') if title else tr(f'Episódio {number:02d}')
 
@@ -188,16 +353,20 @@ class DetailUI:
         except Exception:
             return unescape(description).strip()
 
-    def load_anime_poster(self, media):
-        cover = (media.get('coverImage') or {}).get('large') or (media.get('coverImage') or {}).get('medium')
+    def load_anime_poster(self: AnimeAppProtocol, media):
+        cover = (media.get('coverImage') or {}).get('large') or (media.get('coverImage') or {}).get(
+            'medium'
+        )
         if not cover:
             self.anime_poster.set_paintable(None)
             return
         media_id = media.get('id')
         future = IMAGE_POOL.submit(self.cached_cover, media_id, cover)
-        future.add_done_callback(lambda result: GLib.idle_add(self.set_anime_poster, result, media_id))
+        future.add_done_callback(
+            lambda result: GLib.idle_add(self.set_anime_poster, result, media_id)
+        )
 
-    def set_anime_poster(self, future: Future, media_id):
+    def set_anime_poster(self: AnimeAppProtocol, future: Future, media_id):
         if not self.current_anime or self.current_anime.get('id') != media_id:
             return False
         try:
@@ -207,13 +376,16 @@ class DetailUI:
             self.anime_poster.set_paintable(None)
         return False
 
-    def populate_episodes(self, count):
+    def populate_episodes(self: AnimeAppProtocol, count):
         self.clear_list(self.episode_list)
         self.episode_scroll.get_vadjustment().set_value(0)
         self.episode_rows = []
         self.episode_watched_badges = {}
+        self.episode_cover_widgets = {}
         self.episode_count = count
-        self.watched_episodes = watch_progress.watched_episodes((self.current_anime or {}).get('id'))
+        self.watched_episodes = watch_progress.watched_episodes(
+            (self.current_anime or {}).get('id')
+        )
         self.episode_filter_query = ''
         self.episode_filtered_numbers = range(1, count + 1)
         self.episode_rendered_count = 0
@@ -222,7 +394,7 @@ class DetailUI:
         self.episode_search.set_text('')
         self.load_more_episodes()
 
-    def _connect_scroll_loader(self, scroller, loader):
+    def _connect_scroll_loader(self: AnimeAppProtocol, scroller, loader):
         if not hasattr(self, '_scroll_loader_pending'):
             self._scroll_loader_pending = set()
         key = id(scroller)
@@ -231,7 +403,7 @@ class DetailUI:
         adjustment.connect('value-changed', callback)
         adjustment.connect('changed', callback)
 
-    def _queue_scroll_loader(self, scroller, loader, key):
+    def _queue_scroll_loader(self: AnimeAppProtocol, scroller, loader, key):
         if key in self._scroll_loader_pending:
             return
         if not self._is_near_scroll_end(scroller):
@@ -247,31 +419,52 @@ class DetailUI:
         if adjustment.get_page_size() <= 0:
             return False
         threshold = max(adjustment.get_page_size() * 0.6, 360)
-        return adjustment.get_upper() - (adjustment.get_value() + adjustment.get_page_size()) <= threshold
+        return (
+            adjustment.get_upper() - (adjustment.get_value() + adjustment.get_page_size())
+            <= threshold
+        )
 
-    def _run_scroll_loader(self, scroller, loader, key):
+    def _run_scroll_loader(self: AnimeAppProtocol, scroller, loader, key):
         self._scroll_loader_pending.discard(key)
         if self._is_near_scroll_end(scroller):
             loader()
         return False
 
-    def load_more_episodes(self):
+    def load_more_episodes(self: AnimeAppProtocol):
         start = self.episode_rendered_count
         end = min(start + EPISODE_RENDER_BATCH_SIZE, len(self.episode_filtered_numbers))
         watched = getattr(self, 'watched_episodes', set())
         for number in self.episode_filtered_numbers[start:end]:
             builder = load_ui('episode_row')
             row = builder.get_object('row')
-            row.set_title(tr(f'Episódio {number:02d}'))
-            title = self.current_episode_titles.get(number)
-            row.set_subtitle(title if title else tr('Pesquisar releases no Nyaa'))
+            row_title, row_subtitle = self._episode_tab_title_and_subtitle(number)
+            row.set_title(row_title)
+            row.set_subtitle(row_subtitle)
             number_badge = builder.get_object('number_badge')
             number_badge.set_label(f'{number:02d}')
+            cover_frame = builder.get_object('cover_frame')
+            cover_picture = builder.get_object('cover_picture')
+            cover_watched_badge = builder.get_object('cover_watched_badge')
+            cover_watched_bar = builder.get_object('cover_watched_bar')
+            watched_badge = builder.get_object('watched_badge')
+            if not hasattr(self, 'episode_cover_widgets'):
+                self.episode_cover_widgets = {}
+            self.episode_cover_widgets[id(row)] = (
+                cover_frame, cover_picture, number_badge, cover_watched_badge, cover_watched_bar, watched_badge,
+            )
+            self._load_episode_cover(
+                cover_frame, cover_picture, number,
+                number_badge=number_badge,
+                cover_watched_badge=cover_watched_badge,
+                cover_watched_bar=cover_watched_bar,
+                suffix_watched_badge=watched_badge,
+                is_watched=number in watched,
+            )
             search_button = builder.get_object('search_button')
             search_button.set_tooltip_text(tr(f'Pesquisar episódio {number:02d}'))
-            search_button.connect('clicked', lambda *_args, episode=number: self.search_episode(episode))
-            watched_badge = builder.get_object('watched_badge')
-            watched_badge.set_visible(number in watched)
+            search_button.connect(
+                'clicked', lambda *_args, episode=number: self.search_episode(episode)
+            )
             row.connect('activated', lambda *_args, episode=number: self.search_episode(episode))
             self.add_episode_context_menu(row, number, lambda episode=number: range(1, episode))
             self.episode_list.append(row)
@@ -280,13 +473,15 @@ class DetailUI:
         self.episode_rendered_count = end
         return False
 
-    def add_episode_context_menu(self, row, number, above_numbers):
+    def add_episode_context_menu(self: AnimeAppProtocol, row, number, above_numbers):
         gesture = Gtk.GestureClick.new()
         gesture.set_button(3)
         gesture.connect('pressed', self._show_episode_context_menu, row, number, above_numbers)
         row.add_controller(gesture)
 
-    def _show_episode_context_menu(self, gesture, _presses, x, y, row, number, above_numbers):
+    def _show_episode_context_menu(
+        self: AnimeAppProtocol, gesture, _presses, x, y, row, number, above_numbers
+    ):
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
         builder = load_ui('episode_context_menu')
         popover = builder.get_object('popover')
@@ -299,8 +494,12 @@ class DetailUI:
         above = list(above_numbers())
 
         toggle_btn = builder.get_object('toggle_watched_button')
-        toggle_btn.set_label(tr('Marcar como não assistido') if is_watched else tr('Marcar como assistido'))
-        toggle_btn.connect('clicked', self._change_episode_progress, popover, [number], not is_watched)
+        toggle_btn.set_label(
+            tr('Marcar como não assistido') if is_watched else tr('Marcar como assistido')
+        )
+        toggle_btn.connect(
+            'clicked', self._change_episode_progress, popover, [number], not is_watched
+        )
 
         above_watched_btn = builder.get_object('mark_above_watched_button')
         above_watched_btn.set_sensitive(bool(above))
@@ -313,7 +512,7 @@ class DetailUI:
         popover.connect('closed', lambda menu: menu.unparent())
         popover.popup()
 
-    def _change_episode_progress(self, _button, popover, numbers, watched):
+    def _change_episode_progress(self: AnimeAppProtocol, _button, popover, numbers, watched):
         anime_id = (self.current_anime or {}).get('id')
         if mal_sync.change(anime_id, numbers, watched):
             self.refresh_watched_episodes()
@@ -321,40 +520,81 @@ class DetailUI:
                 self.queue_mal_sync(self.current_anime, push_through=max(numbers))
         popover.popdown()
 
-    def refresh_watched_episodes(self):
+    def refresh_watched_episodes(self: AnimeAppProtocol):
         anime_id = (self.current_anime or {}).get('id')
         watched = watch_progress.watched_episodes(anime_id)
         self.watched_episodes = watched
+        ep_covers = getattr(self, 'episode_cover_widgets', {})
+        for number, row in getattr(self, 'episode_rows', []):
+            if id(row) in ep_covers:
+                frame, _pic, num_badge, cw_badge, cw_bar, sw_badge = ep_covers[id(row)]
+                self._sync_episode_cover_chrome(
+                    frame,
+                    number_badge=num_badge,
+                    cover_watched_badge=cw_badge,
+                    cover_watched_bar=cw_bar,
+                    suffix_watched_badge=sw_badge,
+                    is_watched=number in watched,
+                )
         for number, badge in getattr(self, 'episode_watched_badges', {}).items():
-            badge.set_visible(number in watched)
+            if not any(id(r) in ep_covers and ep_covers[id(r)][0].get_visible() for n, r in getattr(self, 'episode_rows', []) if n == number):
+                badge.set_visible(number in watched)
+        batch_covers = getattr(self, 'batch_episode_cover_widgets', {})
+        for number, _fn, row, file in getattr(self, 'batch_episode_rows', []):
+            if id(row) in batch_covers and self._batch_file_tracks_progress(file):
+                frame, _pic, num_badge, cw_badge, cw_bar, sw_badge = batch_covers[id(row)]
+                self._sync_episode_cover_chrome(
+                    frame,
+                    number_badge=num_badge,
+                    cover_watched_badge=cw_badge,
+                    cover_watched_bar=cw_bar,
+                    suffix_watched_badge=sw_badge,
+                    is_watched=number in watched,
+                )
         for number, badges in getattr(self, 'batch_watched_badges', {}).items():
             for badge in badges:
-                badge.set_visible(number in watched)
+                row_has_cover = any(
+                    id(r) in batch_covers
+                    and batch_covers[id(r)][0].get_visible()
+                    and batch_covers[id(r)][5] is badge
+                    for n, _fn, r, _f in getattr(self, 'batch_episode_rows', [])
+                    if n == number
+                )
+                badge.set_visible((not row_has_cover) and number in watched)
 
-    def filter_episodes(self, *_args):
+    def filter_episodes(self: AnimeAppProtocol, *_args):
         query = self.episode_search.get_text().strip().lower()
         self.episode_filter_query = query
         count = getattr(self, 'episode_count', 0)
         titles = getattr(self, 'current_episode_titles', {})
         self.episode_filtered_numbers = (
-            range(1, count + 1) if not query else
-            [number for number in range(1, count + 1)
-             if query in str(number) or query in f'{number:02d}' or
-             query in titles.get(number, '').lower()]
+            range(1, count + 1)
+            if not query
+            else [
+                number
+                for number in range(1, count + 1)
+                if query in str(number)
+                or query in f'{number:02d}'
+                or query in titles.get(number, '').lower()
+            ]
         )
         self.clear_list(self.episode_list)
         self.episode_scroll.get_vadjustment().set_value(0)
         self.episode_rows = []
         self.episode_watched_badges = {}
+        self.episode_cover_widgets = {}
         self.episode_rendered_count = 0
         self.load_more_episodes()
 
-    def anime_view_changed(self, *_args):
-        if (self.anime_tabs.get_visible_child_name() == 'batches' and
-                self.current_anime and self.batch_view.get_visible_child_name() == 'catalog'):
+    def anime_view_changed(self: AnimeAppProtocol, *_args):
+        if (
+            self.anime_tabs.get_visible_child_name() == 'batches'
+            and self.current_anime
+            and self.batch_view.get_visible_child_name() == 'catalog'
+        ):
             self.show_saved_batches()
 
-    def search_episode(self, number):
+    def search_episode(self: AnimeAppProtocol, number):
         self.search_mode = 'episode'
         self.active_episode = number
         self.active_query = f'{anilist.torrent_query(self.current_anime)} {number:02d}'
@@ -365,18 +605,18 @@ class DetailUI:
         self.stack.set_visible_child_name('anime')
         self.search_releases(self.active_query, mode='episode', episode=number)
 
-    def toggle_batch_pattern(self):
+    def toggle_batch_pattern(self: AnimeAppProtocol):
         visible = not self.batch_search_extra.get_visible()
         self.batch_search_extra.set_visible(visible)
 
-    def _set_batch_query_text(self, text):
+    def _set_batch_query_text(self: AnimeAppProtocol, text):
         self._updating_batch_query = True
         try:
             self.batch_search_query.set_text(text)
         finally:
             self._updating_batch_query = False
 
-    def _cancel_batch_link_timer(self):
+    def _cancel_batch_link_timer(self: AnimeAppProtocol):
         source = getattr(self, '_batch_link_source', 0)
         if source:
             GLib.source_remove(source)
@@ -386,7 +626,7 @@ class DetailUI:
     def _parse_batch_link(text):
         return nyaa.parse_view_url(text) or archive.parse_url(text)
 
-    def batch_query_changed(self, *_args):
+    def batch_query_changed(self: AnimeAppProtocol, *_args):
         if getattr(self, '_updating_batch_query', False):
             return
         text = self.batch_search_query.get_text().strip()
@@ -401,13 +641,13 @@ class DetailUI:
         self._last_auto_batch_url = batch_url
         self._batch_link_source = GLib.timeout_add(120, self._trigger_pasted_batch_link, batch_url)
 
-    def _trigger_pasted_batch_link(self, expected_url):
+    def _trigger_pasted_batch_link(self: AnimeAppProtocol, expected_url):
         self._batch_link_source = 0
         if self._parse_batch_link(self.batch_search_query.get_text().strip()) == expected_url:
             self.search_edited_batches()
         return False
 
-    def search_batches(self, edited=False):
+    def search_batches(self: AnimeAppProtocol, edited=False):
         self._cancel_batch_link_timer()
         self.search_mode = 'batch'
         self.active_episode = None
@@ -425,15 +665,15 @@ class DetailUI:
         self.batch_search_performed = True
         self.search_releases(query, mode='batch', edited=edited)
 
-    def search_edited_batches(self):
+    def search_edited_batches(self: AnimeAppProtocol):
         self.search_batches(edited=bool(self.batch_search_query.get_text().strip()))
 
-    def show_anime(self):
+    def show_anime(self: AnimeAppProtocol):
         if hasattr(self, 'episode_tab_stack'):
             self.episode_tab_stack.set_visible_child_name('episodes')
         self.stack.set_visible_child_name('anime')
 
-    def update_batch_search_trace(self, text):
+    def update_batch_search_trace(self: AnimeAppProtocol, text):
         self.batch_search_trace.set_text(text)
         if hasattr(self, 'batch_search_info_button'):
             self.batch_search_info_button.set_visible(bool(text.strip()))

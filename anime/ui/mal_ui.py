@@ -1,8 +1,11 @@
 """MyAnimeList account controls and asynchronous progress synchronization."""
-from datetime import date, datetime
+from __future__ import annotations
+
 import re
 import threading
 import webbrowser
+from datetime import date, datetime
+from typing import TYPE_CHECKING
 from urllib.parse import urlparse
 
 from gi.repository import GLib
@@ -11,6 +14,11 @@ from ..services import anilist, mal_callback, mal_sync, myanimelist
 from ..storage import history, settings
 from .i18n import tr
 from .loader import bind_widgets, load_ui
+
+if TYPE_CHECKING:
+    from gi.repository import Gtk
+
+    from .contracts import AnimeAppProtocol
 
 
 _MAL_DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
@@ -45,7 +53,19 @@ def _is_valid_mal_date(value):
 
 
 class MalUI:
-    def build_mal_settings(self):
+    if TYPE_CHECKING:
+        mal_client_entry: Gtk.Entry
+        mal_secret_entry: Gtk.PasswordEntry
+        mal_redirect_entry: Gtk.Entry
+        mal_status: Gtk.Label
+        mal_auth_button: Gtk.Button
+        mal_callback_entry: Gtk.Entry
+        _mal_authorization: tuple[str, str, str, str, str] | None
+        _mal_listener: mal_callback.CallbackListener | None
+        _mal_exchange_pending: bool
+        _mal_status_generation: int
+
+    def build_mal_settings(self: AnimeAppProtocol):
         credentials = settings.mal_credentials()
         builder = load_ui('mal_settings')
         bind_widgets(
@@ -69,7 +89,7 @@ class MalUI:
             return tr('Conectado ao MyAnimeList')
         return tr('Conta não conectada')
 
-    def start_mal_authorization(self, *_args):
+    def start_mal_authorization(self: AnimeAppProtocol, *_args):
         client_id = self.mal_client_entry.get_text().strip()
         client_secret = self.mal_secret_entry.get_text().strip()
         redirect_uri = self.mal_redirect_entry.get_text().strip()
@@ -107,7 +127,7 @@ class MalUI:
                                  if self._mal_listener else
                                  tr('Autorize no navegador e cole a URL de retorno.'))
 
-    def finish_mal_authorization(self, *_args):
+    def finish_mal_authorization(self: AnimeAppProtocol, *_args):
         pending = getattr(self, '_mal_authorization', None)
         if not pending:
             self.mal_status.set_text(tr('Inicie a autorização primeiro.'))
@@ -120,19 +140,19 @@ class MalUI:
             return
         self._mal_received_code(pending, code)
 
-    def _stop_mal_listener(self):
+    def _stop_mal_listener(self: AnimeAppProtocol):
         listener = getattr(self, '_mal_listener', None)
         self._mal_listener = None
         if listener:
             listener.close()
 
-    def cancel_mal_authorization(self, *_args):
+    def cancel_mal_authorization(self: AnimeAppProtocol, *_args):
         self._mal_authorization = None
         self._mal_exchange_pending = False
         self._stop_mal_listener()
         return False
 
-    def _mal_received_code(self, pending, code):
+    def _mal_received_code(self: AnimeAppProtocol, pending, code):
         if pending != getattr(self, '_mal_authorization', None) or getattr(self, '_mal_exchange_pending', False):
             return False
         self._mal_exchange_pending = True
@@ -153,7 +173,7 @@ class MalUI:
         threading.Thread(target=worker, daemon=True).start()
         return False
 
-    def _finish_mal_connection(self, pending, tokens, username, error):
+    def _finish_mal_connection(self: AnimeAppProtocol, pending, tokens, username, error):
         if pending != getattr(self, '_mal_authorization', None):
             return False
         self._mal_exchange_pending = False
@@ -173,7 +193,7 @@ class MalUI:
             self.queue_mal_sync(self.current_anime)
         return False
 
-    def disconnect_mal(self, *_args):
+    def disconnect_mal(self: AnimeAppProtocol, *_args):
         self.cancel_mal_authorization()
         myanimelist.disconnect()
         self.mal_callback_entry.set_text('')
@@ -182,7 +202,7 @@ class MalUI:
         if self.current_anime:
             self.queue_mal_sync(self.current_anime)
 
-    def queue_mal_sync(self, media, push_through=None):
+    def queue_mal_sync(self: AnimeAppProtocol, media, push_through=None):
         if not media:
             return
         media = dict(media)
@@ -215,7 +235,7 @@ class MalUI:
                               credentials['username'], None, True)
         threading.Thread(target=worker, daemon=True).start()
 
-    def toggle_mal_tracking(self, *_args):
+    def toggle_mal_tracking(self: AnimeAppProtocol, *_args):
         media = self.current_anime or {}
         anime_id = media.get('id')
         try:
@@ -224,7 +244,7 @@ class MalUI:
         except OSError:
             self.show_notice(tr('Não foi possível salvar o acompanhamento do MyAnimeList.'))
 
-    def open_mal_editor(self, *_args):
+    def open_mal_editor(self: AnimeAppProtocol, *_args):
         media = dict(self.current_anime or {})
         if not mal_sync.is_tracked(media.get('id')):
             return
@@ -242,7 +262,7 @@ class MalUI:
                 GLib.idle_add(self._show_mal_editor, media, None, None, True)
         threading.Thread(target=worker, daemon=True).start()
 
-    def _show_mal_editor(self, media, mal_id, status, error):
+    def _show_mal_editor(self: AnimeAppProtocol, media, mal_id, status, error):
         if (self.current_anime or {}).get('id') != media.get('id') or not mal_sync.is_tracked(media.get('id')):
             return False
         self.mal_edit_button.set_sensitive(True)
@@ -385,7 +405,7 @@ class MalUI:
         window.present()
         return False
 
-    def _mal_sync_finished(self, anime_id, generation, username, status, error):
+    def _mal_sync_finished(self: AnimeAppProtocol, anime_id, generation, username, status, error):
         credentials = settings.mal_credentials()
         if ((self.current_anime or {}).get('id') != anime_id or
                 generation != getattr(self, '_mal_status_generation', 0) or

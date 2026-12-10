@@ -1,0 +1,506 @@
+"""Static typing contracts for the composed AnimeApp and UI mixins."""
+
+from __future__ import annotations
+
+import subprocess
+from concurrent.futures import Future
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Callable, Iterable, Protocol, Sequence
+
+if TYPE_CHECKING:
+    from gi.repository import Adw, Gtk
+
+    from ..services import mal_callback
+
+
+class AnimeAppProtocol(Protocol):
+    """Structural contract satisfied by ``AnimeApp`` across all UI mixins."""
+
+    # Core application state (AnimeApp.__init__ / do_activate)
+    smoke: bool
+    smoke_error: str | None
+    results: list[dict[str, Any]]
+    current_anime: dict[str, Any] | None
+    busy: bool
+    catalog_query: str
+    catalog_page: int
+    catalog_has_next: bool
+    search_mode: str
+    active_query: str
+    playback_session_counter: int
+    current_playback_session_id: int | None
+    cancelled_playback_sessions: set[int]
+    playback_process: subprocess.Popen[str] | None
+    playback_dismiss_timeout: int
+    notification_timeout: int
+    sidebar_position: int
+    sidebar_animating: bool
+    sidebar_animation_source: int
+    settings_window: Adw.PreferencesWindow | None
+    folder_chooser: Gtk.FileChooserNative | None
+
+    # Main window widgets
+    window: Adw.ApplicationWindow
+    query: Gtk.SearchEntry
+    sidebar_revealer: Gtk.Revealer
+    sidebar_toggle: Gtk.ToggleButton
+    category: Gtk.DropDown
+    stack: Gtk.Stack
+    sidebar_paned: Gtk.Paned
+    main_overlay: Gtk.Overlay
+    notification_revealer: Gtk.Revealer
+    notification_label: Gtk.Label
+    playback_revealer: Gtk.Revealer
+    playback_spinner: Gtk.Spinner
+    playback_title_label: Gtk.Label
+    playback_status_label: Gtk.Label
+    playback_cancel_button: Gtk.Button
+
+    # Settings widgets
+    language_dropdown: Gtk.DropDown
+    lastfm_api_key_entry: Gtk.Entry
+    lastfm_api_secret_entry: Gtk.PasswordEntry
+    lastfm_enabled_switch: Gtk.Switch
+    lastfm_status: Gtk.Label
+    lastfm_connect_button: Gtk.Button
+    lastfm_finish_button: Gtk.Button
+
+    # CatalogUI widgets
+    catalog_heading: Gtk.Label
+    catalog_grid: Gtk.FlowBox
+    more_button: Gtk.Button
+    more_loading: Gtk.Box
+    more_spinner: Gtk.Spinner
+    catalog_scrolled: Gtk.ScrolledWindow
+
+    # DetailUI widgets and state
+    anime_tabs: Adw.ViewStack
+    anime_switcher: Adw.ViewSwitcher
+    anime_paned: Gtk.Paned
+    anime_ep_scroll: Gtk.ScrolledWindow
+    anime_poster: Gtk.Picture
+    anime_info: Gtk.Box
+    overview_title: Gtk.Label
+    anime_metadata: Gtk.Label
+    anime_genres: Gtk.Label
+    my_list_button: Gtk.Button
+    anime_mal_status: Gtk.Label
+    mal_track_button: Gtk.Button
+    mal_edit_button: Gtk.Button
+    anime_summary: Gtk.Label
+    episode_tab_stack: Gtk.Stack
+    episode_count_label: Gtk.Label
+    episode_search: Gtk.SearchEntry
+    episode_list: Gtk.ListBox
+    episode_scroll: Gtk.ScrolledWindow
+    episode_content: Gtk.Stack
+    batch_view: Gtk.Stack
+    batch_search_info_button: Gtk.MenuButton
+    batch_search_trace: Gtk.Label
+    batch_search_query: Gtk.Entry
+    batch_search_extra: Gtk.Entry
+    batch_list: Gtk.ListBox
+    batch_scroll: Gtk.ScrolledWindow
+    batch_episode_heading: Gtk.Label
+    batch_episode_count: Gtk.Label
+    batch_episode_search: Gtk.SearchEntry
+    batch_episode_list: Gtk.ListBox
+    batch_episode_scroll: Gtk.ScrolledWindow
+
+    episode_count: int
+    current_episode_titles: dict[int, str]
+    current_episode_covers: dict[int, str]
+    current_episode_dates: dict[int, str]
+    episode_filter_query: str
+    episode_filtered_numbers: Sequence[int]
+    episode_rendered_count: int
+    episode_rows: list[tuple[int, Adw.ActionRow]]
+    episode_watched_badges: dict[int, Gtk.Image]
+    episode_cover_widgets: dict[int, tuple[Any, ...]]
+    watched_episodes: set[int]
+    _scroll_loader_pending: set[int]
+    _updating_batch_query: bool
+    _batch_link_source: int
+    _last_auto_batch_url: str
+    batch_search_performed: bool
+    batch_episode_files: list[tuple[int, str, dict[str, Any]]]
+    batch_episode_meta: dict[int, Any]
+    batch_episode_arcs: dict[int, str]
+    batch_has_multiple_seasons: bool
+    batch_target_season: int | None
+    batch_has_multiple_arcs: bool
+    batch_target_arc: str | None
+    batch_filtered_files: list[tuple[int, str, dict[str, Any]]]
+    batch_episode_filter_query: str
+    batch_files_rendered: int
+    batch_episode_rows: list[tuple[int, str, Adw.ActionRow, dict[str, Any]]]
+
+    # ResultsUI widgets and state
+    results_heading: Gtk.Label
+    search_info_button: Gtk.MenuButton
+    search_trace: Gtk.Label
+    release_query: Gtk.Entry
+    extra_pattern_revealer: Gtk.Revealer
+    extra_pattern: Gtk.Entry
+    extra_pattern_button: Gtk.Button
+    results_count: Gtk.Label
+    release_list: Gtk.ListBox
+
+    release_search_request: int
+    active_search_query: str
+    active_episode: int | None
+    batch_results: list[dict[str, Any]]
+    batch_rows_rendered: int
+    selected_batch: dict[str, Any] | None
+    batch_load_request: int
+    batch_watched_badges: dict[int, list[Gtk.Image]]
+    batch_episode_cover_widgets: dict[int, tuple[Any, ...]]
+
+    # HistoryUI widgets
+    history_count: Gtk.Label
+    history_list: Gtk.ListBox
+    history_scroll: Gtk.ScrolledWindow
+
+    # LibraryUI widgets
+    my_list_count: Gtk.Label
+    my_list_rows: Gtk.ListBox
+
+    # MalUI widgets and state
+    mal_client_entry: Gtk.Entry
+    mal_secret_entry: Gtk.PasswordEntry
+    mal_redirect_entry: Gtk.Entry
+    mal_status: Gtk.Label
+    mal_auth_button: Gtk.Button
+    mal_callback_entry: Gtk.Entry
+    _mal_authorization: tuple[str, str, str, str, str] | None
+    _mal_listener: mal_callback.CallbackListener | None
+    _mal_exchange_pending: bool
+    _mal_status_generation: int
+
+    # CommonUI methods
+    @staticmethod
+    def set_pointer_cursor(*widgets: Gtk.Widget) -> None: ...
+    def show_notice(self, message: str) -> None: ...
+    def dismiss_notification(self) -> bool: ...
+    @staticmethod
+    def clear_list(widget: Any) -> None: ...
+    @staticmethod
+    def _install_smooth_scroll(scrolled: Gtk.ScrolledWindow) -> None: ...
+    @staticmethod
+    def cached_episode_cover(cache_key: Any, number: int, url: str) -> Path: ...
+    @staticmethod
+    def format_episode_airdate(iso_date: str) -> str: ...
+    @staticmethod
+    def _sync_episode_cover_chrome(
+        cover_frame: Gtk.Widget,
+        *,
+        number_badge: Gtk.Widget | None = None,
+        cover_watched_badge: Gtk.Widget | None = None,
+        cover_watched_bar: Gtk.Widget | None = None,
+        suffix_watched_badge: Gtk.Widget | None = None,
+        is_watched: bool = False,
+    ) -> None: ...
+    def _load_episode_cover(
+        self,
+        cover_frame: Gtk.Widget,
+        cover_picture: Gtk.Picture,
+        number: int,
+        *,
+        number_badge: Gtk.Widget | None = None,
+        cover_watched_badge: Gtk.Widget | None = None,
+        cover_watched_bar: Gtk.Widget | None = None,
+        suffix_watched_badge: Gtk.Widget | None = None,
+        is_watched: bool = False,
+    ) -> None: ...
+    def _set_episode_cover(
+        self,
+        cover_frame: Gtk.Widget,
+        cover_picture: Gtk.Picture,
+        future: Future[Path],
+        media_id: Any,
+        number_badge: Gtk.Widget | None = None,
+        cover_watched_badge: Gtk.Widget | None = None,
+        cover_watched_bar: Gtk.Widget | None = None,
+        suffix_watched_badge: Gtk.Widget | None = None,
+        episode_number: int | None = None,
+    ) -> bool: ...
+
+    # AnimeApp playback status methods
+    def show_playback_status(
+        self,
+        title: str,
+        status_text: str,
+        process: subprocess.Popen[str] | None = None,
+        session_id: int | None = None,
+    ) -> None: ...
+    def update_playback_status(
+        self,
+        status_text: str,
+        is_playing: bool = False,
+        session_id: int | None = None,
+    ) -> bool: ...
+    def dismiss_playback_status(self, session_id: int | None = None) -> bool: ...
+
+    # CatalogUI methods
+    def catalog_search_changed(self, *_args: object) -> None: ...
+    def show_catalog(self) -> None: ...
+    def build_catalog_page(self) -> Gtk.Widget: ...
+    def search_catalog(self) -> None: ...
+    def load_catalog(self, reset: bool = False) -> None: ...
+    def load_more(self) -> None: ...
+    def finish_catalog(
+        self,
+        rows: list[dict[str, Any]],
+        info: dict[str, Any],
+        error: Exception | None,
+        query: str,
+        page: int,
+        reset: bool,
+    ) -> bool: ...
+    def add_media_card(self, media: dict[str, Any]) -> None: ...
+    @staticmethod
+    def cached_cover(media_id: Any, url: str) -> Path: ...
+    @staticmethod
+    def set_cover(
+        picture: Gtk.Picture,
+        placeholder: Gtk.Widget,
+        future: Future[Path],
+    ) -> bool: ...
+
+    # DetailUI methods
+    def build_anime_page(self) -> Gtk.Widget: ...
+    def open_anime(self, media: dict[str, Any]) -> None: ...
+    def fetch_episode_titles(self, media: dict[str, Any]) -> None: ...
+    def finish_episode_titles(
+        self,
+        media_id: Any,
+        titles: dict[int, str],
+        mal_id: int | None = None,
+        covers: dict[int, str] | None = None,
+    ) -> bool: ...
+    def episode_row_title(self, number: int) -> str: ...
+    def _episode_tab_title_and_subtitle(self, number: int) -> tuple[str, str]: ...
+    def _batch_episode_row_subtitle(self, number: int, file: dict[str, Any]) -> str: ...
+    @staticmethod
+    def anime_meta_text(media: dict[str, Any], count: int) -> str: ...
+    @staticmethod
+    def plain_description(description: str) -> str: ...
+    def load_anime_poster(self, media: dict[str, Any]) -> None: ...
+    def set_anime_poster(self, future: Future[Path], media_id: Any) -> bool: ...
+    def populate_episodes(self, count: int) -> None: ...
+    def _connect_scroll_loader(
+        self,
+        scroller: Gtk.ScrolledWindow,
+        loader: Callable[[], object],
+    ) -> None: ...
+    def _queue_scroll_loader(
+        self,
+        scroller: Gtk.ScrolledWindow,
+        loader: Callable[[], object],
+        key: int,
+    ) -> None: ...
+    @staticmethod
+    def _is_near_scroll_end(scroller: Gtk.ScrolledWindow) -> bool: ...
+    def _run_scroll_loader(
+        self,
+        scroller: Gtk.ScrolledWindow,
+        loader: Callable[[], object],
+        key: int,
+    ) -> bool: ...
+    def load_more_episodes(self) -> bool: ...
+    def add_episode_context_menu(
+        self,
+        row: Adw.ActionRow,
+        number: int,
+        above_numbers: Callable[[], Iterable[int]],
+    ) -> None: ...
+    def _show_episode_context_menu(
+        self,
+        gesture: Gtk.GestureClick,
+        _presses: int,
+        x: float,
+        y: float,
+        row: Adw.ActionRow,
+        number: int,
+        above_numbers: Callable[[], Iterable[int]],
+    ) -> None: ...
+    def _change_episode_progress(
+        self,
+        _button: Gtk.Button,
+        popover: Gtk.Popover,
+        numbers: list[int],
+        watched: bool,
+    ) -> None: ...
+    def refresh_watched_episodes(self) -> None: ...
+    def filter_episodes(self, *_args: object) -> None: ...
+    def anime_view_changed(self, *_args: object) -> None: ...
+    def search_episode(self, number: int) -> None: ...
+    def toggle_batch_pattern(self) -> None: ...
+    def _set_batch_query_text(self, text: str) -> None: ...
+    def _cancel_batch_link_timer(self) -> None: ...
+    @staticmethod
+    def _parse_batch_link(text: str) -> str | None: ...
+    def batch_query_changed(self, *_args: object) -> None: ...
+    def _trigger_pasted_batch_link(self, expected_url: str) -> bool: ...
+    def search_batches(self, edited: bool = False) -> None: ...
+    def search_edited_batches(self) -> None: ...
+    def show_anime(self) -> None: ...
+    def update_batch_search_trace(self, text: str) -> None: ...
+
+    # ResultsUI methods
+    def build_results_page(self) -> Gtk.Widget: ...
+    def update_search_trace(self, text: str) -> None: ...
+    def toggle_extra_pattern(self) -> None: ...
+    def search_edited_releases(self) -> None: ...
+    def clear_release_rows(self) -> None: ...
+    def clear_batch_rows(self) -> None: ...
+    def show_saved_batches(self) -> None: ...
+    def search_releases(
+        self,
+        query: str,
+        mode: str = 'episode',
+        episode: int | None = None,
+        edited: bool = False,
+    ) -> None: ...
+    def default_query_sets(self, mode: str, episode: int | None) -> list[list[str]]: ...
+    def is_results_active(self) -> bool: ...
+    def category_changed(self, *_args: object) -> None: ...
+    def finish_batches(
+        self,
+        rows: list[dict[str, Any]],
+        error: Exception | None,
+        query: str = '',
+        searched: list[str] | None = None,
+        request_id: int | None = None,
+    ) -> bool: ...
+    def sort_batches_by_favorite(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]: ...
+    def render_batch_rows(self) -> None: ...
+    def load_more_batch_rows(self) -> bool: ...
+    def toggle_batch_favorite(self, item: dict[str, Any]) -> None: ...
+    def finish_releases(
+        self,
+        rows: list[dict[str, Any]],
+        error: Exception | None,
+        query: str = '',
+        searched: list[str] | None = None,
+        request_id: int | None = None,
+    ) -> bool: ...
+    def play_selected(self) -> None: ...
+    def load_batch_episodes(self, item: dict[str, Any]) -> None: ...
+    def finish_batch_episodes(
+        self,
+        files: list[dict[str, Any]],
+        error: Exception | None,
+        item: dict[str, Any],
+        request_id: int | None = None,
+    ) -> bool: ...
+    def filter_batch_episodes(self, *_args: object) -> None: ...
+    def load_more_batch_episodes(self) -> bool: ...
+    @staticmethod
+    def _batch_arc_folder(filename: str) -> str: ...
+    @staticmethod
+    def _groups_overlap(group_episodes: dict[Any, set[int]]) -> bool: ...
+    @staticmethod
+    def _normalize_title_tokens(text: str) -> str: ...
+    def _resolve_batch_target_arc(self, folders: list[str]) -> str | None: ...
+    def _resolve_batch_target_season(self, distinct_seasons: set[int]) -> int | None: ...
+    def _batch_file_info(self, file: dict[str, Any]) -> Any: ...
+    def _batch_file_tracks_progress(self, file: dict[str, Any]) -> bool: ...
+    def _batch_episode_row_title(self, number: int, file: dict[str, Any]) -> str: ...
+    def batch_episodes_above(self, selected: dict[str, Any]) -> list[int]: ...
+    def play_batch_episode(self, file: dict[str, Any]) -> None: ...
+    @staticmethod
+    def _child_environment() -> dict[str, str]: ...
+    def play_item(
+        self,
+        item: dict[str, Any],
+        use_current_anime: bool = True,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        episode_number: int | None = None,
+        stream_url: str | None = None,
+        track_progress: bool = True,
+    ) -> None: ...
+    def scrobble_episode_themes(
+        self,
+        anime_id: Any,
+        episode_number: int | None,
+        anime_title: str,
+        credentials: dict[str, Any],
+        timestamp: int,
+    ) -> None: ...
+    def monitor_playback(
+        self,
+        process: subprocess.Popen[str],
+        title: str,
+        playback_directory: Path | None = None,
+        session_id: int | None = None,
+        direct_stream: bool = False,
+    ) -> None: ...
+    def open_page(self) -> None: ...
+
+    # HistoryUI methods
+    def build_history_page(self) -> Gtk.Widget: ...
+    def show_history(self) -> None: ...
+    def refresh_history_page(self) -> None: ...
+    @staticmethod
+    def history_timestamp(value: str) -> str: ...
+    def play_history_item(self, item: dict[str, Any]) -> None: ...
+    def remove_history_item(self, item: dict[str, Any]) -> None: ...
+    def clear_history(self) -> None: ...
+
+    # LibraryUI methods
+    def build_my_list_page(self) -> Gtk.Widget: ...
+    def show_my_list(self) -> None: ...
+    def refresh_my_list(self) -> None: ...
+    @staticmethod
+    def set_library_cover(picture: Gtk.Picture, future: Future[Path]) -> bool: ...
+    def toggle_current_anime_in_list(self) -> None: ...
+    def update_my_list_button(self, is_saved: bool | None = None) -> None: ...
+    def remove_from_my_list(self, media: dict[str, Any]) -> None: ...
+
+    # MalUI methods
+    def build_mal_settings(self) -> Adw.PreferencesGroup: ...
+    @staticmethod
+    def mal_status_text() -> str: ...
+    def start_mal_authorization(self, *_args: object) -> None: ...
+    def finish_mal_authorization(self, *_args: object) -> None: ...
+    def _stop_mal_listener(self) -> None: ...
+    def cancel_mal_authorization(self, *_args: object) -> bool: ...
+    def _mal_received_code(
+        self,
+        pending: tuple[str, str, str, str, str],
+        code: str,
+    ) -> bool: ...
+    def _finish_mal_connection(
+        self,
+        pending: tuple[str, str, str, str, str],
+        tokens: dict[str, Any] | None,
+        username: str,
+        error: str | None,
+    ) -> bool: ...
+    def disconnect_mal(self, *_args: object) -> None: ...
+    def queue_mal_sync(
+        self,
+        media: dict[str, Any] | None,
+        push_through: int | None = None,
+    ) -> None: ...
+    def toggle_mal_tracking(self, *_args: object) -> None: ...
+    def open_mal_editor(self, *_args: object) -> None: ...
+    def _show_mal_editor(
+        self,
+        media: dict[str, Any],
+        mal_id: int | None,
+        status: dict[str, Any] | None,
+        error: bool,
+    ) -> bool: ...
+    def _mal_sync_finished(
+        self,
+        anime_id: Any,
+        generation: int,
+        username: str,
+        status: dict[str, Any] | None,
+        error: bool | None,
+    ) -> bool: ...
+    @staticmethod
+    def format_mal_anime_status(status: dict[str, Any] | None) -> str: ...

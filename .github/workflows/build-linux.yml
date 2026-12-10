@@ -72,7 +72,7 @@ jobs:
 
       - name: Run offline tests
         if: inputs.run_tests
-        run: /usr/bin/python3 -m unittest discover -s tests -v
+        run: /usr/bin/python3 scripts/run-tests.py
 
       - name: Build executable bundle
         env:
@@ -121,6 +121,7 @@ jobs:
           NO_AT_BRIDGE: '1'
           GTK_A11Y: none
           GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: '1'
         run: |
           set -o pipefail
           dbus-run-session -- xvfb-run -a dist/anime-nyaa/anime-nyaa --smoke-test 2>&1 \
@@ -148,6 +149,7 @@ jobs:
           NO_AT_BRIDGE: '1'
           GTK_A11Y: none
           GSK_RENDERER: cairo
+          LIBGL_ALWAYS_SOFTWARE: '1'
         run: |
           set -o pipefail
           dbus-run-session -- xvfb-run -a "dist/anime-nyaa-linux-x86_64-v${APPIMAGE_VERSION}.AppImage" --appimage-extract-and-run --smoke-test 2>&1 \

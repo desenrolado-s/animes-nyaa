@@ -8,3 +8,8 @@ select = ["E", "F", "I", "W"]
 
 [tool.ruff.format]
 quote-style = "preserve"
+
+[tool.pyright]
+include = ["anime", "tests"]
+exclude = ["build", "dist", "rust", "**/__pycache__"]
+pythonVersion = "3.10"

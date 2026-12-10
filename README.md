@@ -2,7 +2,7 @@
 
 A GTK 4 desktop app to browse anime using AniList, find releases on Nyaa, and stream them directly into mpv via the `anime-stream` Rust helper (`librqbit`).
 
-<img width="1912" height="1027" alt="image" src="https://github.com/user-attachments/assets/2b2a4c60-21a2-45b9-9f4c-c48b2bcd39a2" />
+<img width="1912" height="1027" alt="image" src="https://github.com/user-attachments/assets/998b0efb-12a2-431c-b727-c78582a5a50d" />
 
 ## Requirements
 
