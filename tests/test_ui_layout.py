@@ -583,3 +583,21 @@ class DetailLayoutTests(unittest.TestCase):
             self.assertEqual(saved_history[0]['stream_url'], fetched['archive_files'][0]['url'])
             self.assertEqual(saved_history[0]['episode_number'], 11)
 
+    def test_smooth_scroll_installed_on_catalog_and_anime_scrollers(self):
+        scrollers = (
+            self.app.catalog_scrolled,
+            self.app.anime_ep_scroll,
+            self.app.episode_scroll,
+            self.app.batch_scroll,
+            self.app.batch_episode_scroll,
+        )
+        for scroller in scrollers:
+            controllers = [
+                c for c in scroller.observe_controllers()
+                if isinstance(c, Gtk.EventControllerScroll)
+                and c.get_propagation_phase() == Gtk.PropagationPhase.CAPTURE
+                and c.get_flags() == Gtk.EventControllerScrollFlags.VERTICAL
+            ]
+            self.assertEqual(len(controllers), 1)
+
+

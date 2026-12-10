@@ -1,4 +1,5 @@
 """Static typing contracts for the composed AnimeApp and UI mixins."""
+
 from __future__ import annotations
 
 import subprocess
@@ -76,6 +77,7 @@ class AnimeAppProtocol(Protocol):
     anime_tabs: Adw.ViewStack
     anime_switcher: Adw.ViewSwitcher
     anime_paned: Gtk.Paned
+    anime_ep_scroll: Gtk.ScrolledWindow
     anime_poster: Gtk.Picture
     anime_info: Gtk.Box
     overview_title: Gtk.Label
@@ -147,6 +149,7 @@ class AnimeAppProtocol(Protocol):
     # HistoryUI widgets
     history_count: Gtk.Label
     history_list: Gtk.ListBox
+    history_scroll: Gtk.ScrolledWindow
 
     # LibraryUI widgets
     my_list_count: Gtk.Label
@@ -171,6 +174,8 @@ class AnimeAppProtocol(Protocol):
     def dismiss_notification(self) -> bool: ...
     @staticmethod
     def clear_list(widget: Any) -> None: ...
+    @staticmethod
+    def _install_smooth_scroll(scrolled: Gtk.ScrolledWindow) -> None: ...
 
     # AnimeApp playback status methods
     def show_playback_status(
@@ -192,8 +197,6 @@ class AnimeAppProtocol(Protocol):
     def catalog_search_changed(self, *_args: object) -> None: ...
     def show_catalog(self) -> None: ...
     def build_catalog_page(self) -> Gtk.Widget: ...
-    @staticmethod
-    def _install_smooth_scroll(scrolled: Gtk.ScrolledWindow) -> None: ...
     def search_catalog(self) -> None: ...
     def load_catalog(self, reset: bool = False) -> None: ...
     def load_more(self) -> None: ...
