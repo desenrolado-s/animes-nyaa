@@ -183,8 +183,11 @@ class DetailUI:
         self.episode_rows = []
         self.batch_episode_files = []
         self.batch_episode_meta = {}
+        self.batch_episode_arcs = {}
         self.batch_has_multiple_seasons = False
         self.batch_target_season = None
+        self.batch_has_multiple_arcs = False
+        self.batch_target_arc = None
         self.batch_filtered_files = []
         self.batch_episode_filter_query = ''
         self.batch_files_rendered = 0

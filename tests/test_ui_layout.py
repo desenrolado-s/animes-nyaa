@@ -687,4 +687,62 @@ class DetailLayoutTests(unittest.TestCase):
             mal_queue_mock.assert_called_once()
             self.assertEqual(mal_queue_mock.call_args.kwargs['push_through'], 1)
 
+    def test_continuous_seasons_and_multi_arc_batches(self):
+        from anime.storage import watch_progress
+        from anime.ui import results_ui
+
+        self.app.current_anime = {
+            'id': 21,
+            'title': {'english': 'ONE PIECE', 'romaji': 'ONE PIECE'},
+            'episodes': 1180,
+        }
+        self.app.active_query = 'ONE PIECE'
+        ep_queries = self.app.default_query_sets('episode', 1)
+        self.assertTrue(any(q.endswith(' S01E01') for q in ep_queries[0]))
+
+        one_piece_files = [
+            {'name': '[Anime Time] One Piece (0001-1071)/Season 01/[Anime Time] One Piece - 0001.mkv', 'size': '200 MB', 'index': 0},
+            {'name': '[Anime Time] One Piece (0001-1071)/Season 02/[Anime Time] One Piece - 0063.mkv', 'size': '210 MB', 'index': 1},
+        ]
+        batch_item = {'title': 'One Piece Batch', 'magnet': 'magnet:?xt=urn:btih:op'}
+        proc = type('Proc', (), {'pid': 12345, 'stdout': None, 'returncode': 0, 'wait': lambda self: 0})()
+
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)), \
+                patch.object(results_ui.shutil, 'which', side_effect=lambda name: '/usr/bin/mpv' if name == 'mpv' else None), \
+                patch.object(results_ui.torrent, 'find_streamer_executable', return_value='/usr/bin/anime-stream'), \
+                patch.object(results_ui.subprocess, 'Popen', return_value=proc), \
+                patch.object(self.app, 'queue_mal_sync') as mal_queue_mock:
+            self.app.selected_batch = batch_item
+            self.app.finish_batch_episodes(one_piece_files, None, batch_item)
+            self.assertFalse(self.app.batch_has_multiple_seasons)
+            self.app.play_batch_episode(self.app.batch_episode_files[1][2])
+            self.assertEqual(watch_progress.watched_episodes(21), {63})
+            mal_queue_mock.assert_called_once()
+            self.assertEqual(mal_queue_mock.call_args.kwargs['push_through'], 63)
+
+            # Multi-arc batch without Sxx tags scopes progress by matching arc folder
+            mal_queue_mock.reset_mock()
+            demon_slayer_files = [
+                {'name': 'Kimetsu no Yaiba/Kimetsu no Yaiba Yuukaku-hen/[DB]Kimetsu_-_01_(x265).mkv', 'size': '300 MB', 'index': 0},
+                {'name': 'Kimetsu no Yaiba/Kimetsu no Yaiba Hashira Geiko-hen/[DB]Kimetsu_-_01_(x265).mkv', 'size': '300 MB', 'index': 1},
+            ]
+            self.app.current_anime = {
+                'id': 166240,
+                'title': {
+                    'english': 'Demon Slayer: Kimetsu no Yaiba Hashira Training Arc',
+                    'romaji': 'Kimetsu no Yaiba: Hashira Geiko-hen',
+                },
+                'episodes': 8,
+            }
+            self.app.finish_batch_episodes(demon_slayer_files, None, batch_item)
+            self.assertTrue(self.app.batch_has_multiple_arcs)
+            self.assertEqual(self.app.batch_target_arc, 'Kimetsu no Yaiba Hashira Geiko-hen')
+            self.app.play_batch_episode(self.app.batch_episode_files[0][2])  # Yuukaku-hen
+            self.assertEqual(watch_progress.watched_episodes(166240), set())
+            mal_queue_mock.assert_not_called()
+            self.app.play_batch_episode(self.app.batch_episode_files[1][2])  # Hashira Geiko-hen
+            self.assertEqual(watch_progress.watched_episodes(166240), {1})
+            mal_queue_mock.assert_called_once()
+
 

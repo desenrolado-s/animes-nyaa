@@ -53,8 +53,11 @@ class ResultsUI:
         selected_batch: dict[str, Any] | None
         batch_load_request: int
         batch_episode_meta: dict[int, torrent.EpisodeInfo]
+        batch_episode_arcs: dict[int, str]
         batch_has_multiple_seasons: bool
         batch_target_season: int | None
+        batch_has_multiple_arcs: bool
+        batch_target_arc: str | None
         batch_watched_badges: dict[int, list[Gtk.Image]]
 
     def build_results_page(self: AnimeAppProtocol):
@@ -235,9 +238,10 @@ class ResultsUI:
             f'EP{padded}',
             f'EP {padded}',
             f'Episode {padded}',
-            padded,
-            str(number),
         ))
+        if season is None and number < 100:
+            patterns.extend((f'S01E{padded}', f'S01E{number}'))
+        patterns.extend((padded, str(number)))
         if number < 100:
             three_digits = f'{number:03d}'
             patterns.extend((f'E{three_digits}', f'EP{three_digits}', three_digits))
@@ -431,32 +435,52 @@ class ResultsUI:
         self.batch_episode_rows = []
         self.batch_watched_badges = {}
         self.batch_episode_meta = {}
+        self.batch_episode_arcs = {}
         self.batch_has_multiple_seasons = False
         self.batch_target_season = None
+        self.batch_has_multiple_arcs = False
+        self.batch_target_arc = None
 
         parsed_entries = []
         distinct_seasons = set()
+        season_episodes: dict[int, set[int]] = {}
+        arc_folders: dict[str, int] = {}
+        arc_episodes: dict[str, set[int]] = {}
         for position, file in enumerate(files, start=1):
             info = torrent.parse_episode_info(file['name'])
             self.batch_episode_meta[id(file)] = info
-            if info.season is not None and not info.is_extra:
-                distinct_seasons.add(info.season)
+            arc_folder = self._batch_arc_folder(file['name'])
+            if not info.is_extra:
+                if arc_folder:
+                    self.batch_episode_arcs[id(file)] = arc_folder
+                    arc_folders.setdefault(arc_folder, len(arc_folders))
+                    if info.episode is not None:
+                        arc_episodes.setdefault(arc_folder, set()).add(info.episode)
+                if info.season is not None:
+                    distinct_seasons.add(info.season)
+                    if info.episode is not None:
+                        season_episodes.setdefault(info.season, set()).add(info.episode)
             number = info.episode if info.episode is not None else position
+            arc_rank = arc_folders.get(arc_folder, 0) if info.season is None and not info.is_extra else 0
             sort_key = (
                 2 if info.is_extra else (0 if info.season is not None else 1),
-                info.season or 0,
+                info.season if info.season is not None else arc_rank,
                 0 if info.episode is not None else 1,
                 info.episode if info.episode is not None else position,
                 position,
             )
             parsed_entries.append((sort_key, number, file['name'].lower(), file))
         parsed_entries.sort(key=lambda entry: entry[0])
-        self.batch_has_multiple_seasons = len(distinct_seasons) > 1
+        seasons_overlap = self._groups_overlap(season_episodes)
+        self.batch_has_multiple_seasons = len(distinct_seasons) > 1 and seasons_overlap
         self.batch_target_season = (
             self._resolve_batch_target_season(distinct_seasons)
             if self.batch_has_multiple_seasons
             else None
         )
+        if not self.batch_has_multiple_seasons and len(arc_episodes) > 1 and self._groups_overlap(arc_episodes):
+            self.batch_has_multiple_arcs = True
+            self.batch_target_arc = self._resolve_batch_target_arc(list(arc_folders))
         self.batch_episode_files = [
             (number, lower_name, file)
             for _sort_key, number, lower_name, file in parsed_entries
@@ -488,6 +512,59 @@ class ResultsUI:
         self.batch_episode_count.set_text(tr(f'{len(self.batch_filtered_files)} episódios'))
         self.load_more_batch_episodes()
 
+    @staticmethod
+    def _batch_arc_folder(filename: str) -> str:
+        parts = [part for part in filename.replace('\\', '/').split('/') if part]
+        return parts[1] if len(parts) >= 3 else (parts[0] if len(parts) == 2 else '')
+
+    @staticmethod
+    def _groups_overlap(group_episodes: dict[Any, set[int]]) -> bool:
+        seen: set[int] = set()
+        for _key, eps in group_episodes.items():
+            if seen & eps:
+                return True
+            seen.update(eps)
+        return False
+
+    @staticmethod
+    def _normalize_title_tokens(text: str) -> str:
+        return re.sub(r'[^a-z0-9]+', ' ', (text or '').lower()).strip()
+
+    def _resolve_batch_target_arc(self: AnimeAppProtocol, folders: list[str]) -> str | None:
+        titles = (self.current_anime or {}).get('title') or {}
+        norm_titles = [
+            self._normalize_title_tokens(titles.get(key, ''))
+            for key in ('english', 'romaji', 'native')
+            if titles.get(key)
+        ]
+        norm_titles = [t for t in norm_titles if t]
+        if not norm_titles:
+            return None
+        best_folder = None
+        best_score = (0, 0)
+        for folder in folders:
+            norm_folder = self._normalize_title_tokens(folder)
+            if not norm_folder:
+                continue
+            for title in norm_titles:
+                if norm_folder == title:
+                    return folder
+                if norm_folder in title or title in norm_folder:
+                    score = (2, min(len(norm_folder), len(title)))
+                    if score > best_score:
+                        best_score = score
+                        best_folder = folder
+                else:
+                    folder_words = set(norm_folder.split())
+                    title_words = set(title.split())
+                    overlap = len(folder_words & title_words)
+                    if overlap >= 2:
+                        score = (1, overlap)
+                        if score > best_score:
+                            best_score = score
+                            best_folder = folder
+        return best_folder
+
     def _resolve_batch_target_season(self: AnimeAppProtocol, distinct_seasons: set[int]) -> int | None:
         titles = (self.current_anime or {}).get('title') or {}
         anime_titles = [
@@ -517,6 +594,9 @@ class ResultsUI:
             return False
         if getattr(self, 'batch_has_multiple_seasons', False):
             return info.season == getattr(self, 'batch_target_season', None)
+        if getattr(self, 'batch_has_multiple_arcs', False):
+            arc = getattr(self, 'batch_episode_arcs', {}).get(id(file))
+            return arc == getattr(self, 'batch_target_arc', None)
         return True
 
     def _batch_episode_row_title(self: AnimeAppProtocol, number: int, file: dict[str, Any]) -> str:
@@ -531,6 +611,14 @@ class ResultsUI:
                 if title:
                     return tr(f'Temporada {info.season} · Episódio {number:02d} · {title}')
             return tr(f'Temporada {info.season} · Episódio {number:02d}')
+        if getattr(self, 'batch_has_multiple_arcs', False):
+            arc = getattr(self, 'batch_episode_arcs', {}).get(id(file))
+            if arc:
+                if self._batch_file_tracks_progress(file):
+                    title = self.current_episode_titles.get(number)
+                    if title:
+                        return f'{arc} · ' + tr(f'Episódio {number:02d} · {title}')
+                return f'{arc} · ' + tr(f'Episódio {number:02d}')
         return self.episode_row_title(number)
 
     def load_more_batch_episodes(self: AnimeAppProtocol):

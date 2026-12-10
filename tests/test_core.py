@@ -39,6 +39,16 @@ class SearchParsingTests(unittest.TestCase):
         self.assertFalse(nyaa.is_batch_title('Show S01 E01 1080p'))
         self.assertFalse(nyaa.is_batch_title('Show S01 - 01 [1080p]'))
         self.assertFalse(nyaa.is_batch_title('Show S01 05 [1080p]'))
+        self.assertFalse(nyaa.matches_episode('[SubsPlease] Show - 11 (1080p) [AAC2.0][AV1][10bit][DDP5.1]', 1))
+        self.assertFalse(nyaa.matches_episode('[SubsPlease] Show - 11 (1080p) [AAC2.0][AV1][10bit][DDP5.1]', 2))
+        self.assertFalse(nyaa.matches_episode('[SubsPlease] Show - 11 (1080p) [AAC2.0][AV1][10bit][DDP5.1]', 5))
+        self.assertFalse(nyaa.matches_episode('[SubsPlease] Show - 11 (1080p) [AAC2.0][AV1][10bit][DDP5.1]', 10))
+        self.assertTrue(nyaa.matches_episode('[SubsPlease] Show - 11v2 (1080p) [AV1]', 11))
+        self.assertEqual(nyaa.strip_season_from_title('Solo Leveling Season 2 -Arise from the Shadow-'), 'Solo Leveling')
+        self.assertEqual(
+            nyaa.strip_season_from_title('Kaguya-sama: Love is War -Ultra Romantic-'),
+            'Kaguya-sama: Love is War -Ultra Romantic-',
+        )
 
     def test_parse_view_url(self):
         self.assertEqual(nyaa.parse_view_url('https://nyaa.si/view/2126205'), 'https://nyaa.si/view/2126205')
@@ -257,6 +267,47 @@ class SearchParsingTests(unittest.TestCase):
             torrent.EpisodeInfo(season=None, episode=1, is_extra=False),
         )
         self.assertEqual(nyaa.season_number_from_title('Attack on Titan 2nd Season'), 2)
+        self.assertEqual(
+            torrent.parse_episode_info(
+                'Kimetsu no Yaiba/Kimetsu no Yaiba Hashira Geiko-hen/'
+                '[DB]Kimetsu no Yaiba Hashira Geiko-hen_-_01_(Dual Audio_10bit_BD1080p_x265).mkv'
+            ),
+            torrent.EpisodeInfo(season=None, episode=1, is_extra=False),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info(
+                '[Anime Time] One Piece (0001-1071+Movies+Specials) [BD+CR] [1080p][AV1]/'
+                'Season 01 - East Blue/[Anime Time] One Piece - 0001 - Pilot.mkv'
+            ),
+            torrent.EpisodeInfo(season=1, episode=1, is_extra=False),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info(
+                '[Anime Time] One Piece (0001-1071+Movies+Specials)/'
+                'Season 20/[Anime Time] One Piece - 1000 - Overwhelming Strength!.mkv'
+            ),
+            torrent.EpisodeInfo(season=20, episode=1000, is_extra=False),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info(
+                '[Trix] Steins;Gate (COMPLETE) (BD 1080p AV1 Opus)/'
+                'Steins;Gate - The Movie - Load Region of Deja Vu/'
+                '[Trix] Steins;Gate - The Movie - Load Region of Deja Vu [88035558].mkv'
+            ),
+            torrent.EpisodeInfo(season=None, episode=None, is_extra=True),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info('[Judas] Jujutsu Kaisen (Season 1)/[Judas] Jujutsu Kaisen - S01SP1.mkv'),
+            torrent.EpisodeInfo(season=1, episode=1, is_extra=True),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info('[Erai-raws] 86 Part 2/[Erai-raws] 86 Part 2 - 07_5 [1080p].mkv'),
+            torrent.EpisodeInfo(season=None, episode=7, is_extra=True),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info('[Erai-raws] 86 Part 2/[Erai-raws] 86 Part 2 - SP [1080p].mkv'),
+            torrent.EpisodeInfo(season=None, episode=None, is_extra=True),
+        )
 
 
 class PersistenceTests(unittest.TestCase):

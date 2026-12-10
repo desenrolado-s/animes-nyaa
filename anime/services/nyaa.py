@@ -270,31 +270,54 @@ def season_number_from_title(title):
 
 
 def strip_season_from_title(title):
-    """Remove a trailing season label so it does not become an Nyaa search term."""
-    title = re.sub(
-        r'\s*(?:[-:–—]\s*)?(?:season[ ._-]*0*\d{1,2}|S0*\d{1,2})\s*$',
+    """Remove a season label (and any subtitle trailing a Season tag) for Nyaa search."""
+    cleaned = re.sub(
+        r'\s*(?:[-:–—]\s*)?(?:'
+        r'(?:season[ ._-]*0*\d{1,2}|\d{1,2}(?:st|nd|rd|th)[ ._-]*season|S0*\d{1,2})'
+        r'(?:\s*[-:–—].*)?'
+        r')\s*$',
         '', title, flags=re.IGNORECASE,
     )
-    return title.strip(' :–—-')
+    if cleaned == title:
+        return title.strip()
+    return re.sub(r'\s*[-:–—]+\s*$', '', cleaned).strip()
+
+
+_EPISODE_TECH_NOISE_RE = re.compile(
+    r'\[[0-9A-Fa-f]{8}\]'
+    r'|\b(?:x|h\.?)26[45]\b'
+    r'|\b(?:av1|hevc(?:-\d+b(?:it)?)?|avc|flac|opus|ac3|eac3|mp4|mkv)\b'
+    r'|\b(?:aac|ddp?|dts)\s*\d+(?:\.\d+)?\b'
+    r'|\b\d{1,2}bit\b'
+    r'|\b\d{3,4}[pi]\b'
+    r'|\b\d\.\d\b',
+    re.IGNORECASE,
+)
 
 
 def matches_episode(title, number, season=None):
     number = int(number)
     reversed_season_episode = re.search(
-        r'\bE(?:P)?0*(\d{1,3})[ ._-]*S0*(\d{1,2})(?!\d)', title, re.IGNORECASE,
+        r'\bE(?:P)?0*(\d{1,4})[ ._-]*S0*(\d{1,2})(?!\d)', title, re.IGNORECASE,
     )
     if reversed_season_episode:
         return (int(reversed_season_episode.group(1)) == number and
                 (season is None or int(reversed_season_episode.group(2)) == season))
     season_episode = re.search(
-        r'\bS0*(\d{1,2})[ ._-]*E(?:P)?[ ._-]*0*(\d{1,3})(?!\d)',
+        r'\bS0*(\d{1,2})[ ._-]*E(?:P)?[ ._-]*0*(\d{1,4})(?!\d)',
         title, re.IGNORECASE,
     )
     if season_episode:
         return (int(season_episode.group(2)) == number and
                 (season is None or int(season_episode.group(1)) == season))
-    explicit_episode = re.search(r'\b(?:EP(?:ISODE)?|E)[ ._-]*0?(\d{1,3})(?!\d)', title, re.IGNORECASE)
+    explicit_episode = re.search(r'\b(?:EP(?:ISODE)?|E)[ ._-]*0?(\d{1,4})(?!\d)', title, re.IGNORECASE)
     if explicit_episode:
         return int(explicit_episode.group(1)) == number
-    pattern = rf'(?<!\d)0?{number}(?!\d)'
-    return bool(re.search(pattern, title, re.IGNORECASE))
+    cleaned = _EPISODE_TECH_NOISE_RE.sub(' ', title)
+    after_separator = re.search(
+        r'[-~–][\s._]*0*(\d{1,4})(?:v\d+)?(?=\s|[._\[(]|$)', cleaned, re.IGNORECASE,
+    )
+    if after_separator:
+        return int(after_separator.group(1)) == number
+    pattern = rf'(?<![a-zA-Z0-9.])0*{number}(?:v\d+)?(?![a-zA-Z0-9.])'
+    return bool(re.search(pattern, cleaned, re.IGNORECASE))
