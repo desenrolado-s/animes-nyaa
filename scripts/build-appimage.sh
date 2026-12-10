@@ -35,6 +35,8 @@ sed -e "s|@APPIMAGE_VERSION@|${appimage_version}|" \
 cp packaging/linux/anime-nyaa.png "$appdir/"
 cp packaging/linux/anime-nyaa.png "$appdir/.DirIcon"
 test -s "$appdir/anime-nyaa.png"
+mkdir -p "$appdir/usr/share/metainfo"
+cp packaging/linux/anime-nyaa.appdata.xml "$appdir/usr/share/metainfo/anime-nyaa.appdata.xml"
 
 cat > "$appdir/AppRun" <<'RUN'
 #!/bin/sh
