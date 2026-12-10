@@ -45,6 +45,18 @@ jobs:
           echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
 
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/anime-stream/target
+          key: ${{ runner.os }}-cargo-anime-stream-${{ hashFiles('rust/anime-stream/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-anime-stream-
+
       - name: Cache pip packages
         uses: actions/cache@v4
         with:
@@ -82,7 +94,7 @@ jobs:
           bash scripts/bundle-gtk-icons.sh dist/anime-nyaa/_internal/share/icons
           bash scripts/bundle-ca-certificates.sh dist/anime-nyaa/_internal/certs
           bash scripts/bundle-gtk-typelibs.sh dist/anime-nyaa/_internal/gi_typelibs
-          bash scripts/bundle-node-webtorrent.sh dist/anime-nyaa/_internal
+          bash scripts/bundle-rust-streamer.sh dist/anime-nyaa/_internal
           mkdir -p dist/anime-nyaa
           sed -e "s|@APPIMAGE_VERSION@|${APPIMAGE_VERSION}|" \
             -e 's|@APPIMAGE_ARCH@|x86_64|' packaging/linux/anime-nyaa.desktop > dist/anime-nyaa/anime-nyaa.desktop
@@ -92,22 +104,15 @@ jobs:
 
           Run ./anime-nyaa to start the application.
           System requirements: Linux x86_64, GTK 4, Libadwaita and mpv.
-          Node.js and WebTorrent CLI are included in the bundle.
+          Rust torrent streamer (anime-stream) is included in the bundle.
           A small icon fallback is included; Adwaita icon copyright and license are in _internal/licenses.
           EOF
 
-      - name: Verify bundled Node.js and WebTorrent CLI
+      - name: Verify bundled Rust streamer
         run: |
-          node=dist/anime-nyaa/_internal/node/bin/node
-          cli=dist/anime-nyaa/_internal/webtorrent-cli/node_modules/webtorrent-cli/bin/cmd.js
-          helper=dist/anime-nyaa/_internal/anime/services/stream_episode.mjs
-          "$node" --version
-          "$node" "$cli" --help >/dev/null
-          test -s "$helper"
-          "$node" --check "$helper"
-          (cd dist/anime-nyaa/_internal/webtorrent-cli && \
-            "$GITHUB_WORKSPACE/dist/anime-nyaa/_internal/node/bin/node" \
-              --input-type=module -e "import('node-datachannel')")
+          streamer=dist/anime-nyaa/_internal/bin/anime-stream
+          test -x "$streamer"
+          "$streamer" --help 2>&1 | grep -q 'anime-stream stream'
 
       - name: Smoke test packaged GTK app
         timeout-minutes: 3

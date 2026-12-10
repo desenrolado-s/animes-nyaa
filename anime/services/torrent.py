@@ -1,4 +1,6 @@
 """Torrent metadata helpers used to browse the episodes inside batch releases."""
+import os
+from pathlib import Path
 import re
 import shutil
 import subprocess
@@ -93,6 +95,18 @@ def download_torrent_file(torrent_url, timeout=20):
         return response.read(10_000_000)
 
 
+def find_streamer_executable():
+    on_path = shutil.which('anime-stream')
+    if on_path:
+        return on_path
+    repo_root = Path(__file__).resolve().parents[2]
+    for profile in ('release', 'debug'):
+        candidate = repo_root / 'rust' / 'anime-stream' / 'target' / profile / 'anime-stream'
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    return None
+
+
 def list_video_files(magnet, timeout=120, torrent_url=None):
     if torrent_url:
         try:
@@ -102,13 +116,18 @@ def list_video_files(magnet, timeout=120, torrent_url=None):
             raise
         except Exception:
             pass
-    executable = shutil.which('webtorrent')
-    if not executable:
-        raise RuntimeError('Instale webtorrent-cli para ver os episódios deste batch.')
+    streamer = find_streamer_executable()
+    if streamer:
+        command = [streamer, 'list', magnet]
+    else:
+        executable = shutil.which('webtorrent')
+        if not executable:
+            raise RuntimeError('Instale anime-stream ou webtorrent-cli para ver os episódios deste batch.')
+        command = [executable, magnet, '--select', 'list', '--quiet', '--port', '0']
     with tempfile.TemporaryDirectory(prefix='anime-nyaa-list-') as temp_dir:
         try:
             result = subprocess.run(
-                [executable, magnet, '--select', 'list', '--quiet', '--port', '0'],
+                command,
                 capture_output=True, text=True, timeout=timeout, check=False,
                 cwd=temp_dir,
             )
