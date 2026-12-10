@@ -124,6 +124,13 @@ class CommonUI:
             cover_frame.set_visible(False)
             cover_picture.set_visible(False)
             return
+        loaded_urls = getattr(self, '_episode_cover_urls', None)
+        if loaded_urls is None:
+            loaded_urls = {}
+            self._episode_cover_urls = loaded_urls
+        if loaded_urls.get(id(cover_picture)) == url and cover_frame.get_visible():
+            return
+        loaded_urls[id(cover_picture)] = url
         media_id = self.current_anime.get('id')
         mal_id = self.current_anime.get('idMal')
         cache_key = f'mal-{mal_id}' if mal_id else f'al-{media_id}'

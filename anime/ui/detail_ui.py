@@ -201,8 +201,9 @@ class DetailUI:
     def open_anime(self: AnimeAppProtocol, media):
         self.current_anime = dict(media)
         self.current_anime['display_title'] = anilist.display_title(media)
-        self.current_episode_titles = {}
-        self.current_episode_covers = {}
+        seed_titles, seed_covers = anilist.streaming_episodes_metadata(media)
+        self.current_episode_titles = seed_titles
+        self.current_episode_covers = seed_covers
         self.update_my_list_button()
         self.query.set_text(self.current_anime['display_title'])
         self.overview_title.set_text(self.current_anime['display_title'])
@@ -241,6 +242,7 @@ class DetailUI:
         media_id = media.get('id')
         mal_id = media.get('idMal')
         media_titles = media.get('title')
+        seed_titles, seed_covers = anilist.streaming_episodes_metadata(media)
 
         def worker():
             resolved_mal_id = mal_id
@@ -253,6 +255,11 @@ class DetailUI:
                 mal_id=resolved_mal_id,
                 anilist_id=media_id,
                 titles=media_titles,
+                seed_titles=seed_titles,
+                seed_covers=seed_covers,
+                on_update=lambda t, c: GLib.idle_add(
+                    self.finish_episode_titles, media_id, t, resolved_mal_id, c,
+                ),
             )
             GLib.idle_add(self.finish_episode_titles, media_id, titles, resolved_mal_id, covers)
 

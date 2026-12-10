@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from anime.services import archive, episode_titles, kitsu, lastfm, nyaa, torrent
+from anime.services import anilist, archive, episode_titles, kitsu, lastfm, nyaa, torrent
 from anime.storage import history, lastfm_progress, settings, watch_progress
 from anime.ui.i18n import tr
 
@@ -515,6 +515,32 @@ class EpisodeMetadataTests(unittest.TestCase):
                 t2, c2 = episode_titles.get_episode_metadata(mal_id=99999, anilist_id=88888)
             self.assertEqual(t2, {1: 'Kitsu Only'})
             self.assertEqual(c2, {1: 'https://media.kitsu.app/only.jpg'})
+
+    def test_anilist_streaming_episodes_and_progressive_update(self):
+        media = {
+            'streamingEpisodes': [
+                {'title': 'Episode 1 - A Tiny Happenstance', 'thumbnail': 'https://img.example/1.jpg'},
+                {'title': '2 - You Wear More Than One Face', 'thumbnail': 'https://img.example/2.jpg'},
+            ],
+        }
+        seed_t, seed_c = anilist.streaming_episodes_metadata(media)
+        self.assertEqual(seed_t, {1: 'A Tiny Happenstance', 2: 'You Wear More Than One Face'})
+        self.assertEqual(seed_c, {1: 'https://img.example/1.jpg', 2: 'https://img.example/2.jpg'})
+
+        updates = []
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            with patch.object(episode_titles, '_fetch_jikan_metadata', return_value=({}, {})), \
+                    patch.object(kitsu, 'get_episode_metadata', return_value=({3: 'Kitsu Ep 3'}, {3: 'https://media.kitsu.app/3.jpg'})):
+                t, c = episode_titles.get_episode_metadata(
+                    mal_id=42897,
+                    anilist_id=124080,
+                    seed_titles=seed_t,
+                    seed_covers=seed_c,
+                    on_update=lambda ut, uc: updates.append((ut, uc)),
+                )
+        self.assertEqual(len(updates), 1)
+        self.assertEqual(t, {1: 'A Tiny Happenstance', 2: 'You Wear More Than One Face', 3: 'Kitsu Ep 3'})
+        self.assertEqual(c, {1: 'https://img.example/1.jpg', 2: 'https://img.example/2.jpg', 3: 'https://media.kitsu.app/3.jpg'})
 
 
 if __name__ == '__main__':

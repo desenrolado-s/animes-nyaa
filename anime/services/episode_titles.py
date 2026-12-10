@@ -75,8 +75,8 @@ def _video_episode_cover(item):
     return ''
 
 
-def _fetch_page(url, timeout=8):
-    """Fetch one Jikan page, retrying rate limits and transient server errors."""
+def _fetch_page(url, timeout=5):
+    """Fetch one Jikan page, retrying HTTP rate limits and transient 5xx responses."""
     for attempt in range(MAX_RETRIES):
         request = Request(url, headers={
             'User-Agent': 'AnimeNyaa/1.0 (episode title lookup)',
@@ -89,8 +89,8 @@ def _fetch_page(url, timeout=8):
             if error.code != 429 and not 500 <= error.code < 600:
                 raise
             retry_after = error.headers.get('Retry-After')
-        except (TimeoutError, URLError):
-            retry_after = None
+        except (TimeoutError, URLError) as error:
+            raise RuntimeError('Jikan indisponível na rede.') from error
         if attempt == MAX_RETRIES - 1:
             raise RuntimeError('Jikan indisponível após novas tentativas.')
         try:
@@ -107,6 +107,7 @@ def _fetch_jikan_metadata(mal_id):
     titles = {}
     covers = {}
     page = 1
+    episodes_failed = False
     try:
         while True:
             url = API_URL.format(mal_id=int(mal_id)) + '?' + urlencode({'page': page})
@@ -122,7 +123,10 @@ def _fetch_jikan_metadata(mal_id):
             page += 1
             time.sleep(0.36)
     except Exception:
-        pass
+        episodes_failed = True
+
+    if episodes_failed:
+        return titles, covers
 
     page = 1
     try:
@@ -148,10 +152,29 @@ def _fetch_jikan_metadata(mal_id):
     return titles, covers
 
 
-def get_episode_metadata(mal_id=None, anilist_id=None, titles=None):
-    """Return ({episode_number: title}, {episode_number: cover_url}) combining Jikan and Kitsu."""
+def _merge_metadata(seed_titles, seed_covers, kitsu_titles, kitsu_covers, jikan_titles, jikan_covers):
+    merged_titles = dict(seed_titles or {})
+    merged_titles.update(kitsu_titles)
+    merged_titles.update(jikan_titles)
+    merged_covers = dict(seed_covers or {})
+    merged_covers.update(jikan_covers)
+    merged_covers.update(kitsu_covers)
+    return merged_titles, merged_covers
+
+
+def get_episode_metadata(
+    mal_id=None,
+    anilist_id=None,
+    titles=None,
+    seed_titles=None,
+    seed_covers=None,
+    on_update=None,
+):
+    """Return ({episode_number: title}, {episode_number: cover_url}) combining AniList, Kitsu, and Jikan."""
+    base_titles = dict(seed_titles or {})
+    base_covers = dict(seed_covers or {})
     if not mal_id and not anilist_id and not titles:
-        return {}, {}
+        return base_titles, base_covers
     path = _metadata_cache_path(mal_id=mal_id, anilist_id=anilist_id) if (mal_id or anilist_id) else None
     now = time.time()
     cached = None
@@ -164,25 +187,52 @@ def get_episode_metadata(mal_id=None, anilist_id=None, titles=None):
         except (TypeError, ValueError):
             cache_is_fresh = False
         if cache_is_fresh:
-            return (
+            merged_t, merged_c = _merge_metadata(
+                base_titles,
+                base_covers,
                 {int(number): title for number, title in cached_titles.items() if title},
                 {int(number): cover for number, cover in cached_covers.items() if cover},
+                {},
+                {},
             )
+            return merged_t, merged_c
 
+    lock = threading.Lock()
     jikan_result = ({}, {})
     kitsu_result = ({}, {})
+    last_sent = (dict(base_titles), dict(base_covers))
+
+    def notify_progress():
+        if on_update is None:
+            return
+        with lock:
+            cur_t, cur_c = _merge_metadata(
+                base_titles, base_covers, kitsu_result[0], kitsu_result[1], jikan_result[0], jikan_result[1],
+            )
+            if (cur_t, cur_c) != last_sent:
+                last_sent[0].clear()
+                last_sent[0].update(cur_t)
+                last_sent[1].clear()
+                last_sent[1].update(cur_c)
+                on_update(cur_t, cur_c)
 
     def run_jikan():
         nonlocal jikan_result
         try:
-            jikan_result = _fetch_jikan_metadata(mal_id)
+            res = _fetch_jikan_metadata(mal_id)
+            with lock:
+                jikan_result = res
+            notify_progress()
         except Exception:
             pass
 
     def run_kitsu():
         nonlocal kitsu_result
         try:
-            kitsu_result = kitsu.get_episode_metadata(anilist_id, mal_id, titles)
+            res = kitsu.get_episode_metadata(anilist_id, mal_id, titles)
+            with lock:
+                kitsu_result = res
+            notify_progress()
         except Exception:
             pass
 
@@ -194,15 +244,11 @@ def get_episode_metadata(mal_id=None, anilist_id=None, titles=None):
     for thread in threads:
         thread.join()
 
-    jikan_titles, jikan_covers = jikan_result
-    kitsu_titles, kitsu_covers = kitsu_result
+    merged_titles, merged_covers = _merge_metadata(
+        base_titles, base_covers, kitsu_result[0], kitsu_result[1], jikan_result[0], jikan_result[1],
+    )
 
-    merged_titles = dict(kitsu_titles)
-    merged_titles.update(jikan_titles)
-    merged_covers = dict(jikan_covers)
-    merged_covers.update(kitsu_covers)
-
-    if path is not None and (merged_titles or merged_covers):
+    if path is not None and (kitsu_result[0] or kitsu_result[1] or jikan_result[0] or jikan_result[1]):
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             temporary = path.with_suffix('.tmp')
