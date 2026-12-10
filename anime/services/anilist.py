@@ -1,10 +1,11 @@
 """Public AniList GraphQL catalogue client."""
+
 import json
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 API_URL = 'https://graphql.anilist.co'
-PER_PAGE = 20
+PER_PAGE = 40
 
 _MEDIA_FIELDS = '''
   id
@@ -53,17 +54,23 @@ query ($id: Int) {
 
 def _query(query, variables):
     payload = json.dumps({'query': query, 'variables': variables}).encode('utf-8')
-    request = Request(API_URL, data=payload, headers={
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'User-Agent': 'AnimeNyaa/1.0',
-    })
+    request = Request(
+        API_URL,
+        data=payload,
+        headers={
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'User-Agent': 'AnimeNyaa/1.0',
+        },
+    )
     try:
         with urlopen(request, timeout=20) as response:
             result = json.loads(response.read(2_000_000).decode('utf-8'))
     except HTTPError as error:
         if error.code == 429:
-            raise RuntimeError('AniList limitou temporariamente as consultas. Aguarde um pouco e tente novamente.') from error
+            raise RuntimeError(
+                'AniList limitou temporariamente as consultas. Aguarde um pouco e tente novamente.'
+            ) from error
         raise RuntimeError(f'AniList respondeu com HTTP {error.code}.') from error
     if result.get('errors'):
         messages = '; '.join(error.get('message', 'Erro GraphQL') for error in result['errors'])
@@ -85,18 +92,26 @@ def search(title, page=1):
 
 def mal_id(media_id):
     """Resolve the MyAnimeList ID for older saved entries missing idMal."""
-    payload = json.dumps({'query': _ID_MAL_QUERY, 'variables': {'id': int(media_id)}}).encode('utf-8')
-    request = Request(API_URL, data=payload, headers={
-        'Content-Type': 'application/json',
-        'Accept': 'application/json',
-        'User-Agent': 'AnimeNyaa/1.0',
-    })
+    payload = json.dumps({'query': _ID_MAL_QUERY, 'variables': {'id': int(media_id)}}).encode(
+        'utf-8'
+    )
+    request = Request(
+        API_URL,
+        data=payload,
+        headers={
+            'Content-Type': 'application/json',
+            'Accept': 'application/json',
+            'User-Agent': 'AnimeNyaa/1.0',
+        },
+    )
     try:
         with urlopen(request, timeout=20) as response:
             result = json.loads(response.read(1_000_000).decode('utf-8'))
     except HTTPError as error:
         if error.code == 429:
-            raise RuntimeError('AniList limitou temporariamente as consultas. Aguarde um pouco e tente novamente.') from error
+            raise RuntimeError(
+                'AniList limitou temporariamente as consultas. Aguarde um pouco e tente novamente.'
+            ) from error
         raise RuntimeError(f'AniList respondeu com HTTP {error.code}.') from error
     if result.get('errors'):
         messages = '; '.join(error.get('message', 'Erro GraphQL') for error in result['errors'])
@@ -107,7 +122,9 @@ def mal_id(media_id):
 
 def display_title(media):
     titles = media.get('title') or {}
-    return titles.get('english') or titles.get('romaji') or titles.get('native') or 'Anime sem título'
+    return (
+        titles.get('english') or titles.get('romaji') or titles.get('native') or 'Anime sem título'
+    )
 
 
 def torrent_query(media):
