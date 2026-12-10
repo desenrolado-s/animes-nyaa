@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -51,6 +52,9 @@ class ResultsUI:
         batch_rows_rendered: int
         selected_batch: dict[str, Any] | None
         batch_load_request: int
+        batch_episode_meta: dict[int, torrent.EpisodeInfo]
+        batch_has_multiple_seasons: bool
+        batch_target_season: int | None
         batch_watched_badges: dict[int, list[Gtk.Image]]
 
     def build_results_page(self: AnimeAppProtocol):
@@ -426,10 +430,37 @@ class ResultsUI:
         self.clear_list(self.batch_episode_list)
         self.batch_episode_rows = []
         self.batch_watched_badges = {}
-        self.batch_episode_files = []
+        self.batch_episode_meta = {}
+        self.batch_has_multiple_seasons = False
+        self.batch_target_season = None
+
+        parsed_entries = []
+        distinct_seasons = set()
         for position, file in enumerate(files, start=1):
-            number = torrent.episode_number(file['name']) or position
-            self.batch_episode_files.append((number, file['name'].lower(), file))
+            info = torrent.parse_episode_info(file['name'])
+            self.batch_episode_meta[id(file)] = info
+            if info.season is not None and not info.is_extra:
+                distinct_seasons.add(info.season)
+            number = info.episode if info.episode is not None else position
+            sort_key = (
+                2 if info.is_extra else (0 if info.season is not None else 1),
+                info.season or 0,
+                0 if info.episode is not None else 1,
+                info.episode if info.episode is not None else position,
+                position,
+            )
+            parsed_entries.append((sort_key, number, file['name'].lower(), file))
+        parsed_entries.sort(key=lambda entry: entry[0])
+        self.batch_has_multiple_seasons = len(distinct_seasons) > 1
+        self.batch_target_season = (
+            self._resolve_batch_target_season(distinct_seasons)
+            if self.batch_has_multiple_seasons
+            else None
+        )
+        self.batch_episode_files = [
+            (number, lower_name, file)
+            for _sort_key, number, lower_name, file in parsed_entries
+        ]
         self.batch_episode_filter_query = ''
         self.batch_filtered_files = list(self.batch_episode_files)
         self.batch_files_rendered = 0
@@ -457,27 +488,87 @@ class ResultsUI:
         self.batch_episode_count.set_text(tr(f'{len(self.batch_filtered_files)} episódios'))
         self.load_more_batch_episodes()
 
+    def _resolve_batch_target_season(self: AnimeAppProtocol, distinct_seasons: set[int]) -> int | None:
+        titles = (self.current_anime or {}).get('title') or {}
+        anime_titles = [
+            titles.get(key, '') for key in ('english', 'romaji', 'native') if titles.get(key)
+        ]
+        for title in anime_titles:
+            season = nyaa.season_number_from_title(title)
+            if season is not None:
+                return season if season in distinct_seasons else None
+        sequel_marker = re.compile(
+            r'\b(?:final\s+season|part\s+\d+|cour\s+\d+|2nd|3rd|4th|5th|II|III|IV|V|movie|ova|special)\b',
+            re.IGNORECASE,
+        )
+        if not any(sequel_marker.search(title) for title in anime_titles) and 1 in distinct_seasons:
+            return 1
+        return None
+
+    def _batch_file_info(self: AnimeAppProtocol, file: dict[str, Any]) -> torrent.EpisodeInfo:
+        meta = getattr(self, 'batch_episode_meta', None)
+        if meta is not None and id(file) in meta:
+            return meta[id(file)]
+        return torrent.parse_episode_info(file['name'])
+
+    def _batch_file_tracks_progress(self: AnimeAppProtocol, file: dict[str, Any]) -> bool:
+        info = self._batch_file_info(file)
+        if info.is_extra or info.episode is None:
+            return False
+        if getattr(self, 'batch_has_multiple_seasons', False):
+            return info.season == getattr(self, 'batch_target_season', None)
+        return True
+
+    def _batch_episode_row_title(self: AnimeAppProtocol, number: int, file: dict[str, Any]) -> str:
+        info = self._batch_file_info(file)
+        if info.is_extra:
+            if info.episode is not None:
+                return tr(f'Extra · Episódio {info.episode:02d}')
+            return Path(file['name']).stem
+        if getattr(self, 'batch_has_multiple_seasons', False) and info.season is not None:
+            if self._batch_file_tracks_progress(file):
+                title = self.current_episode_titles.get(number)
+                if title:
+                    return tr(f'Temporada {info.season} · Episódio {number:02d} · {title}')
+            return tr(f'Temporada {info.season} · Episódio {number:02d}')
+        return self.episode_row_title(number)
+
     def load_more_batch_episodes(self: AnimeAppProtocol):
         start = getattr(self, 'batch_files_rendered', 0)
         end = min(start + BATCH_FILE_RENDER_BATCH_SIZE, len(self.batch_filtered_files))
         watched = getattr(self, 'watched_episodes', set())
+        multi_season = getattr(self, 'batch_has_multiple_seasons', False)
         for number, filename, file in self.batch_filtered_files[start:end]:
+            info = self._batch_file_info(file)
+            tracks_progress = self._batch_file_tracks_progress(file)
             builder = load_ui('batch_episode_row')
             row = builder.get_object('row')
-            row.set_title(self.episode_row_title(number))
+            row.set_title(self._batch_episode_row_title(number, file))
             row.set_subtitle(f"{file['name']}  ·  {file['size']}")
-            builder.get_object('number_badge').set_label(f'{number:02d}')
+            number_badge = builder.get_object('number_badge')
+            if info.is_extra:
+                badge_label = f'EX{info.episode:02d}' if info.episode is not None else 'EX'
+                number_badge.set_size_request(48, -1)
+            elif multi_season and info.season is not None:
+                badge_label = f'S{info.season}·{number:02d}'
+                number_badge.set_size_request(52, -1)
+            else:
+                badge_label = f'{number:02d}'
+            number_badge.set_label(badge_label)
             play_button = builder.get_object('play_button')
             play_button.set_tooltip_text(tr(f'Assistir episódio {number:02d}'))
             play_button.connect('clicked', lambda *_args, selected=file: self.play_batch_episode(selected))
             watched_badge = builder.get_object('watched_badge')
-            watched_badge.set_visible(number in watched)
+            if tracks_progress:
+                watched_badge.set_visible(number in watched)
+                self.batch_watched_badges.setdefault(number, []).append(watched_badge)
+                self.add_episode_context_menu(row, number,
+                                              lambda selected=file: self.batch_episodes_above(selected))
+            else:
+                watched_badge.set_visible(False)
             row.connect('activated', lambda *_args, selected=file: self.play_batch_episode(selected))
-            self.add_episode_context_menu(row, number,
-                                          lambda selected=file: self.batch_episodes_above(selected))
             self.batch_episode_list.append(row)
             self.batch_episode_rows.append((number, filename, row, file))
-            self.batch_watched_badges.setdefault(number, []).append(watched_badge)
         self.batch_files_rendered = end
         return False
 
@@ -486,16 +577,21 @@ class ResultsUI:
         for number, _filename, file in self.batch_episode_files:
             if file is selected:
                 break
-            numbers.append(number)
+            if self._batch_file_tracks_progress(file):
+                numbers.append(number)
         return numbers
 
     def play_batch_episode(self: AnimeAppProtocol, file):
         if getattr(self, 'selected_batch', None):
+            info = self._batch_file_info(file)
+            tracks_progress = self._batch_file_tracks_progress(file)
             self.play_item(
                 self.selected_batch,
                 file_index=file['index'],
                 file_name=file['name'],
+                episode_number=info.episode if tracks_progress else None,
                 stream_url=file.get('url'),
+                track_progress=tracks_progress,
             )
 
     @staticmethod
@@ -512,7 +608,7 @@ class ResultsUI:
         return child_environment
 
     def play_item(self: AnimeAppProtocol, item, use_current_anime=True, file_index=None, file_name=None,
-                  episode_number=None, stream_url=None):
+                  episode_number=None, stream_url=None, track_progress=True):
         direct_url = stream_url or item.get('stream_url')
         mpv = shutil.which('mpv')
         if not mpv:
@@ -567,28 +663,33 @@ class ResultsUI:
                 shutil.rmtree(playback_directory, ignore_errors=True)
             self.show_notice(tr(f'Não foi possível iniciar a reprodução: {exc}'))
             return
-        if episode_number is None:
-            episode_number = item.get('episode_number')
-        if episode_number is None and file_name:
-            episode_number = torrent.episode_number(file_name)
-        if episode_number is None and use_current_anime:
-            episode_number = getattr(self, 'active_episode', None)
+        if track_progress:
+            if episode_number is None:
+                episode_number = item.get('episode_number')
+            if episode_number is None and file_name:
+                episode_number = torrent.episode_number(file_name)
+            if episode_number is None and use_current_anime:
+                episode_number = getattr(self, 'active_episode', None)
+        else:
+            episode_number = None
         anime = self.current_anime if use_current_anime else None
         anime_id = (anime or {}).get('id') or item.get('anilist_id')
-        try:
-            if mal_sync.change(anime_id, [episode_number], True):
-                self.queue_mal_sync(anime or {'id': anime_id}, push_through=episode_number)
-        except Exception as exc:
-            self.show_notice(tr(f'A reprodução iniciou, mas não foi possível salvar o progresso: {exc}'))
+        if track_progress:
+            try:
+                if mal_sync.change(anime_id, [episode_number], True):
+                    self.queue_mal_sync(anime or {'id': anime_id}, push_through=episode_number)
+            except Exception as exc:
+                self.show_notice(tr(f'A reprodução iniciou, mas não foi possível salvar o progresso: {exc}'))
         try:
             history.record(item, anime, file_index=file_index, file_name=file_name,
-                           episode_number=episode_number, stream_url=direct_url)
+                           episode_number=episode_number if track_progress else None,
+                           stream_url=direct_url)
         except Exception as exc:
             self.show_notice(tr(f'A reprodução iniciou, mas não foi possível salvar no histórico: {exc}'))
-        if anime_id and (self.current_anime or {}).get('id') == anime_id:
+        if track_progress and anime_id and (self.current_anime or {}).get('id') == anime_id:
             self.refresh_watched_episodes()
         credentials = settings.lastfm_credentials()
-        if (credentials['enabled'] and credentials['session_key']
+        if (track_progress and credentials['enabled'] and credentials['session_key']
                 and lastfm_progress.claim(anime_id, episode_number)):
             anime_title = (anime or {}).get('display_title') or item.get('title', 'Anime')
             threading.Thread(

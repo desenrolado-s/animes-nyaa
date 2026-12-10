@@ -182,6 +182,9 @@ class DetailUI:
         self.episode_rendered_count = 0
         self.episode_rows = []
         self.batch_episode_files = []
+        self.batch_episode_meta = {}
+        self.batch_has_multiple_seasons = False
+        self.batch_target_season = None
         self.batch_filtered_files = []
         self.batch_episode_filter_query = ''
         self.batch_files_rendered = 0
@@ -253,10 +256,9 @@ class DetailUI:
             title = titles.get(number)
             if title:
                 row.set_subtitle(title)
-        for number, _filename, row, _file in getattr(self, 'batch_episode_rows', []):
-            title = titles.get(number)
-            if title:
-                row.set_title(tr(f'Episódio {number:02d} · {title}'))
+        for number, _filename, row, file in getattr(self, 'batch_episode_rows', []):
+            if self._batch_file_tracks_progress(file):
+                row.set_title(self._batch_episode_row_title(number, file))
         if getattr(self, 'episode_filter_query', ''):
             self.filter_episodes()
         if getattr(self, 'active_episode', None) in titles:

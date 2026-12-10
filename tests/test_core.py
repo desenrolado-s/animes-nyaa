@@ -217,6 +217,46 @@ class SearchParsingTests(unittest.TestCase):
                 ['/usr/bin/webtorrent', 'magnet:test', '--select', 'list', '--quiet', '--port', '0'],
             )
         self.assertEqual(torrent.episode_number('Show S02E03.mkv'), 3)
+        self.assertEqual(
+            torrent.episode_number(
+                '[Erai-raws] Fullmetal Alchemist - Brotherhood - 01 ~ 64 (V2) [1080p NF WEB-DL AVC AAC][MultiSub]/'
+                '[Erai-raws] Fullmetal Alchemist - Brotherhood - 02 [1080p NF WEB-DL AVC AAC][MultiSub][5909831A].mkv'
+            ),
+            2,
+        )
+        self.assertEqual(
+            torrent.episode_number('Show - 01 ~ 24/Show - 09v2 [1080p].mkv'),
+            9,
+        )
+        self.assertEqual(torrent.episode_number('Episode 07/video.mp4'), 7)
+        self.assertIsNone(torrent.episode_number('Show.mp4'))
+        self.assertEqual(
+            torrent.parse_episode_info(
+                '[Trix] Shingeki no Kyojin - AV1/Season 1/'
+                '[Trix] Shingeki no Kyojin S01E01 (01) (BD 1080p AV1) [B77D7B1E].mkv'
+            ),
+            torrent.EpisodeInfo(season=1, episode=1, is_extra=False),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info(
+                '[Trix] Shingeki no Kyojin - AV1/Season 2/'
+                '[Trix] Shingeki no Kyojin S02E01 (26) (BD 1080p AV1) [674A7D1F].mkv'
+            ),
+            torrent.EpisodeInfo(season=2, episode=1, is_extra=False),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info('[Trix] Shingeki no Kyojin - AV1/OVAs/[Trix] Shingeki no Kyojin OVA 01.mkv'),
+            torrent.EpisodeInfo(season=None, episode=1, is_extra=True),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info('Show/Season 3/05.mkv'),
+            torrent.EpisodeInfo(season=3, episode=5, is_extra=False),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info('[Group] Special A - 01.mkv'),
+            torrent.EpisodeInfo(season=None, episode=1, is_extra=False),
+        )
+        self.assertEqual(nyaa.season_number_from_title('Attack on Titan 2nd Season'), 2)
 
 
 class PersistenceTests(unittest.TestCase):

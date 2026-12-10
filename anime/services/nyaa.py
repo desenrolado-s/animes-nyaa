@@ -263,6 +263,8 @@ def season_number_from_title(title):
     """Return an explicit season number from a catalogue title, if present."""
     match = re.search(r'\bseason[ ._-]*0*(\d{1,2})\b', title, re.IGNORECASE)
     if not match:
+        match = re.search(r'\b0*(\d{1,2})(?:st|nd|rd|th)[ ._-]*season\b', title, re.IGNORECASE)
+    if not match:
         match = re.search(r'(?:^|\s)S0*(\d{1,2})(?=$|\s)', title, re.IGNORECASE)
     return int(match.group(1)) if match else None
 
