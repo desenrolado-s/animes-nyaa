@@ -222,6 +222,24 @@ def is_trusted_group(title):
     return bool(_TRUSTED_GROUP_PATTERN.search(title))
 
 
+_NF_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])NF(?=$|[^a-zA-Z0-9])')
+_NETFLIX_SOURCE_RE = re.compile(r'\bNetflix\b', re.IGNORECASE)
+_CR_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])CR(?=$|[^a-zA-Z0-9])')
+_CRUNCHYROLL_SOURCE_RE = re.compile(r'\bCrunchyroll\b', re.IGNORECASE)
+
+
+def streaming_sources(title):
+    """Return streaming source tags ('NF', 'CR') detected in a release title."""
+    if not title:
+        return []
+    sources = []
+    if _NF_SOURCE_RE.search(title) or _NETFLIX_SOURCE_RE.search(title):
+        sources.append('NF')
+    if _CR_SOURCE_RE.search(title) or _CRUNCHYROLL_SOURCE_RE.search(title):
+        sources.append('CR')
+    return sources
+
+
 def sort_releases_by_trusted(rows):
     """Sort releases keeping trusted groups at the top, preserving seeders/original order."""
     def _rank(item):

@@ -14,6 +14,35 @@ Adw.ActionRow row {
   }
 
   [suffix]
+  Gtk.Box source_badges {
+    spacing: 6;
+    valign: center;
+    visible: false;
+
+    Gtk.Label nf_badge {
+      label: "NF";
+      tooltip-text: "Netflix";
+      visible: false;
+
+      styles [
+        "batch-source-badge",
+        "batch-source-nf",
+      ]
+    }
+
+    Gtk.Label cr_badge {
+      label: "CR";
+      tooltip-text: "Crunchyroll";
+      visible: false;
+
+      styles [
+        "batch-source-badge",
+        "batch-source-cr",
+      ]
+    }
+  }
+
+  [suffix]
   Gtk.Button favorite_button {
     icon-name: "non-starred-symbolic";
 

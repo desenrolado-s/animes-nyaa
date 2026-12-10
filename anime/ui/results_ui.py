@@ -333,9 +333,17 @@ class ResultsUI:
                     f"{size}   ·   ↑ {seeders}   ·   ↓ {leechers}   ·   {downloads} downloads"
                 )
             source_icon = builder.get_object('source_icon')
-            if nyaa.is_trusted_group(item.get('title', '')):
+            title = item.get('title', '')
+            if nyaa.is_trusted_group(title):
                 source_icon.set_from_icon_name('emblem-default-symbolic')
                 source_icon.set_tooltip_text(tr('Fonte recomendada (grupo confiável)'))
+            sources = nyaa.streaming_sources(title)
+            source_badges = builder.get_object('source_badges')
+            nf_badge = builder.get_object('nf_badge')
+            cr_badge = builder.get_object('cr_badge')
+            nf_badge.set_visible('NF' in sources)
+            cr_badge.set_visible('CR' in sources)
+            source_badges.set_visible(bool(sources))
             favorite = library.is_favorite_batch(self.current_anime, item)
             favorite_button = builder.get_object('favorite_button')
             favorite_button.set_icon_name('starred-symbolic' if favorite else 'non-starred-symbolic')

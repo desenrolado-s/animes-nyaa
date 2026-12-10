@@ -821,4 +821,28 @@ class DetailLayoutTests(unittest.TestCase):
             self.assertTrue(batch_s1_cwb.get_visible())
             self.assertFalse(batch_s1_swb.get_visible())
 
+    def test_batch_rows_show_nf_and_cr_source_badges(self):
+        self.app.batch_results = [
+            {'title': '[ToonsHub] Fool Night S01 1080p NF WEB-DL [BATCH]', 'magnet': 'magnet:?xt=urn:btih:nf', 'size': '5 GB'},
+            {'title': '[SubsPlease] Frieren 01-28 (1080p CR WEB-DL) [Batch]', 'magnet': 'magnet:?xt=urn:btih:cr', 'size': '10 GB'},
+            {'title': '[Judas] Frieren S01 (BD 1080p) [Batch]', 'magnet': 'magnet:?xt=urn:btih:bd', 'size': '8 GB'},
+        ]
+        self.app.render_batch_rows()
+
+        def badge_states(row):
+            labels = {}
+            def walk(widget):
+                if isinstance(widget, Gtk.Label) and widget.get_label() in ('NF', 'CR'):
+                    labels[widget.get_label()] = widget.get_visible()
+                child = widget.get_first_child()
+                while child is not None:
+                    walk(child)
+                    child = child.get_next_sibling()
+            walk(row)
+            return labels
+
+        self.assertEqual(badge_states(self.app.batch_list.get_row_at_index(0)), {'NF': True, 'CR': False})
+        self.assertEqual(badge_states(self.app.batch_list.get_row_at_index(1)), {'NF': False, 'CR': True})
+        self.assertEqual(badge_states(self.app.batch_list.get_row_at_index(2)), {'NF': False, 'CR': False})
+
 
