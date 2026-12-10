@@ -15,7 +15,14 @@ a = Analysis(
         'gi.repository.GLib',
     ],
     hookspath=[],
-    hooksconfig={'gi': {'icons': [], 'themes': [], 'languages': []}},
+    hooksconfig={
+        'gi': {
+            'icons': [],
+            'themes': [],
+            'languages': [],
+            'module-versions': {'Gtk': '4.0', 'Gdk': '4.0'},
+        }
+    },
     runtime_hooks=[
         'scripts/pyi_rth_ca_bundle.py',
         'scripts/pyi_rth_bundled_tools.py',
