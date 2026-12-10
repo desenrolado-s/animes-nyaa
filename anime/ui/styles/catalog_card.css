@@ -1,19 +1,19 @@
 /* Individual anime card styles in the catalog grid (catalog_card.blp). */
 
-.catalog-card-button {
-}
+.catalog-card-button {}
 
 .catalog-card {
+  padding: 0;
 }
 
-.catalog-cover {
-}
+.catalog-cover {}
 
 .catalog-cover-placeholder {
+  background-color: alpha(currentColor, 0.2);
 }
 
 .catalog-card-title {
+  min-height: 2.5em;
 }
 
-.catalog-card-detail {
-}
+.catalog-card-detail {}

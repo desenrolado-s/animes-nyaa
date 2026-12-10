@@ -1,13 +1,16 @@
 """Nyaa result lists, batch file browsing and mpv playback."""
+from __future__ import annotations
+
 import os
 import shutil
 import subprocess
 import tempfile
 import threading
 import time
-from pathlib import Path
 import urllib.parse
 import webbrowser
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 import gi
 from gi.repository import GLib
@@ -18,6 +21,11 @@ from .common import CATEGORY_CODES
 from .i18n import tr
 from .loader import bind_widgets, load_ui
 
+if TYPE_CHECKING:
+    from gi.repository import Gtk
+
+    from .contracts import AnimeAppProtocol
+
 
 BATCH_ROW_RENDER_BATCH_SIZE = 30
 BATCH_FILE_RENDER_BATCH_SIZE = 40
@@ -25,7 +33,27 @@ ACTIVE_PLAYBACK_DIRECTORIES = set()
 
 
 class ResultsUI:
-    def build_results_page(self):
+    if TYPE_CHECKING:
+        results_heading: Gtk.Label
+        search_info_button: Gtk.MenuButton
+        search_trace: Gtk.Label
+        release_query: Gtk.Entry
+        extra_pattern_revealer: Gtk.Revealer
+        extra_pattern: Gtk.Entry
+        extra_pattern_button: Gtk.Button
+        results_count: Gtk.Label
+        release_list: Gtk.ListBox
+
+        release_search_request: int
+        active_search_query: str
+        active_episode: int | None
+        batch_results: list[dict[str, Any]]
+        batch_rows_rendered: int
+        selected_batch: dict[str, Any] | None
+        batch_load_request: int
+        batch_watched_badges: dict[int, list[Gtk.Image]]
+
+    def build_results_page(self: AnimeAppProtocol):
         builder = load_ui('results_page')
         bind_widgets(
             self, builder,
@@ -46,19 +74,19 @@ class ResultsUI:
         self.set_pointer_cursor(search_button, self.extra_pattern_button, play_selected, open_nyaa)
         return builder.get_object('results_page')
 
-    def update_search_trace(self, text):
+    def update_search_trace(self: AnimeAppProtocol, text):
         self.search_trace.set_text(text)
         if hasattr(self, 'search_info_button'):
             self.search_info_button.set_visible(bool(text.strip()))
 
-    def toggle_extra_pattern(self):
+    def toggle_extra_pattern(self: AnimeAppProtocol):
         visible = not self.extra_pattern_revealer.get_reveal_child()
         self.extra_pattern_revealer.set_reveal_child(visible)
         self.extra_pattern_button.set_label(tr('− Remover padrão adicional') if visible else tr('＋ Adicionar padrão de pesquisa'))
         if visible:
             self.extra_pattern.grab_focus()
 
-    def search_edited_releases(self):
+    def search_edited_releases(self: AnimeAppProtocol):
         query = self.release_query.get_text().strip()
         if not query:
             self.show_notice('Digite os termos que deseja pesquisar no Nyaa.')
@@ -67,13 +95,13 @@ class ResultsUI:
         self.search_releases(query, mode=self.search_mode,
                              episode=getattr(self, 'active_episode', None), edited=True)
 
-    def clear_release_rows(self):
+    def clear_release_rows(self: AnimeAppProtocol):
         self.clear_list(self.release_list)
 
-    def clear_batch_rows(self):
+    def clear_batch_rows(self: AnimeAppProtocol):
         self.clear_list(self.batch_list)
 
-    def show_saved_batches(self):
+    def show_saved_batches(self: AnimeAppProtocol):
         self.batch_results = library.favorite_batches(self.current_anime)
         self.render_batch_rows()
         count = len(self.batch_results)
@@ -84,7 +112,7 @@ class ResultsUI:
         self.show_notice(tr(f'{count} batches favoritos salvos para este anime.') if count else
                     tr('Você pode buscar batches ou favoritar um para encontrá-lo aqui depois.'))
 
-    def search_releases(self, query, mode='episode', episode=None, edited=False):
+    def search_releases(self: AnimeAppProtocol, query, mode='episode', episode=None, edited=False):
         self.release_search_request = getattr(self, 'release_search_request', 0) + 1
         request_id = self.release_search_request
         self.busy = True
@@ -162,7 +190,7 @@ class ResultsUI:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def default_query_sets(self, mode, episode):
+    def default_query_sets(self: AnimeAppProtocol, mode, episode):
         titles = self.current_anime.get('title') if self.current_anime else {}
         anime_titles = list(dict.fromkeys(titles.get(key, '') for key in ('english', 'romaji', 'native')))
         anime_titles = [title for title in anime_titles if title]
@@ -212,14 +240,14 @@ class ResultsUI:
         patterns = list(dict.fromkeys(patterns))
         return [[f'{title} {pattern}' for pattern in patterns] for title in anime_titles]
 
-    def is_results_active(self):
+    def is_results_active(self: AnimeAppProtocol):
         if getattr(self, 'episode_tab_stack', None):
             return (self.stack.get_visible_child_name() == 'anime' and
                     self.anime_tabs.get_visible_child_name() == 'episodes' and
                     self.episode_tab_stack.get_visible_child_name() == 'results')
         return self.stack.get_visible_child_name() == 'results'
 
-    def category_changed(self, *_args):
+    def category_changed(self: AnimeAppProtocol, *_args):
         if not getattr(self, 'current_anime', None):
             return
         if self.is_results_active() and getattr(self, 'active_episode', None):
@@ -233,7 +261,7 @@ class ResultsUI:
             else:
                 self.show_saved_batches()
 
-    def finish_batches(self, rows, error, query='', searched=None, request_id=None):
+    def finish_batches(self: AnimeAppProtocol, rows, error, query='', searched=None, request_id=None):
         if request_id is not None and request_id != getattr(self, 'release_search_request', request_id):
             return False
         self.busy = False
@@ -256,7 +284,7 @@ class ResultsUI:
                         if saved_count else tr('Nenhum batch encontrado. Tente outra categoria.'))
         return False
 
-    def sort_batches_by_favorite(self, rows):
+    def sort_batches_by_favorite(self: AnimeAppProtocol, rows):
         def _sort_key(item):
             title = item.get('title', '')
             is_fav = library.is_favorite_batch(self.current_anime, item)
@@ -266,13 +294,13 @@ class ResultsUI:
 
         return sorted(rows, key=_sort_key)
 
-    def render_batch_rows(self):
+    def render_batch_rows(self: AnimeAppProtocol):
         self.clear_batch_rows()
         self.batch_scroll.get_vadjustment().set_value(0)
         self.batch_rows_rendered = 0
         self.load_more_batch_rows()
 
-    def load_more_batch_rows(self):
+    def load_more_batch_rows(self: AnimeAppProtocol):
         start = getattr(self, 'batch_rows_rendered', 0)
         end = min(start + BATCH_ROW_RENDER_BATCH_SIZE, len(self.batch_results))
         for item in self.batch_results[start:end]:
@@ -311,12 +339,12 @@ class ResultsUI:
         self.batch_rows_rendered = end
         return False
 
-    def toggle_batch_favorite(self, item):
+    def toggle_batch_favorite(self: AnimeAppProtocol, item):
         library.toggle_favorite_batch(self.current_anime, item)
         self.batch_results = self.sort_batches_by_favorite(self.batch_results)
         self.render_batch_rows()
 
-    def finish_releases(self, rows, error, query='', searched=None, request_id=None):
+    def finish_releases(self: AnimeAppProtocol, rows, error, query='', searched=None, request_id=None):
         if request_id is not None and request_id != getattr(self, 'release_search_request', request_id):
             return False
         self.busy = False
@@ -356,14 +384,14 @@ class ResultsUI:
             self.show_notice('Nenhum torrent encontrado para esta busca.')
         return False
 
-    def play_selected(self):
+    def play_selected(self: AnimeAppProtocol):
         selected = self.release_list.get_selected_row()
         if selected is None or selected.get_index() >= len(self.results):
             self.show_notice('Selecione uma release primeiro.')
             return
         self.play_item(self.results[selected.get_index()])
 
-    def load_batch_episodes(self, item):
+    def load_batch_episodes(self: AnimeAppProtocol, item):
         self.selected_batch = item
         self.batch_load_request = getattr(self, 'batch_load_request', 0) + 1
         request_id = self.batch_load_request
@@ -387,7 +415,7 @@ class ResultsUI:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def finish_batch_episodes(self, files, error, item, request_id=None):
+    def finish_batch_episodes(self: AnimeAppProtocol, files, error, item, request_id=None):
         if request_id is not None and request_id != getattr(self, 'batch_load_request', request_id):
             return False
         if error:
@@ -414,7 +442,7 @@ class ResultsUI:
         self.show_notice(tr(f'{len(files)} episódios encontrados dentro do batch.'))
         return False
 
-    def filter_batch_episodes(self, *_args):
+    def filter_batch_episodes(self: AnimeAppProtocol, *_args):
         query = self.batch_episode_search.get_text().strip().lower()
         self.batch_episode_filter_query = query
         source_files = getattr(self, 'batch_episode_files', [])
@@ -429,7 +457,7 @@ class ResultsUI:
         self.batch_episode_count.set_text(tr(f'{len(self.batch_filtered_files)} episódios'))
         self.load_more_batch_episodes()
 
-    def load_more_batch_episodes(self):
+    def load_more_batch_episodes(self: AnimeAppProtocol):
         start = getattr(self, 'batch_files_rendered', 0)
         end = min(start + BATCH_FILE_RENDER_BATCH_SIZE, len(self.batch_filtered_files))
         watched = getattr(self, 'watched_episodes', set())
@@ -453,7 +481,7 @@ class ResultsUI:
         self.batch_files_rendered = end
         return False
 
-    def batch_episodes_above(self, selected):
+    def batch_episodes_above(self: AnimeAppProtocol, selected):
         numbers = []
         for number, _filename, file in self.batch_episode_files:
             if file is selected:
@@ -461,7 +489,7 @@ class ResultsUI:
             numbers.append(number)
         return numbers
 
-    def play_batch_episode(self, file):
+    def play_batch_episode(self: AnimeAppProtocol, file):
         if getattr(self, 'selected_batch', None):
             self.play_item(
                 self.selected_batch,
@@ -483,7 +511,7 @@ class ResultsUI:
             child_environment.pop('LD_LIBRARY_PATH', None)
         return child_environment
 
-    def play_item(self, item, use_current_anime=True, file_index=None, file_name=None,
+    def play_item(self: AnimeAppProtocol, item, use_current_anime=True, file_index=None, file_name=None,
                   episode_number=None, stream_url=None):
         direct_url = stream_url or item.get('stream_url')
         mpv = shutil.which('mpv')
@@ -582,7 +610,7 @@ class ResultsUI:
         else:
             self.show_notice(tr(f'Abrindo no mpv: {display_title}'))
 
-    def scrobble_episode_themes(self, anime_id, episode_number, anime_title, credentials, timestamp):
+    def scrobble_episode_themes(self: AnimeAppProtocol, anime_id, episode_number, anime_title, credentials, timestamp):
         try:
             tracks = lastfm.episode_tracks(anime_id, episode_number)
             if not tracks:
@@ -601,7 +629,7 @@ class ResultsUI:
             lastfm_progress.release(anime_id, episode_number)
             GLib.idle_add(self.show_notice, tr(f'Falha ao enviar os temas ao Last.fm: {exc}'))
 
-    def monitor_playback(self, process, title, playback_directory=None, session_id=None, direct_stream=False):
+    def monitor_playback(self: AnimeAppProtocol, process, title, playback_directory=None, session_id=None, direct_stream=False):
         output_lines = []
         try:
             if direct_stream and hasattr(self, 'update_playback_status'):
@@ -638,7 +666,7 @@ class ResultsUI:
                 ACTIVE_PLAYBACK_DIRECTORIES.discard(playback_directory)
                 shutil.rmtree(playback_directory, ignore_errors=True)
 
-    def open_page(self):
+    def open_page(self: AnimeAppProtocol):
         query = getattr(self, 'active_search_query', '') or self.release_query.get_text().strip()
         if not query:
             query = self.active_query or anilist.torrent_query(self.current_anime or {})

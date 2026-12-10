@@ -1,77 +1,120 @@
 using Gtk 4.0;
 
 Gtk.Button card_button {
-  width-request: 138;
-  height-request: 202;
-  has-frame: false;
+  width-request: 150;
+  halign: center;
+  valign: start;
+  overflow: hidden;
 
   styles [
-    "flat",
-    "catalog-card-button",
+    "card",
+    "catalog-card",
   ]
 
-  child: Gtk.Box card_box {
+  child: Gtk.Box {
     orientation: vertical;
-    spacing: 7;
 
-    styles [
-      "card",
-      "catalog-card",
-    ]
+    Gtk.Overlay {
+      Gtk.Box {
+        width-request: 150;
+        height-request: 215;
+      }
 
-    Gtk.Picture cover_picture {
-      width-request: 96;
-      height-request: 140;
-      content-fit: cover;
-      can-shrink: true;
-      halign: center;
-      visible: false;
+      [overlay]
+      Gtk.Stack cover_stack {
+        transition-type: crossfade;
+        transition-duration: 180;
 
-      styles [
-        "catalog-cover",
-      ]
+        Gtk.StackPage {
+          name: "placeholder";
+
+          child: Gtk.Box {
+            orientation: vertical;
+            spacing: 6;
+            halign: center;
+            valign: center;
+            margin-start: 12;
+            margin-end: 12;
+
+            styles [
+              "catalog-cover-placeholder",
+            ]
+
+            Gtk.Image {
+              icon-name: "image-missing-symbolic";
+              pixel-size: 32;
+
+              styles [
+                "dimmed",
+              ]
+            }
+
+            Gtk.Label {
+              label: _("Capa indisponível");
+              wrap: true;
+              max-width-chars: 14;
+              justify: center;
+
+              styles [
+                "caption",
+                "dimmed",
+              ]
+            }
+          };
+        }
+
+        Gtk.StackPage {
+          name: "cover";
+
+          child: Gtk.Picture cover_picture {
+            content-fit: cover;
+            can-shrink: true;
+
+            styles [
+              "catalog-cover",
+            ]
+          };
+        }
+      }
     }
 
-    Gtk.Label cover_placeholder {
-      label: _("Capa indisponível");
-      xalign: 0;
-      wrap: true;
-      width-request: 96;
-      height-request: 140;
-      halign: center;
-      justify: center;
+    Gtk.Box {
+      orientation: vertical;
+      spacing: 2;
+      margin-top: 8;
+      margin-bottom: 10;
+      margin-start: 10;
+      margin-end: 10;
 
-      styles [
-        "muted",
-        "catalog-cover-placeholder",
-      ]
-    }
+      Gtk.Label title_label {
+        label: "";
+        xalign: 0;
+        valign: start;
+        wrap: true;
+        wrap-mode: word_char;
+        max-width-chars: 16;
+        lines: 2;
+        ellipsize: end;
 
-    Gtk.Label title_label {
-      label: "";
-      xalign: 0.5;
-      wrap: true;
-      max-width-chars: 17;
-      lines: 2;
-      ellipsize: end;
-      justify: center;
+        styles [
+          "heading",
+          "catalog-card-title",
+        ]
+      }
 
-      styles [
-        "heading",
-        "catalog-card-title",
-      ]
-    }
+      Gtk.Label detail_label {
+        label: "";
+        xalign: 0;
+        single-line-mode: true;
+        max-width-chars: 16;
+        ellipsize: end;
 
-    Gtk.Label detail_label {
-      label: "";
-      xalign: 0.5;
-      wrap: true;
-      justify: center;
-
-      styles [
-        "muted",
-        "catalog-card-detail",
-      ]
+        styles [
+          "caption",
+          "dimmed",
+          "catalog-card-detail",
+        ]
+      }
     }
   };
 }

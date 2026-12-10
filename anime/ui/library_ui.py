@@ -1,4 +1,8 @@
 """Personal anime list and list membership actions."""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
 import gi
 gi.require_version('Gdk', '4.0')
 from gi.repository import Gdk, GLib
@@ -9,19 +13,28 @@ from .common import IMAGE_POOL
 from .i18n import tr
 from .loader import bind_widgets, load_ui
 
+if TYPE_CHECKING:
+    from gi.repository import Gtk
+
+    from .contracts import AnimeAppProtocol
+
 
 class LibraryUI:
-    def build_my_list_page(self):
+    if TYPE_CHECKING:
+        my_list_count: Gtk.Label
+        my_list_rows: Gtk.ListBox
+
+    def build_my_list_page(self: AnimeAppProtocol):
         builder = load_ui('my_list_page')
         bind_widgets(self, builder, 'my_list_count', 'my_list_rows')
         return builder.get_object('my_list_page')
 
-    def show_my_list(self):
+    def show_my_list(self: AnimeAppProtocol):
         self.refresh_my_list()
         self.stack.set_visible_child_name('my-list')
         self.show_notice(tr(f'{len(library.load()["anime"])} animes na sua lista.'))
 
-    def refresh_my_list(self):
+    def refresh_my_list(self: AnimeAppProtocol):
         self.clear_list(self.my_list_rows)
         entries = library.load()['anime']
         self.my_list_count.set_text(tr(f'{len(entries)} animes'))
@@ -63,7 +76,7 @@ class LibraryUI:
             pass
         return False
 
-    def toggle_current_anime_in_list(self):
+    def toggle_current_anime_in_list(self: AnimeAppProtocol):
         if not self.current_anime:
             return
         is_saved = library.toggle_anime(self.current_anime)
@@ -72,7 +85,7 @@ class LibraryUI:
         if self.stack.get_visible_child_name() == 'my-list':
             self.refresh_my_list()
 
-    def update_my_list_button(self, is_saved=None):
+    def update_my_list_button(self: AnimeAppProtocol, is_saved=None):
         if not getattr(self, 'my_list_button', None) or not self.current_anime:
             return
         saved = library.contains_anime(self.current_anime) if is_saved is None else is_saved
@@ -85,7 +98,7 @@ class LibraryUI:
         else:
             self.my_list_button.remove_css_class('suggested-action')
 
-    def remove_from_my_list(self, media):
+    def remove_from_my_list(self: AnimeAppProtocol, media):
         library.remove_anime(media)
         self.refresh_my_list()
         if self.current_anime and library.anime_id(self.current_anime) == library.anime_id(media):
