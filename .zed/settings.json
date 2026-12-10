@@ -1,0 +1,55 @@
+{
+  "ensure_final_newline_on_save": true,
+  "remove_trailing_whitespace_on_save": true,
+  "file_scan_exclusions": [
+    "**/.git",
+    "**/__pycache__",
+    "**/*.pyc",
+    "**/build",
+    "**/dist",
+    "**/rust/anime-stream/target"
+  ],
+  "lsp": {
+    "rust-analyzer": {
+      "initialization_options": {
+        "linkedProjects": ["rust/anime-stream/Cargo.toml"],
+        "check": {
+          "command": "clippy",
+          "extraArgs": ["--locked", "--all-targets"]
+        }
+      }
+    }
+  },
+  "languages": {
+    "Python": {
+      "tab_size": 4,
+      "hard_tabs": false,
+      "preferred_line_length": 100
+    },
+    "Rust": {
+      "tab_size": 4,
+      "hard_tabs": false,
+      "format_on_save": "on"
+    },
+    "YAML": {
+      "tab_size": 2,
+      "hard_tabs": false
+    },
+    "JSON": {
+      "tab_size": 2,
+      "hard_tabs": false
+    },
+    "JSONC": {
+      "tab_size": 2,
+      "hard_tabs": false
+    },
+    "CSS": {
+      "tab_size": 2,
+      "hard_tabs": false
+    },
+    "Shell Script": {
+      "tab_size": 2,
+      "hard_tabs": false
+    }
+  }
+}
