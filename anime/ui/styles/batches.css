@@ -20,3 +20,23 @@
 
 .batch-episode-row {
 }
+
+.batch-source-badge {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 6px;
+  letter-spacing: 0.4px;
+}
+
+.batch-source-nf {
+  background-color: alpha(#e50914, 0.18);
+  color: #ff4d57;
+  border: 1px solid alpha(#e50914, 0.45);
+}
+
+.batch-source-cr {
+  background-color: alpha(#f47521, 0.18);
+  color: #ff8c3a;
+  border: 1px solid alpha(#f47521, 0.45);
+}

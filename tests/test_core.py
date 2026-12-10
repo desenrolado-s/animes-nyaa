@@ -49,6 +49,19 @@ class SearchParsingTests(unittest.TestCase):
             nyaa.strip_season_from_title('Kaguya-sama: Love is War -Ultra Romantic-'),
             'Kaguya-sama: Love is War -Ultra Romantic-',
         )
+        self.assertEqual(
+            nyaa.streaming_sources('[Erai-raws] Fullmetal Alchemist - 01 ~ 64 [1080p NF WEB-DL]'),
+            ['NF'],
+        )
+        self.assertEqual(
+            nyaa.streaming_sources('[Anime Time] One Piece (0001-1071) [BD+CR] [1080p]'),
+            ['CR'],
+        )
+        self.assertEqual(
+            nyaa.streaming_sources('[Group] Show (NF + CR) [1080p]'),
+            ['NF', 'CR'],
+        )
+        self.assertEqual(nyaa.streaming_sources('[Judas] Show (BD 1080p) [CRC32]'), [])
 
     def test_parse_view_url(self):
         self.assertEqual(nyaa.parse_view_url('https://nyaa.si/view/2126205'), 'https://nyaa.si/view/2126205')
