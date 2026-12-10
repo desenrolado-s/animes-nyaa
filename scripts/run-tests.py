@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Pretty unittest runner with grouped output, ANSI colors, and GitHub step summary."""
+"""Compact, readable unittest runner with ANSI colors and GitHub step summary."""
 
 from __future__ import annotations
 
@@ -11,6 +11,13 @@ import unittest
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TextIO
+
+MODULE_LABELS = {
+    'test_blueprints': 'Blueprints',
+    'test_core': 'Core',
+    'test_myanimelist': 'MyAnimeList',
+    'test_ui_layout': 'UI Layout',
+}
 
 
 @dataclass(frozen=True)
@@ -70,7 +77,25 @@ def _should_use_color(force_color: bool | None, stream: TextIO) -> bool:
 def _format_duration(duration_ms: float) -> str:
     if duration_ms >= 1000.0:
         return f'{duration_ms / 1000.0:.2f}s'
+    if duration_ms >= 10.0:
+        return f'{duration_ms:.0f}ms'
     return f'{duration_ms:.1f}ms'
+
+
+def _module_label(module: str) -> str:
+    if module in MODULE_LABELS:
+        return MODULE_LABELS[module]
+    stem = module[5:] if module.startswith('test_') else module
+    parts = [
+        part.upper() if part in ('ui', 'io', 'ci') else part.capitalize()
+        for part in stem.split('_')
+    ]
+    return ' '.join(parts)
+
+
+def _pretty_test_name(name: str) -> str:
+    stem = name[5:] if name.startswith('test_') else name
+    return stem.replace('_', ' ')
 
 
 def _test_identity(test: unittest.TestCase) -> tuple[str, str, str]:
@@ -80,13 +105,10 @@ def _test_identity(test: unittest.TestCase) -> tuple[str, str, str]:
     return module, suite, name
 
 
-class PrettyTestResult(unittest.TestResult):
-    def __init__(self, stream: TextIO, palette: Palette) -> None:
+class CollectorResult(unittest.TestResult):
+    def __init__(self) -> None:
         super().__init__()
-        self.stream = stream
-        self.palette = palette
         self.records: list[TestRecord] = []
-        self._current_group: tuple[str, str] | None = None
         self._test_started_at: float = 0.0
 
     def startTest(self, test: unittest.TestCase) -> None:
@@ -96,47 +118,9 @@ class PrettyTestResult(unittest.TestResult):
     def _elapsed_ms(self) -> float:
         return (time.perf_counter() - self._test_started_at) * 1000.0
 
-    def _emit_group_if_needed(self, module: str, suite: str) -> None:
-        group = (module, suite)
-        if group == self._current_group:
-            return
-        if self._current_group is not None:
-            self.stream.write('\n')
-        mod_label = self.palette.cyan(f'{module}.py')
-        sep = self.palette.dim('›')
-        header = f'{mod_label} {sep} {self.palette.bold(suite)}'
-        self.stream.write(f'{header}\n')
-        self._current_group = group
-
     def _record(self, test: unittest.TestCase, status: str, detail: str = '') -> None:
-        duration_ms = self._elapsed_ms()
         module, suite, name = _test_identity(test)
-        self._emit_group_if_needed(module, suite)
-        self.records.append(TestRecord(module, suite, name, status, duration_ms, detail))
-
-        timing = self.palette.dim(f'({_format_duration(duration_ms)})')
-        if status == 'passed':
-            icon = self.palette.green('✓')
-            line = f'  {icon} {name} {timing}'
-        elif status == 'skipped':
-            icon = self.palette.yellow('⊘')
-            reason = f' {self.palette.dim("—")} {self.palette.yellow(detail)}' if detail else ''
-            line = f'  {icon} {self.palette.dim(name)} {timing}{reason}'
-        elif status == 'xfail':
-            icon = self.palette.yellow('✓')
-            line = f'  {icon} {name} {timing} {self.palette.yellow("(expected failure)")}'
-        elif status == 'xpass':
-            icon = self.palette.red('✗')
-            xpass_note = self.palette.red('(unexpected success)')
-            line = f'  {icon} {self.palette.red(name)} {timing} {xpass_note}'
-        else:
-            icon = self.palette.red('✗')
-            label = 'ERROR' if status == 'error' else 'FAIL'
-            tag = self.palette.red(f'[{label}]')
-            line = f'  {icon} {self.palette.bold_red(name)} {timing} {tag}'
-
-        self.stream.write(f'{line}\n')
-        self.stream.flush()
+        self.records.append(TestRecord(module, suite, name, status, self._elapsed_ms(), detail))
 
     def addSuccess(self, test: unittest.TestCase) -> None:
         super().addSuccess(test)
@@ -163,7 +147,93 @@ class PrettyTestResult(unittest.TestResult):
         self._record(test, 'xpass')
 
 
-def _write_failure_details(result: PrettyTestResult, stream: TextIO, palette: Palette) -> None:
+def _group_by_module(records: list[TestRecord]) -> dict[str, list[TestRecord]]:
+    grouped: dict[str, list[TestRecord]] = {}
+    for rec in records:
+        grouped.setdefault(rec.module, []).append(rec)
+    return grouped
+
+
+def _render_compact(
+    result: CollectorResult,
+    stream: TextIO,
+    palette: Palette,
+    *,
+    show_header: bool,
+    show_footer: bool,
+    elapsed_s: float,
+) -> None:
+    grouped = _group_by_module(result.records)
+    labels = {mod: _module_label(mod) for mod in grouped}
+    col_width = max((len(lbl) for lbl in labels.values()), default=12)
+
+    if show_header:
+        stream.write(f'{palette.bold("Python Tests")}\n\n')
+
+    for mod, items in grouped.items():
+        passed = sum(1 for r in items if r.status in ('passed', 'xfail'))
+        skipped = sum(1 for r in items if r.status == 'skipped')
+        failed = sum(1 for r in items if r.status in ('failed', 'error', 'xpass'))
+        duration = _format_duration(sum(r.duration_ms for r in items))
+
+        if failed > 0:
+            icon = palette.red('✗')
+            label = palette.bold_red(labels[mod].ljust(col_width))
+        elif passed == 0 and skipped > 0:
+            icon = palette.yellow('⊘')
+            label = palette.dim(labels[mod].ljust(col_width))
+        else:
+            icon = palette.green('✓')
+            label = palette.bold(labels[mod].ljust(col_width))
+
+        counts: list[str] = []
+        if passed:
+            counts.append(palette.green(f'{passed} passed'))
+        if skipped:
+            counts.append(palette.yellow(f'{skipped} skipped'))
+        if failed:
+            counts.append(palette.red(f'{failed} failed'))
+        if not counts:
+            counts.append(palette.dim('0 tests'))
+
+        summary = palette.dim(' · ').join(counts)
+        stream.write(f'  {icon} {label}  {summary}  {palette.dim(duration)}\n')
+
+    if show_footer:
+        _render_footer(result, elapsed_s, stream, palette)
+
+
+def _render_verbose(
+    result: CollectorResult,
+    stream: TextIO,
+    palette: Palette,
+    *,
+    show_header: bool,
+    show_footer: bool,
+    elapsed_s: float,
+) -> None:
+    grouped = _group_by_module(result.records)
+    if show_header:
+        stream.write(f'{palette.bold("Python Tests")}\n')
+
+    for mod, items in grouped.items():
+        stream.write(f'\n  {palette.cyan(_module_label(mod))}\n')
+        for rec in items:
+            title = _pretty_test_name(rec.name)
+            timing = palette.dim(_format_duration(rec.duration_ms))
+            if rec.status in ('passed', 'xfail'):
+                stream.write(f'    {palette.green("✓")} {title}  {timing}\n')
+            elif rec.status == 'skipped':
+                reason = f' {palette.dim("—")} {palette.yellow(rec.detail)}' if rec.detail else ''
+                stream.write(f'    {palette.yellow("⊘")} {palette.dim(title)}{reason}\n')
+            else:
+                stream.write(f'    {palette.red("✗")} {palette.bold_red(title)}  {timing}\n')
+
+    if show_footer:
+        _render_footer(result, elapsed_s, stream, palette)
+
+
+def _render_failures(result: CollectorResult, stream: TextIO, palette: Palette) -> None:
     problems: list[tuple[str, unittest.TestCase, str]] = []
     for test, tb in result.failures:
         problems.append(('FAIL', test, tb))
@@ -172,99 +242,91 @@ def _write_failure_details(result: PrettyTestResult, stream: TextIO, palette: Pa
     if not problems:
         return
 
-    divider = palette.dim('─' * 72)
-    stream.write(f'\n{divider}\n{palette.bold_red("FAILURES & ERRORS")}\n{divider}\n')
+    divider = palette.dim('─' * 56)
+    stream.write(f'\n{divider}\n{palette.bold_red("Failures")}\n')
     for label, test, tb in problems:
         module, suite, name = _test_identity(test)
+        title = _pretty_test_name(name)
+        mod_lbl = _module_label(module)
         tag = palette.bold_red(f'[{label}]')
-        full_name = palette.bold(f'{module}.{suite}.{name}')
-        stream.write(f'\n{tag} {full_name}\n')
-        stream.write(tb.rstrip() + '\n')
+        stream.write(f'\n  {tag} {palette.bold(f"{mod_lbl} › {title}")}\n')
+        stream.write(f'  {palette.dim(f"{module}.py :: {suite}.{name}")}\n\n')
+        for line in tb.rstrip().splitlines():
+            stream.write(f'    {line}\n')
 
 
-def _write_summary(
-    result: PrettyTestResult,
+def _render_footer(
+    result: CollectorResult,
     elapsed_s: float,
     stream: TextIO,
     palette: Palette,
 ) -> None:
     passed = sum(1 for r in result.records if r.status in ('passed', 'xfail'))
     skipped = len(result.skipped)
-    failed = len(result.failures) + len(result.unexpectedSuccesses)
-    errors = len(result.errors)
-    total = result.testsRun
+    failed = len(result.failures) + len(result.errors) + len(result.unexpectedSuccesses)
 
-    divider = palette.dim('─' * 72)
-    status_badge = (
-        palette.bold_green('PASS') if result.wasSuccessful() else palette.bold_red('FAIL')
-    )
-    parts = [
-        palette.green(f'{passed} passed'),
-        palette.yellow(f'{skipped} skipped') if skipped else palette.dim('0 skipped'),
-        palette.red(f'{failed} failed') if failed else palette.dim('0 failed'),
-        palette.red(f'{errors} errors') if errors else palette.dim('0 errors'),
-    ]
+    divider = palette.dim('─' * 56)
+    badge = palette.bold_green('✓') if result.wasSuccessful() else palette.bold_red('✗')
+    parts = [palette.green(f'{passed} passed')]
+    if skipped:
+        parts.append(palette.yellow(f'{skipped} skipped'))
+    if failed:
+        parts.append(palette.red(f'{failed} failed'))
     sep = palette.dim(' · ')
-    meta = palette.dim(f'({total} total in {elapsed_s:.2f}s)')
-    stream.write(f'\n{divider}\n{status_badge}  {sep.join(parts)}  {meta}\n')
-    stream.flush()
+    stream.write(
+        f'\n{divider}\n{badge} {sep.join(parts)}  {palette.dim(f"({elapsed_s:.2f}s)")}\n'
+    )
 
 
 def _write_github_step_summary(
-    result: PrettyTestResult,
+    result: CollectorResult,
     elapsed_s: float,
     summary_path: Path,
 ) -> None:
-    by_module: dict[str, dict[str, float]] = {}
-    for rec in result.records:
-        bucket = by_module.setdefault(
-            f'{rec.module}.py',
-            {'passed': 0, 'skipped': 0, 'failed': 0, 'duration_ms': 0.0},
-        )
-        if rec.status in ('passed', 'xfail'):
-            bucket['passed'] += 1
-        elif rec.status == 'skipped':
-            bucket['skipped'] += 1
-        else:
-            bucket['failed'] += 1
-        bucket['duration_ms'] += rec.duration_ms
-
+    grouped = _group_by_module(result.records)
     icon = '✅' if result.wasSuccessful() else '❌'
     lines = [
         f'### {icon} Python Unit Tests',
         '',
-        '| Module | Passed | Skipped | Failed | Duration |',
+        '| Suite | Passed | Skipped | Failed | Duration |',
         '| :--- | :---: | :---: | :---: | ---: |',
     ]
     total_passed = total_skipped = total_failed = 0
-    for mod, stats in by_module.items():
-        p = int(stats['passed'])
-        s = int(stats['skipped'])
-        f = int(stats['failed'])
+    for mod, items in grouped.items():
+        p = sum(1 for r in items if r.status in ('passed', 'xfail'))
+        s = sum(1 for r in items if r.status == 'skipped')
+        f = sum(1 for r in items if r.status in ('failed', 'error', 'xpass'))
+        dur = _format_duration(sum(r.duration_ms for r in items))
         total_passed += p
         total_skipped += s
         total_failed += f
-        lines.append(
-            f'| `{mod}` | {p} | {s} | {f} | {_format_duration(stats["duration_ms"])} |'
-        )
+        lines.append(f'| {_module_label(mod)} | {p} | {s} | {f} | {dur} |')
+
     total_row = (
         f'| **Total** | **{total_passed}** | **{total_skipped}** '
         f'| **{total_failed}** | **{elapsed_s:.2f}s** |'
     )
-    lines.append(total_row)
-    lines.append('')
+    lines.extend([total_row, ''])
 
     with summary_path.open('a', encoding='utf-8') as handle:
         handle.write('\n'.join(lines))
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description='Run Python unittest suite with formatted output.')
+    parser = argparse.ArgumentParser(description='Run Python unittest suite with clean output.')
     parser.add_argument(
         '-s', '--start-dir', default='tests', help='Directory to discover tests in.'
     )
     parser.add_argument('-p', '--pattern', default='test*.py', help='Filename pattern for tests.')
     parser.add_argument('-k', dest='name_patterns', action='append', help='Substring test filter.')
+    parser.add_argument(
+        '-v', '--verbose', action='store_true', help='List every individual test case.'
+    )
+    parser.add_argument(
+        '--embedded',
+        action='store_true',
+        help='Omit outer header and summary footer (for use inside scripts/check.sh).',
+    )
     color_group = parser.add_mutually_exclusive_group()
     color_group.add_argument('--color', dest='force_color', action='store_true', default=None)
     color_group.add_argument('--no-color', dest='force_color', action='store_false', default=None)
@@ -287,19 +349,38 @@ def main(argv: list[str] | None = None) -> int:
 
     loader = unittest.TestLoader()
     if args.name_patterns:
-        loader.testNamePatterns = [
-            p if '*' in p else f'*{p}*' for p in args.name_patterns
-        ]
+        loader.testNamePatterns = [p if '*' in p else f'*{p}*' for p in args.name_patterns]
     suite = loader.discover(start_dir=args.start_dir, pattern=args.pattern)
 
-    stream.write(f'{palette.bold("Python Test Suite")} {palette.dim(f"({args.start_dir})")}\n\n')
     started_at = time.perf_counter()
-    result = PrettyTestResult(stream, palette)
+    result = CollectorResult()
     suite.run(result)
     elapsed_s = time.perf_counter() - started_at
 
-    _write_failure_details(result, stream, palette)
-    _write_summary(result, elapsed_s, stream, palette)
+    show_chrome = not args.embedded
+    if args.verbose:
+        _render_verbose(
+            result,
+            stream,
+            palette,
+            show_header=show_chrome,
+            show_footer=False,
+            elapsed_s=elapsed_s,
+        )
+    else:
+        _render_compact(
+            result,
+            stream,
+            palette,
+            show_header=show_chrome,
+            show_footer=False,
+            elapsed_s=elapsed_s,
+        )
+
+    _render_failures(result, stream, palette)
+    if show_chrome:
+        _render_footer(result, elapsed_s, stream, palette)
+    stream.flush()
 
     if args.summary_file:
         _write_github_step_summary(result, elapsed_s, Path(args.summary_file))
