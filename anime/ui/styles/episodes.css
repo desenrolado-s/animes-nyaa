@@ -1,25 +1,19 @@
 /* Episodes tab, episode rows, and context menu styles (anime_page.blp, episode_row.blp, episode_context_menu.blp). */
 
-.anime-switcher {
-}
+.anime-switcher {}
 
-.episode-panel {
-}
+.episode-panel {}
 
-.episode-search {
-}
+.episode-search {}
 
-.episode-list {
-}
+.episode-list {}
 
-.episode-row {
-}
+.episode-row {}
 
-.episode-number-badge {
-}
+.episode-number-badge {}
 
 .episode-watched-badge {
+  margin-right: 5px;
 }
 
-.episode-context-menu {
-}
+.episode-context-menu {}
