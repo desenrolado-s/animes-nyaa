@@ -490,12 +490,17 @@ class ResultsUI:
         if not mpv:
             self.show_notice('Instale o mpv para reproduzir torrents.')
             return
+        streamer = None
+        webtorrent = None
+        node = None
         if not direct_url:
-            webtorrent = shutil.which('webtorrent')
-            node = shutil.which('node')
-            if not webtorrent or not node:
-                self.show_notice('Node.js e WebTorrent CLI não foram encontrados. Reinstale o aplicativo.')
-                return
+            streamer = torrent.find_streamer_executable()
+            if not streamer:
+                webtorrent = shutil.which('webtorrent')
+                node = shutil.which('node')
+                if not webtorrent or not node:
+                    self.show_notice('Componente de streaming (anime-stream) não foi encontrado. Reinstale o aplicativo.')
+                    return
         playback_directory = None
         try:
             child_environment = self._child_environment()
@@ -506,10 +511,17 @@ class ResultsUI:
                 temporary_directory.mkdir(parents=True, exist_ok=True)
                 playback_directory = Path(tempfile.mkdtemp(prefix='anime-nyaa-', dir=temporary_directory))
                 ACTIVE_PLAYBACK_DIRECTORIES.add(playback_directory)
-                helper = Path(__file__).resolve().parents[1] / 'services' / 'stream_episode.mjs'
-                command = [node, str(helper), webtorrent, item['magnet'],
-                           str(file_index) if file_index is not None else '-1',
-                           str(playback_directory), mpv]
+                if streamer:
+                    command = [
+                        streamer, 'stream', item['magnet'],
+                        str(file_index) if file_index is not None else '-1',
+                        str(playback_directory), mpv,
+                    ]
+                else:
+                    helper = Path(__file__).resolve().parents[1] / 'services' / 'stream_episode.mjs'
+                    command = [node, str(helper), webtorrent, item['magnet'],
+                               str(file_index) if file_index is not None else '-1',
+                               str(playback_directory), mpv]
             process = subprocess.Popen(
                 command, cwd=str(Path.home()), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
