@@ -352,13 +352,13 @@ class DetailLayoutTests(unittest.TestCase):
         self.assertEqual(row0.get_subtitle(), 'Pesquisar releases no Nyaa')
 
         self.app.finish_episode_titles(self.sample_anime['id'], {1: 'Asta & Yuno <Magic>'})
-        self.assertEqual(row0.get_title(), 'Episódio 01')
-        self.assertEqual(row0.get_subtitle(), 'Asta & Yuno <Magic>')
+        self.assertEqual(row0.get_title(), '1. Asta & Yuno <Magic>')
+        self.assertEqual(row0.get_subtitle(), '')
 
         self.app.filter_episodes()
         refreshed_row0 = self.app.episode_list.get_row_at_index(0)
-        self.assertEqual(refreshed_row0.get_title(), 'Episódio 01')
-        self.assertEqual(refreshed_row0.get_subtitle(), 'Asta & Yuno <Magic>')
+        self.assertEqual(refreshed_row0.get_title(), '1. Asta & Yuno <Magic>')
+        self.assertEqual(refreshed_row0.get_subtitle(), '')
 
     def test_anime_overview_and_panels_have_proper_margins_and_padding(self):
         self.assertGreater(self.app.anime_poster.get_margin_top(), 0)
@@ -763,9 +763,10 @@ class DetailLayoutTests(unittest.TestCase):
             self.app.populate_episodes(2)
             ep1_row = self.app.episode_rows[0][1]
             ep2_row = self.app.episode_rows[1][1]
-            ep1_frame, ep1_pic = self.app.episode_cover_widgets[id(ep1_row)]
-            ep2_frame, ep2_pic = self.app.episode_cover_widgets[id(ep2_row)]
+            ep1_frame, ep1_pic, ep1_nb, ep1_cwb, ep1_bar, ep1_swb = self.app.episode_cover_widgets[id(ep1_row)]
+            ep2_frame, ep2_pic, ep2_nb, _ep2_cwb, _ep2_bar, _ep2_swb = self.app.episode_cover_widgets[id(ep2_row)]
             self.assertFalse(ep1_frame.get_visible())
+            self.assertTrue(ep1_nb.get_visible())
 
             files = [
                 {'name': 'Frieren/Season 1/Frieren S01E01.mkv', 'size': '500 MB', 'index': 0},
@@ -774,7 +775,9 @@ class DetailLayoutTests(unittest.TestCase):
             self.app.finish_batch_episodes(files, None, {'title': 'Frieren Complete'})
             batch_s1_row = self.app.batch_episode_rows[0][2]
             batch_s2_row = self.app.batch_episode_rows[1][2]
-            batch_s1_frame, batch_s1_pic = self.app.batch_episode_cover_widgets[id(batch_s1_row)]
+            batch_s1_frame, batch_s1_pic, batch_s1_nb, batch_s1_cwb, batch_s1_bar, batch_s1_swb = (
+                self.app.batch_episode_cover_widgets[id(batch_s1_row)]
+            )
             self.assertNotIn(id(batch_s2_row), self.app.batch_episode_cover_widgets)
 
             def fake_cached_cover(cache_key, number, url):
@@ -789,6 +792,9 @@ class DetailLayoutTests(unittest.TestCase):
                     return fut
 
             import concurrent.futures
+            from anime.storage import watch_progress
+            watch_progress.mark_watched(154587, 1)
+            self.app.refresh_watched_episodes()
             with patch.object(common, 'IMAGE_POOL', ImmediatePool()), \
                     patch.object(self.app, 'cached_episode_cover', side_effect=fake_cached_cover), \
                     patch.object(common.GLib, 'idle_add', side_effect=lambda fn, *a: fn(*a)):
@@ -799,12 +805,20 @@ class DetailLayoutTests(unittest.TestCase):
                     covers={1: 'https://media.kitsu.app/ep1.png'},
                 )
 
-            self.assertEqual(ep1_row.get_subtitle(), "The Journey's End")
+            self.assertEqual(ep1_row.get_title(), "1. The Journey's End")
             self.assertTrue(ep1_frame.get_visible())
             self.assertTrue(ep1_pic.get_visible())
+            self.assertFalse(ep1_nb.get_visible())
+            self.assertTrue(ep1_cwb.get_visible())
+            self.assertTrue(ep1_bar.get_visible())
+            self.assertFalse(ep1_swb.get_visible())
             self.assertIsNotNone(ep1_pic.get_paintable())
             self.assertFalse(ep2_frame.get_visible())
+            self.assertTrue(ep2_nb.get_visible())
             self.assertTrue(batch_s1_frame.get_visible())
             self.assertTrue(batch_s1_pic.get_visible())
+            self.assertFalse(batch_s1_nb.get_visible())
+            self.assertTrue(batch_s1_cwb.get_visible())
+            self.assertFalse(batch_s1_swb.get_visible())
 
 

@@ -112,14 +112,30 @@ def _episode_thumbnail(attributes):
     return ''
 
 
+def _episode_airdate(attributes):
+    raw = attributes.get('airdate')
+    if isinstance(raw, str) and re.match(r'^\d{4}-\d{2}-\d{2}', raw.strip()):
+        return raw.strip()[:10]
+    return ''
+
+
 def get_episode_metadata(anilist_id=None, mal_id=None, titles=None, max_pages=DEFAULT_MAX_PAGES):
     """Return ({episode_number: title}, {episode_number: cover_url}) from Kitsu."""
+    ep_titles, ep_covers, _ep_dates = get_episode_metadata_full(
+        anilist_id=anilist_id, mal_id=mal_id, titles=titles, max_pages=max_pages,
+    )
+    return ep_titles, ep_covers
+
+
+def get_episode_metadata_full(anilist_id=None, mal_id=None, titles=None, max_pages=DEFAULT_MAX_PAGES):
+    """Return (titles, covers, airdates) dicts keyed by episode number from Kitsu."""
     kitsu_id = resolve_kitsu_id(anilist_id=anilist_id, mal_id=mal_id, titles=titles)
     if not kitsu_id:
-        return {}, {}
+        return {}, {}, {}
 
     ep_titles = {}
     ep_covers = {}
+    ep_dates = {}
     next_url = f'{API_URL}/anime/{kitsu_id}/episodes?' + urlencode({
         'page[limit]': PAGE_LIMIT,
         'page[offset]': 0,
@@ -144,6 +160,9 @@ def get_episode_metadata(anilist_id=None, mal_id=None, titles=None, max_pages=DE
             cover = _episode_thumbnail(attrs)
             if cover and number not in ep_covers:
                 ep_covers[number] = cover
+            airdate = _episode_airdate(attrs)
+            if airdate and number not in ep_dates:
+                ep_dates[number] = airdate
         next_url = (result.get('links') or {}).get('next')
         pages += 1
-    return ep_titles, ep_covers
+    return ep_titles, ep_covers, ep_dates

@@ -490,28 +490,36 @@ class EpisodeMetadataTests(unittest.TestCase):
             with patch.object(
                 episode_titles,
                 '_fetch_jikan_metadata',
-                return_value=({1: 'Jikan Ep 1'}, {1: 'https://cdn.myanimelist.net/ep1.jpg'}),
+                return_value=({1: 'Jikan Ep 1'}, {1: 'https://cdn.myanimelist.net/ep1.jpg'}, {1: '2023-09-29'}),
             ), patch.object(
                 kitsu,
-                'get_episode_metadata',
-                return_value=({1: 'Kitsu Ep 1', 2: 'Kitsu Ep 2'}, {1: 'https://media.kitsu.app/ep1.jpg', 2: 'https://media.kitsu.app/ep2.jpg'}),
+                'get_episode_metadata_full',
+                return_value=(
+                    {1: 'Kitsu Ep 1', 2: 'Kitsu Ep 2'},
+                    {1: 'https://media.kitsu.app/ep1.jpg', 2: 'https://media.kitsu.app/ep2.jpg'},
+                    {2: '2023-10-06'},
+                ),
             ):
                 titles, covers = episode_titles.get_episode_metadata(mal_id=52991, anilist_id=154587)
 
             # Jikan title takes priority while Kitsu fills missing episode 2; Kitsu covers take priority
             self.assertEqual(titles, {1: 'Jikan Ep 1', 2: 'Kitsu Ep 2'})
             self.assertEqual(covers, {1: 'https://media.kitsu.app/ep1.jpg', 2: 'https://media.kitsu.app/ep2.jpg'})
+            self.assertEqual(
+                episode_titles.get_cached_airdates(mal_id=52991, anilist_id=154587),
+                {1: '2023-09-29', 2: '2023-10-06'},
+            )
 
             # Second call hits fresh local metadata cache without touching network
             with patch.object(episode_titles, '_fetch_jikan_metadata', side_effect=AssertionError('should use cache')), \
-                    patch.object(kitsu, 'get_episode_metadata', side_effect=AssertionError('should use cache')):
+                    patch.object(kitsu, 'get_episode_metadata_full', side_effect=AssertionError('should use cache')):
                 cached_titles, cached_covers = episode_titles.get_episode_metadata(mal_id=52991, anilist_id=154587)
             self.assertEqual(cached_titles, {1: 'Jikan Ep 1', 2: 'Kitsu Ep 2'})
             self.assertEqual(cached_covers, {1: 'https://media.kitsu.app/ep1.jpg', 2: 'https://media.kitsu.app/ep2.jpg'})
 
             # If Jikan fails completely, Kitsu still provides titles and covers
             with patch.object(episode_titles, '_fetch_jikan_metadata', side_effect=RuntimeError('jikan down')), \
-                    patch.object(kitsu, 'get_episode_metadata', return_value=({1: 'Kitsu Only'}, {1: 'https://media.kitsu.app/only.jpg'})):
+                    patch.object(kitsu, 'get_episode_metadata_full', return_value=({1: 'Kitsu Only'}, {1: 'https://media.kitsu.app/only.jpg'}, {})):
                 t2, c2 = episode_titles.get_episode_metadata(mal_id=99999, anilist_id=88888)
             self.assertEqual(t2, {1: 'Kitsu Only'})
             self.assertEqual(c2, {1: 'https://media.kitsu.app/only.jpg'})
@@ -529,8 +537,8 @@ class EpisodeMetadataTests(unittest.TestCase):
 
         updates = []
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
-            with patch.object(episode_titles, '_fetch_jikan_metadata', return_value=({}, {})), \
-                    patch.object(kitsu, 'get_episode_metadata', return_value=({3: 'Kitsu Ep 3'}, {3: 'https://media.kitsu.app/3.jpg'})):
+            with patch.object(episode_titles, '_fetch_jikan_metadata', return_value=({}, {}, {})), \
+                    patch.object(kitsu, 'get_episode_metadata_full', return_value=({3: 'Kitsu Ep 3'}, {3: 'https://media.kitsu.app/3.jpg'}, {3: '2026-01-03'})):
                 t, c = episode_titles.get_episode_metadata(
                     mal_id=42897,
                     anilist_id=124080,

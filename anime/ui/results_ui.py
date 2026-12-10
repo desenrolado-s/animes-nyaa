@@ -59,7 +59,7 @@ class ResultsUI:
         batch_has_multiple_arcs: bool
         batch_target_arc: str | None
         batch_watched_badges: dict[int, list[Gtk.Image]]
-        batch_episode_cover_widgets: dict[int, tuple[Gtk.Widget, Gtk.Picture]]
+        batch_episode_cover_widgets: dict[int, tuple[Any, ...]]
 
     def build_results_page(self: AnimeAppProtocol):
         builder = load_ui('results_page')
@@ -612,7 +612,7 @@ class ResultsUI:
             if self._batch_file_tracks_progress(file):
                 title = self.current_episode_titles.get(number)
                 if title:
-                    return tr(f'Temporada {info.season} · Episódio {number:02d} · {title}')
+                    return f'S{info.season} · {number}. {title}'
             return tr(f'Temporada {info.season} · Episódio {number:02d}')
         if getattr(self, 'batch_has_multiple_arcs', False):
             arc = getattr(self, 'batch_episode_arcs', {}).get(id(file))
@@ -620,9 +620,21 @@ class ResultsUI:
                 if self._batch_file_tracks_progress(file):
                     title = self.current_episode_titles.get(number)
                     if title:
-                        return f'{arc} · ' + tr(f'Episódio {number:02d} · {title}')
+                        return f'{arc} · {number}. {title}'
                 return f'{arc} · ' + tr(f'Episódio {number:02d}')
-        return self.episode_row_title(number)
+        title = self.current_episode_titles.get(number)
+        return f'{number}. {title}' if title else tr(f'Episódio {number:02d}')
+
+    def _batch_episode_row_subtitle(self: AnimeAppProtocol, number: int, file: dict[str, Any]) -> str:
+        airdate = ''
+        if self._batch_file_tracks_progress(file):
+            airdate = self.format_episode_airdate(
+                getattr(self, 'current_episode_dates', {}).get(number, ''),
+            )
+        basename = Path(file['name']).name
+        if airdate:
+            return f"{airdate}  ·  {file['size']}  ·  {basename}"
+        return f"{file['name']}  ·  {file['size']}"
 
     def load_more_batch_episodes(self: AnimeAppProtocol):
         start = getattr(self, 'batch_files_rendered', 0)
@@ -635,7 +647,8 @@ class ResultsUI:
             builder = load_ui('batch_episode_row')
             row = builder.get_object('row')
             row.set_title(self._batch_episode_row_title(number, file))
-            row.set_subtitle(f"{file['name']}  ·  {file['size']}")
+            row.set_subtitle(self._batch_episode_row_subtitle(number, file))
+            row.set_tooltip_text(file['name'])
             number_badge = builder.get_object('number_badge')
             if info.is_extra:
                 badge_label = f'EX{info.episode:02d}' if info.episode is not None else 'EX'
@@ -648,22 +661,32 @@ class ResultsUI:
             number_badge.set_label(badge_label)
             cover_frame = builder.get_object('cover_frame')
             cover_picture = builder.get_object('cover_picture')
+            cover_watched_badge = builder.get_object('cover_watched_badge')
+            cover_watched_bar = builder.get_object('cover_watched_bar')
+            watched_badge = builder.get_object('watched_badge')
             if not hasattr(self, 'batch_episode_cover_widgets'):
                 self.batch_episode_cover_widgets = {}
             if tracks_progress:
-                self.batch_episode_cover_widgets[id(row)] = (cover_frame, cover_picture)
-                self._load_episode_cover(cover_frame, cover_picture, number)
-            play_button = builder.get_object('play_button')
-            play_button.set_tooltip_text(tr(f'Assistir episódio {number:02d}'))
-            play_button.connect('clicked', lambda *_args, selected=file: self.play_batch_episode(selected))
-            watched_badge = builder.get_object('watched_badge')
-            if tracks_progress:
-                watched_badge.set_visible(number in watched)
+                self.batch_episode_cover_widgets[id(row)] = (
+                    cover_frame, cover_picture, number_badge, cover_watched_badge, cover_watched_bar, watched_badge,
+                )
+                self._load_episode_cover(
+                    cover_frame, cover_picture, number,
+                    number_badge=number_badge,
+                    cover_watched_badge=cover_watched_badge,
+                    cover_watched_bar=cover_watched_bar,
+                    suffix_watched_badge=watched_badge,
+                    is_watched=number in watched,
+                )
                 self.batch_watched_badges.setdefault(number, []).append(watched_badge)
                 self.add_episode_context_menu(row, number,
                                               lambda selected=file: self.batch_episodes_above(selected))
             else:
+                cover_frame.set_visible(False)
                 watched_badge.set_visible(False)
+            play_button = builder.get_object('play_button')
+            play_button.set_tooltip_text(tr(f'Assistir episódio {number:02d}'))
+            play_button.connect('clicked', lambda *_args, selected=file: self.play_batch_episode(selected))
             row.connect('activated', lambda *_args, selected=file: self.play_batch_episode(selected))
             self.batch_episode_list.append(row)
             self.batch_episode_rows.append((number, filename, row, file))

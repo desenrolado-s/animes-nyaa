@@ -8,6 +8,28 @@
 
 .episode-list {}
 
+.episode-list,
+.batch-episode-list {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.episode-list > row.episode-row,
+.batch-episode-list > row.batch-episode-row {
+  background-color: alpha(currentColor, 0.045);
+  border: 1px solid alpha(currentColor, 0.07);
+  border-top-style: solid;
+  border-radius: 10px;
+  margin-bottom: 8px;
+  padding: 5px 8px;
+}
+
+.episode-list > row.episode-row:hover,
+.batch-episode-list > row.batch-episode-row:hover {
+  background-color: alpha(currentColor, 0.085);
+  border-color: alpha(currentColor, 0.14);
+}
+
 .episode-row {}
 
 .episode-number-badge {}
@@ -15,7 +37,21 @@
 .episode-cover-frame {
   margin-top: 4px;
   margin-bottom: 4px;
-  border-radius: 6px;
+  margin-right: 4px;
+  border-radius: 8px;
+}
+
+.episode-cover-watched-badge {
+  background-color: #f5c211;
+  color: #1c1917;
+  border-radius: 9999px;
+  min-width: 22px;
+  min-height: 22px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
+}
+
+.episode-cover-watched-bar {
+  background-color: #9141ac;
 }
 
 .episode-watched-badge {

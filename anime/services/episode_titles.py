@@ -43,10 +43,11 @@ def _read_metadata_cache(path):
         value = json.loads(path.read_text(encoding='utf-8'))
         titles = value.get('titles') if isinstance(value.get('titles'), dict) else {}
         covers = value.get('covers') if isinstance(value.get('covers'), dict) else {}
-        return value, titles, covers
+        dates = value.get('dates') if isinstance(value.get('dates'), dict) else {}
+        return value, titles, covers, dates
     except (OSError, ValueError, AttributeError):
         pass
-    return None, {}, {}
+    return None, {}, {}, {}
 
 
 def _episode_title(item):
@@ -101,11 +102,12 @@ def _fetch_page(url, timeout=5):
 
 
 def _fetch_jikan_metadata(mal_id):
-    """Return ({episode: title}, {episode: cover_url}) from Jikan episodes + videos endpoints."""
+    """Return ({episode: title}, {episode: cover_url}, {episode: airdate}) from Jikan."""
     if not mal_id:
-        return {}, {}
+        return {}, {}, {}
     titles = {}
     covers = {}
+    dates = {}
     page = 1
     episodes_failed = False
     try:
@@ -118,6 +120,9 @@ def _fetch_jikan_metadata(mal_id):
                     title = _episode_title(episode)
                     if title:
                         titles[number] = title
+                    aired = episode.get('aired')
+                    if isinstance(aired, str) and re.match(r'^\d{4}-\d{2}-\d{2}', aired.strip()):
+                        dates[number] = aired.strip()[:10]
             if not (result.get('pagination') or {}).get('has_next_page'):
                 break
             page += 1
@@ -126,7 +131,7 @@ def _fetch_jikan_metadata(mal_id):
         episodes_failed = True
 
     if episodes_failed:
-        return titles, covers
+        return titles, covers, dates
 
     page = 1
     try:
@@ -149,17 +154,37 @@ def _fetch_jikan_metadata(mal_id):
             time.sleep(0.36)
     except Exception:
         pass
-    return titles, covers
+    return titles, covers, dates
 
 
-def _merge_metadata(seed_titles, seed_covers, kitsu_titles, kitsu_covers, jikan_titles, jikan_covers):
+def _merge_metadata(
+    seed_titles,
+    seed_covers,
+    kitsu_titles,
+    kitsu_covers,
+    jikan_titles,
+    jikan_covers,
+    kitsu_dates=None,
+    jikan_dates=None,
+):
     merged_titles = dict(seed_titles or {})
     merged_titles.update(kitsu_titles)
     merged_titles.update(jikan_titles)
     merged_covers = dict(seed_covers or {})
     merged_covers.update(jikan_covers)
     merged_covers.update(kitsu_covers)
-    return merged_titles, merged_covers
+    merged_dates = dict(jikan_dates or {})
+    merged_dates.update(kitsu_dates or {})
+    return merged_titles, merged_covers, merged_dates
+
+
+def get_cached_airdates(mal_id=None, anilist_id=None):
+    """Return cached {episode_number: 'YYYY-MM-DD'} if available."""
+    if not mal_id and not anilist_id:
+        return {}
+    path = _metadata_cache_path(mal_id=mal_id, anilist_id=anilist_id)
+    _cached, _titles, _covers, dates = _read_metadata_cache(path)
+    return {int(number): date for number, date in dates.items() if date}
 
 
 def get_episode_metadata(
@@ -180,36 +205,56 @@ def get_episode_metadata(
     cached = None
     cached_titles = {}
     cached_covers = {}
+    cached_dates = {}
     if path is not None:
-        cached, cached_titles, cached_covers = _read_metadata_cache(path)
+        cached, cached_titles, cached_covers, cached_dates = _read_metadata_cache(path)
         try:
             cache_is_fresh = cached and now - float(cached.get('fetched_at', 0)) < CACHE_TTL
         except (TypeError, ValueError):
             cache_is_fresh = False
         if cache_is_fresh:
-            merged_t, merged_c = _merge_metadata(
+            merged_t, merged_c, _merged_d = _merge_metadata(
                 base_titles,
                 base_covers,
                 {int(number): title for number, title in cached_titles.items() if title},
                 {int(number): cover for number, cover in cached_covers.items() if cover},
                 {},
                 {},
+                kitsu_dates={int(number): date for number, date in cached_dates.items() if date},
             )
             return merged_t, merged_c
 
     lock = threading.Lock()
-    jikan_result = ({}, {})
-    kitsu_result = ({}, {})
+    jikan_result = ({}, {}, {})
+    kitsu_result = ({}, {}, {})
     last_sent = (dict(base_titles), dict(base_covers))
 
-    def notify_progress():
-        if on_update is None:
+    def _save_snapshot(merged_t, merged_c, merged_d):
+        if path is None or not (merged_t or merged_c or merged_d):
             return
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix('.tmp')
+            temporary.write_text(json.dumps({
+                'fetched_at': now,
+                'titles': {str(number): title for number, title in merged_t.items()},
+                'covers': {str(number): cover for number, cover in merged_c.items()},
+                'dates': {str(number): date for number, date in merged_d.items()},
+            }, ensure_ascii=False, indent=2), encoding='utf-8')
+            temporary.replace(path)
+        except OSError:
+            pass
+
+    def notify_progress():
         with lock:
-            cur_t, cur_c = _merge_metadata(
-                base_titles, base_covers, kitsu_result[0], kitsu_result[1], jikan_result[0], jikan_result[1],
+            cur_t, cur_c, cur_d = _merge_metadata(
+                base_titles, base_covers,
+                kitsu_result[0], kitsu_result[1],
+                jikan_result[0], jikan_result[1],
+                kitsu_result[2], jikan_result[2],
             )
-            if (cur_t, cur_c) != last_sent:
+            _save_snapshot(cur_t, cur_c, cur_d)
+            if on_update is not None and (cur_t, cur_c) != last_sent:
                 last_sent[0].clear()
                 last_sent[0].update(cur_t)
                 last_sent[1].clear()
@@ -220,6 +265,8 @@ def get_episode_metadata(
         nonlocal jikan_result
         try:
             res = _fetch_jikan_metadata(mal_id)
+            if len(res) == 2:
+                res = (res[0], res[1], {})
             with lock:
                 jikan_result = res
             notify_progress()
@@ -229,7 +276,11 @@ def get_episode_metadata(
     def run_kitsu():
         nonlocal kitsu_result
         try:
-            res = kitsu.get_episode_metadata(anilist_id, mal_id, titles)
+            if hasattr(kitsu, 'get_episode_metadata_full'):
+                res = kitsu.get_episode_metadata_full(anilist_id, mal_id, titles)
+            else:
+                kt, kc = kitsu.get_episode_metadata(anilist_id, mal_id, titles)
+                res = (kt, kc, {})
             with lock:
                 kitsu_result = res
             notify_progress()
@@ -244,22 +295,13 @@ def get_episode_metadata(
     for thread in threads:
         thread.join()
 
-    merged_titles, merged_covers = _merge_metadata(
-        base_titles, base_covers, kitsu_result[0], kitsu_result[1], jikan_result[0], jikan_result[1],
+    merged_titles, merged_covers, merged_dates = _merge_metadata(
+        base_titles, base_covers,
+        kitsu_result[0], kitsu_result[1],
+        jikan_result[0], jikan_result[1],
+        kitsu_result[2], jikan_result[2],
     )
-
-    if path is not None and (kitsu_result[0] or kitsu_result[1] or jikan_result[0] or jikan_result[1]):
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = path.with_suffix('.tmp')
-            temporary.write_text(json.dumps({
-                'fetched_at': now,
-                'titles': {str(number): title for number, title in merged_titles.items()},
-                'covers': {str(number): cover for number, cover in merged_covers.items()},
-            }, ensure_ascii=False, indent=2), encoding='utf-8')
-            temporary.replace(path)
-        except OSError:
-            pass
+    _save_snapshot(merged_titles, merged_covers, merged_dates)
     if merged_titles or merged_covers:
         return merged_titles, merged_covers
     return (
