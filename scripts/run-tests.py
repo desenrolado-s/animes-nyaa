@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compact, readable unittest runner with ANSI colors and GitHub step summary."""
+"""Readable unittest runner with clean titles, aligned badges, and GitHub step summary."""
 
 from __future__ import annotations
 
@@ -17,6 +17,25 @@ MODULE_LABELS = {
     'test_core': 'Core',
     'test_myanimelist': 'MyAnimeList',
     'test_ui_layout': 'UI Layout',
+}
+
+WORD_OVERRIDES = {
+    'ui': 'UI',
+    'css': 'CSS',
+    'xml': 'XML',
+    'gtk': 'GTK',
+    'mal': 'MAL',
+    'oauth': 'OAuth',
+    'pkce': 'PKCE',
+    'patch': 'PATCH',
+    'url': 'URL',
+    'mpv': 'mpv',
+    'nyaa': 'Nyaa',
+    'lastfm': 'Last.fm',
+    'myanimelist': 'MyAnimeList',
+    'id': 'ID',
+    'io': 'IO',
+    'ci': 'CI',
 }
 
 
@@ -86,16 +105,19 @@ def _module_label(module: str) -> str:
     if module in MODULE_LABELS:
         return MODULE_LABELS[module]
     stem = module[5:] if module.startswith('test_') else module
-    parts = [
-        part.upper() if part in ('ui', 'io', 'ci') else part.capitalize()
-        for part in stem.split('_')
-    ]
+    parts = [WORD_OVERRIDES.get(p, p.capitalize()) for p in stem.split('_')]
     return ' '.join(parts)
 
 
 def _pretty_test_name(name: str) -> str:
     stem = name[5:] if name.startswith('test_') else name
-    return stem.replace('_', ' ')
+    words = [WORD_OVERRIDES.get(w, w) for w in stem.split('_') if w]
+    if not words:
+        return name
+    first = words[0]
+    if first == first.lower():
+        words[0] = first.capitalize()
+    return ' '.join(words)
 
 
 def _test_identity(test: unittest.TestCase) -> tuple[str, str, str]:
@@ -154,83 +176,41 @@ def _group_by_module(records: list[TestRecord]) -> dict[str, list[TestRecord]]:
     return grouped
 
 
-def _render_compact(
+def _render_tests(
     result: CollectorResult,
     stream: TextIO,
     palette: Palette,
     *,
     show_header: bool,
-    show_footer: bool,
-    elapsed_s: float,
+    show_skip_reasons: bool,
 ) -> None:
     grouped = _group_by_module(result.records)
-    labels = {mod: _module_label(mod) for mod in grouped}
-    col_width = max((len(lbl) for lbl in labels.values()), default=12)
+    titles = {rec: _pretty_test_name(rec.name) for rec in result.records}
+    col_width = max((len(t) for t in titles.values()), default=40)
 
-    if show_header:
-        stream.write(f'{palette.bold("Python Tests")}\n\n')
-
-    for mod, items in grouped.items():
-        passed = sum(1 for r in items if r.status in ('passed', 'xfail'))
-        skipped = sum(1 for r in items if r.status == 'skipped')
-        failed = sum(1 for r in items if r.status in ('failed', 'error', 'xpass'))
-        duration = _format_duration(sum(r.duration_ms for r in items))
-
-        if failed > 0:
-            icon = palette.red('✗')
-            label = palette.bold_red(labels[mod].ljust(col_width))
-        elif passed == 0 and skipped > 0:
-            icon = palette.yellow('⊘')
-            label = palette.dim(labels[mod].ljust(col_width))
-        else:
-            icon = palette.green('✓')
-            label = palette.bold(labels[mod].ljust(col_width))
-
-        counts: list[str] = []
-        if passed:
-            counts.append(palette.green(f'{passed} passed'))
-        if skipped:
-            counts.append(palette.yellow(f'{skipped} skipped'))
-        if failed:
-            counts.append(palette.red(f'{failed} failed'))
-        if not counts:
-            counts.append(palette.dim('0 tests'))
-
-        summary = palette.dim(' · ').join(counts)
-        stream.write(f'  {icon} {label}  {summary}  {palette.dim(duration)}\n')
-
-    if show_footer:
-        _render_footer(result, elapsed_s, stream, palette)
-
-
-def _render_verbose(
-    result: CollectorResult,
-    stream: TextIO,
-    palette: Palette,
-    *,
-    show_header: bool,
-    show_footer: bool,
-    elapsed_s: float,
-) -> None:
-    grouped = _group_by_module(result.records)
     if show_header:
         stream.write(f'{palette.bold("Python Tests")}\n')
 
-    for mod, items in grouped.items():
-        stream.write(f'\n  {palette.cyan(_module_label(mod))}\n')
-        for rec in items:
-            title = _pretty_test_name(rec.name)
-            timing = palette.dim(_format_duration(rec.duration_ms))
-            if rec.status in ('passed', 'xfail'):
-                stream.write(f'    {palette.green("✓")} {title}  {timing}\n')
-            elif rec.status == 'skipped':
-                reason = f' {palette.dim("—")} {palette.yellow(rec.detail)}' if rec.detail else ''
-                stream.write(f'    {palette.yellow("⊘")} {palette.dim(title)}{reason}\n')
-            else:
-                stream.write(f'    {palette.red("✗")} {palette.bold_red(title)}  {timing}\n')
+    for idx, (mod, items) in enumerate(grouped.items()):
+        if idx > 0 or show_header:
+            stream.write('\n')
+        stream.write(f'{palette.cyan(_module_label(mod))}\n')
 
-    if show_footer:
-        _render_footer(result, elapsed_s, stream, palette)
+        for rec in items:
+            padded = titles[rec].ljust(col_width)
+            timing = _format_duration(rec.duration_ms).rjust(6)
+
+            if rec.status in ('passed', 'xfail'):
+                stream.write(f'  {padded}  {palette.green("✓")}  {palette.dim(timing)}\n')
+            elif rec.status == 'skipped':
+                if show_skip_reasons and rec.detail:
+                    reason = palette.dim(rec.detail)
+                    stream.write(f'  {palette.dim(padded)}  {palette.yellow("⊘")}  {reason}\n')
+                else:
+                    stream.write(f'  {palette.dim(padded)}  {palette.yellow("⊘")}\n')
+            else:
+                name_err = palette.bold_red(padded)
+                stream.write(f'  {name_err}  {palette.red("✗")}  {palette.dim(timing)}\n')
 
 
 def _render_failures(result: CollectorResult, stream: TextIO, palette: Palette) -> None:
@@ -242,7 +222,7 @@ def _render_failures(result: CollectorResult, stream: TextIO, palette: Palette) 
     if not problems:
         return
 
-    divider = palette.dim('─' * 56)
+    divider = palette.dim('─' * 68)
     stream.write(f'\n{divider}\n{palette.bold_red("Failures")}\n')
     for label, test, tb in problems:
         module, suite, name = _test_identity(test)
@@ -265,7 +245,7 @@ def _render_footer(
     skipped = len(result.skipped)
     failed = len(result.failures) + len(result.errors) + len(result.unexpectedSuccesses)
 
-    divider = palette.dim('─' * 56)
+    divider = palette.dim('─' * 68)
     badge = palette.bold_green('✓') if result.wasSuccessful() else palette.bold_red('✗')
     parts = [palette.green(f'{passed} passed')]
     if skipped:
@@ -320,7 +300,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument('-p', '--pattern', default='test*.py', help='Filename pattern for tests.')
     parser.add_argument('-k', dest='name_patterns', action='append', help='Substring test filter.')
     parser.add_argument(
-        '-v', '--verbose', action='store_true', help='List every individual test case.'
+        '-v', '--verbose', action='store_true', help='Include skip reasons next to skipped tests.'
     )
     parser.add_argument(
         '--embedded',
@@ -358,25 +338,13 @@ def main(argv: list[str] | None = None) -> int:
     elapsed_s = time.perf_counter() - started_at
 
     show_chrome = not args.embedded
-    if args.verbose:
-        _render_verbose(
-            result,
-            stream,
-            palette,
-            show_header=show_chrome,
-            show_footer=False,
-            elapsed_s=elapsed_s,
-        )
-    else:
-        _render_compact(
-            result,
-            stream,
-            palette,
-            show_header=show_chrome,
-            show_footer=False,
-            elapsed_s=elapsed_s,
-        )
-
+    _render_tests(
+        result,
+        stream,
+        palette,
+        show_header=show_chrome,
+        show_skip_reasons=args.verbose,
+    )
     _render_failures(result, stream, palette)
     if show_chrome:
         _render_footer(result, elapsed_s, stream, palette)

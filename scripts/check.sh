@@ -27,7 +27,7 @@ Runs the project's local verification suite:
   --quick        Python tests and Rust tests only
   --python-only  Python tests only
   --rust-only    Rust tests only
-  -v, --verbose  Show full detailed output even when checks pass
+  -v, --verbose  Include skip reasons and full Rust/lint logs
 EOF
       exit 0
       ;;
@@ -49,6 +49,7 @@ fi
 if ((use_color)); then
   c_bold=$'\033[1m'
   c_dim=$'\033[2m'
+  c_cyan=$'\033[1;36m'
   c_green=$'\033[32m'
   c_bold_green=$'\033[1;32m'
   c_yellow=$'\033[33m'
@@ -56,7 +57,7 @@ if ((use_color)); then
   c_bold_red=$'\033[1;31m'
   c_reset=$'\033[0m'
 else
-  c_bold='' c_dim='' c_green='' c_bold_green='' c_yellow='' c_red='' c_bold_red='' c_reset=''
+  c_bold='' c_dim='' c_cyan='' c_green='' c_bold_green='' c_yellow='' c_red='' c_bold_red='' c_reset=''
 fi
 
 tmpdir=$(mktemp -d)
@@ -67,44 +68,71 @@ failed=0
 error_logs=()
 
 print_row() {
-  local icon=$1 label_color=$2 label=$3 detail=$4 duration=${5:-}
+  local label_color=$1 label=$2 icon=$3 detail=${4:-}
   local padded
-  padded=$(printf '%-12s' "$label")
-  if [[ -n "$duration" ]]; then
-    printf '  %s %s%s%s  %s  %s%s%s\n' \
-      "$icon" "$label_color" "$padded" "$c_reset" "$detail" "$c_dim" "$duration" "$c_reset"
+  padded=$(printf '%-48s' "$label")
+  if [[ -n "$detail" ]]; then
+    printf '  %s%s%s  %s  %s%s%s\n' \
+      "$label_color" "$padded" "$c_reset" "$icon" "$c_dim" "$detail" "$c_reset"
   else
-    printf '  %s %s%s%s  %s\n' "$icon" "$label_color" "$padded" "$c_reset" "$detail"
+    printf '  %s%s%s  %s\n' "$label_color" "$padded" "$c_reset" "$icon"
   fi
 }
 
-run_quiet_check() {
-  local label=$1 ok_detail=$2 log_file=$3
-  shift 3
-  local t0=$SECONDS
-  if ((verbose)); then
-    if "$@"; then
-      print_row "${c_green}✓${c_reset}" "$c_bold" "$label" "${c_green}${ok_detail}${c_reset}" "$((SECONDS - t0))s"
-      return 0
-    else
-      failed=1
-      print_row "${c_red}✗${c_reset}" "$c_bold_red" "$label" "${c_red}failed${c_reset}" "$((SECONDS - t0))s"
-      return 1
-    fi
-  fi
+render_rust_tests() {
+  local log_file=$1
+  python3 - "$log_file" "$use_color" <<'PY'
+import re, sys
 
+log_path, use_color = sys.argv[1], sys.argv[2] == '1'
+green = '\033[32m' if use_color else ''
+yellow = '\033[33m' if use_color else ''
+red = '\033[31m' if use_color else ''
+dim = '\033[2m' if use_color else ''
+reset = '\033[0m' if use_color else ''
+
+pattern = re.compile(r'^test\s+(\S+)\s+\.\.\.\s+(ok|FAILED|ignored)\s*$')
+rows = []
+with open(log_path, encoding='utf-8', errors='replace') as fh:
+    for line in fh:
+        m = pattern.match(line.strip())
+        if not m:
+            continue
+        raw, status = m.group(1), m.group(2)
+        leaf = raw.split('::')[-1]
+        if leaf.startswith('test_'):
+            leaf = leaf[5:]
+        words = leaf.replace('_', ' ').split()
+        if words:
+            words[0] = words[0].capitalize()
+        title = ' '.join(words) or raw
+        rows.append((title, status))
+
+if not rows:
+    sys.exit(0)
+
+width = max(48, max(len(t) for t, _ in rows))
+for title, status in rows:
+    padded = title.ljust(width)
+    if status == 'ok':
+        print(f'  {padded}  {green}✓{reset}')
+    elif status == 'ignored':
+        print(f'  {dim}{padded}{reset}  {yellow}⊘{reset}')
+    else:
+        print(f'  {red}{padded}{reset}  {red}✗{reset}')
+PY
+}
+
+run_quiet_check() {
+  local label=$1 log_file=$2
+  shift 2
+  local t0=$SECONDS
   if "$@" >"$log_file" 2>&1; then
-    local detail=$ok_detail
-    if [[ "$label" == "Rust Tests" ]]; then
-      local passed
-      passed=$(awk '/^test result: ok\./ { sum += $4 } END { print sum + 0 }' "$log_file")
-      detail="${passed} passed"
-    fi
-    print_row "${c_green}✓${c_reset}" "$c_bold" "$label" "${c_green}${detail}${c_reset}" "$((SECONDS - t0))s"
+    print_row "" "$label" "${c_green}✓${c_reset}" "$((SECONDS - t0))s"
     return 0
   else
     failed=1
-    print_row "${c_red}✗${c_reset}" "$c_bold_red" "$label" "${c_red}failed${c_reset}" "$((SECONDS - t0))s"
+    print_row "$c_bold_red" "$label" "${c_red}✗${c_reset}" "$((SECONDS - t0))s"
     error_logs+=("${label}|${log_file}")
     return 1
   fi
@@ -113,7 +141,7 @@ run_quiet_check() {
 printf '%sAnime Nyaa%s %s· Verification Suite%s\n' "$c_bold" "$c_reset" "$c_dim" "$c_reset"
 
 if [[ "$mode" == "all" || "$mode" == "tests" || "$mode" == "python" ]]; then
-  printf '\n%sPython%s\n' "$c_dim" "$c_reset"
+  printf '\n'
   py_args=(scripts/run-tests.py --embedded)
   ((verbose)) && py_args+=(--verbose)
   ((use_color)) && py_args+=(--color) || py_args+=(--no-color)
@@ -123,25 +151,32 @@ if [[ "$mode" == "all" || "$mode" == "tests" || "$mode" == "python" ]]; then
 fi
 
 if [[ "$mode" == "all" || "$mode" == "tests" || "$mode" == "rust" ]]; then
-  printf '\n%sRust & Lint%s\n' "$c_dim" "$c_reset"
-  run_quiet_check "Rust Tests" "passed" "$tmpdir/rust-test.log" \
-    cargo test --locked --manifest-path rust/anime-stream/Cargo.toml || true
+  printf '\n%sRust · anime-stream%s\n' "$c_cyan" "$c_reset"
+  rust_log="$tmpdir/rust-test.log"
+  if cargo test --locked --manifest-path rust/anime-stream/Cargo.toml >"$rust_log" 2>&1; then
+    render_rust_tests "$rust_log"
+  else
+    failed=1
+    render_rust_tests "$rust_log"
+    error_logs+=("Rust Tests|${rust_log}")
+  fi
 fi
 
 if [[ "$mode" == "all" ]]; then
-  run_quiet_check "Rust Clippy" "clean" "$tmpdir/rust-clippy.log" \
+  printf '\n%sLint%s\n' "$c_cyan" "$c_reset"
+  run_quiet_check "Rust Clippy" "$tmpdir/rust-clippy.log" \
     cargo clippy --locked --all-targets --manifest-path rust/anime-stream/Cargo.toml -- -D warnings || true
 
   if command -v ruff >/dev/null 2>&1; then
-    run_quiet_check "Python Lint" "clean" "$tmpdir/ruff.log" ruff check . || true
+    run_quiet_check "Python Lint (ruff)" "$tmpdir/ruff.log" ruff check . || true
   else
-    print_row "${c_yellow}⊘${c_reset}" "$c_dim" "Python Lint" "${c_yellow}ruff not installed${c_reset}"
+    print_row "$c_dim" "Python Lint (ruff not installed)" "${c_yellow}⊘${c_reset}"
   fi
 fi
 
 if ((${#error_logs[@]} > 0)); then
   printf '\n%s%s%s\n%sError Details%s\n' \
-    "$c_dim" '────────────────────────────────────────────────────────' "$c_reset" \
+    "$c_dim" '────────────────────────────────────────────────────────────────────' "$c_reset" \
     "$c_bold_red" "$c_reset"
   for entry in "${error_logs[@]}"; do
     label=${entry%%|*}
@@ -152,7 +187,7 @@ if ((${#error_logs[@]} > 0)); then
 fi
 
 elapsed=$((SECONDS - started_at))
-printf '\n%s%s%s\n' "$c_dim" '────────────────────────────────────────────────────────' "$c_reset"
+printf '\n%s%s%s\n' "$c_dim" '────────────────────────────────────────────────────────────────────' "$c_reset"
 if ((failed == 0)); then
   printf '%s✓ All checks passed%s  %s(%ss)%s\n' "$c_bold_green" "$c_reset" "$c_dim" "$elapsed" "$c_reset"
   exit 0
