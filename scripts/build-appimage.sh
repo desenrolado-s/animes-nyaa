@@ -5,6 +5,7 @@ cd "$(dirname "$0")/.."
 appimage_version=${APPIMAGE_VERSION:?Set APPIMAGE_VERSION to the release version}
 update_info=${APPIMAGE_UPDATE_INFO:?Set APPIMAGE_UPDATE_INFO to the release zsync URL}
 appimage_arch=${APPIMAGE_ARCH:-x86_64}
+app_id=io.github.desenrolado_s.AnimeNyaa
 appdir=build/anime-nyaa.AppDir
 appimage="anime-nyaa-linux-${appimage_arch}-v${appimage_version}.AppImage"
 
@@ -29,14 +30,16 @@ find "$appdir" \( -name 'libmount.so*' -o -name 'libblkid.so*' \
 rm -rf "$appdir/usr/anime-nyaa/_internal/gio_modules" "$appdir/usr/anime-nyaa/gio_modules"
 rm -rf "$appdir/usr/anime-nyaa/_internal/share/glib-2.0/schemas"
 bash scripts/remove-bundled-gtk-libs.sh "$appdir/usr/anime-nyaa/_internal"
+mkdir -p "$appdir/usr/share/applications" "$appdir/usr/share/icons/hicolor/256x256/apps" "$appdir/usr/share/metainfo"
 sed -e "s|@APPIMAGE_VERSION@|${appimage_version}|" \
   -e "s|@APPIMAGE_ARCH@|${appimage_arch}|" \
-  packaging/linux/anime-nyaa.desktop > "$appdir/anime-nyaa.desktop"
+  packaging/linux/anime-nyaa.desktop > "$appdir/usr/share/applications/${app_id}.desktop"
+ln -s "usr/share/applications/${app_id}.desktop" "$appdir/${app_id}.desktop"
 cp packaging/linux/anime-nyaa.png "$appdir/"
 cp packaging/linux/anime-nyaa.png "$appdir/.DirIcon"
+cp packaging/linux/anime-nyaa.png "$appdir/usr/share/icons/hicolor/256x256/apps/anime-nyaa.png"
 test -s "$appdir/anime-nyaa.png"
-mkdir -p "$appdir/usr/share/metainfo"
-cp packaging/linux/anime-nyaa.appdata.xml "$appdir/usr/share/metainfo/anime-nyaa.appdata.xml"
+cp "packaging/linux/${app_id}.metainfo.xml" "$appdir/usr/share/metainfo/${app_id}.metainfo.xml"
 
 cat > "$appdir/AppRun" <<'RUN'
 #!/bin/sh
