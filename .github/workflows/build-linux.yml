@@ -1,0 +1,188 @@
+name: Build Linux app
+
+on:
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Release tag with leading v (e.g. v1.2.0)
+        required: true
+        type: string
+      artifact_name:
+        description: Name of the uploaded build artifact
+        required: false
+        type: string
+        default: anime-nyaa-release-assets
+      retention_days:
+        description: Retention period in days for uploaded artifacts
+        required: false
+        type: number
+        default: 7
+      run_tests:
+        description: Run offline unit tests before building
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve build metadata
+        id: meta
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9A-Za-z._-]+$ ]]; then
+            echo "Invalid release_tag: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${RELEASE_TAG#v}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            rust/anime-stream/target
+          key: ${{ runner.os }}-cargo-anime-stream-${{ hashFiles('rust/anime-stream/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-anime-stream-
+
+      - name: Cache pip packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/pip
+          key: ${{ runner.os }}-pip-build-${{ hashFiles('requirements-build.txt') }}
+          restore-keys: |
+            ${{ runner.os }}-pip-build-
+
+      - name: Install GTK build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1 adwaita-icon-theme python3-venv xvfb xauth dbus-x11 zsync
+
+      - name: Run offline tests
+        if: inputs.run_tests
+        run: /usr/bin/python3 -m unittest discover -s tests -v
+
+      - name: Build executable bundle
+        env:
+          APPIMAGE_VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          /usr/bin/python3 -m venv --system-site-packages .venv
+          .venv/bin/python -m pip install -r requirements-build.txt
+          .venv/bin/python -m PyInstaller --noconfirm --clean anime-nyaa.spec
+          # GTK/PyGObject must use the host's coherent GLib/GTK runtime.
+          find dist/anime-nyaa \( -name 'libglib-2.0.so*' -o -name 'libgobject-2.0.so*' -o -name 'libgio-2.0.so*' -o -name 'libgmodule-2.0.so*' -o -name 'libgirepository-*.so*' \) -delete
+          # GIO loads the host libmount at runtime. Bundling Ubuntu's older
+          # libmount/blkid/systemd overrides the distro versions on Arch and
+          # openSUSE and can break GIO's required symbol versions.
+          find dist/anime-nyaa \( -name 'libmount.so*' -o -name 'libblkid.so*' -o -name 'libsystemd.so*' \) -delete
+          rm -rf dist/anime-nyaa/_internal/gio_modules dist/anime-nyaa/gio_modules
+          rm -rf dist/anime-nyaa/_internal/share/glib-2.0/schemas
+          bash scripts/remove-bundled-gtk-libs.sh dist/anime-nyaa/_internal
+          # Keep UI symbols and app icons available when the host theme lacks them.
+          bash scripts/bundle-gtk-icons.sh dist/anime-nyaa/_internal/share/icons
+          bash scripts/bundle-ca-certificates.sh dist/anime-nyaa/_internal/certs
+          bash scripts/bundle-gtk-typelibs.sh dist/anime-nyaa/_internal/gi_typelibs
+          bash scripts/bundle-rust-streamer.sh dist/anime-nyaa/_internal
+          mkdir -p dist/anime-nyaa
+          sed -e "s|@APPIMAGE_VERSION@|${APPIMAGE_VERSION}|" \
+            -e 's|@APPIMAGE_ARCH@|x86_64|' packaging/linux/anime-nyaa.desktop > dist/anime-nyaa/anime-nyaa.desktop
+          cp packaging/linux/anime-nyaa.png dist/anime-nyaa/
+          cat > dist/anime-nyaa/README.txt <<'EOF'
+          Anime Nyaa executable bundle
+
+          Run ./anime-nyaa to start the application.
+          System requirements: Linux x86_64, GTK 4, Libadwaita and mpv.
+          Rust torrent streamer (anime-stream) is included in the bundle.
+          A small icon fallback is included; Adwaita icon copyright and license are in _internal/licenses.
+          EOF
+
+      - name: Verify bundled Rust streamer
+        run: |
+          streamer=dist/anime-nyaa/_internal/bin/anime-stream
+          test -x "$streamer"
+          "$streamer" --help 2>&1 | grep -q 'anime-stream stream'
+
+      - name: Smoke test packaged GTK app
+        timeout-minutes: 3
+        env:
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '1'
+          GTK_A11Y: none
+          GSK_RENDERER: cairo
+        run: |
+          set -o pipefail
+          dbus-run-session -- xvfb-run -a dist/anime-nyaa/anime-nyaa --smoke-test 2>&1 \
+            | tee /tmp/anime-nyaa-bundle-smoke.log
+          if grep -q 'Traceback (most recent call last):' /tmp/anime-nyaa-bundle-smoke.log; then
+            echo 'The packaged GTK startup logged a Python traceback.' >&2
+            exit 1
+          fi
+          if grep -Eq 'AdwActionRow .* placed into GtkBox' /tmp/anime-nyaa-bundle-smoke.log; then
+            echo 'The packaged GTK app placed an Adw.ActionRow into an unsupported GtkBox.' >&2
+            exit 1
+          fi
+
+      - name: Build Linux AppImage
+        env:
+          APPIMAGE_VERSION: ${{ steps.meta.outputs.version }}
+          APPIMAGE_UPDATE_INFO: zsync|https://github.com/${{ github.repository }}/releases/download/${{ steps.meta.outputs.tag }}/anime-nyaa-linux-x86_64-${{ steps.meta.outputs.tag }}.AppImage.zsync
+        run: bash scripts/build-appimage.sh
+
+      - name: Smoke test AppImage
+        timeout-minutes: 3
+        env:
+          APPIMAGE_VERSION: ${{ steps.meta.outputs.version }}
+          GDK_BACKEND: x11
+          NO_AT_BRIDGE: '1'
+          GTK_A11Y: none
+          GSK_RENDERER: cairo
+        run: |
+          set -o pipefail
+          dbus-run-session -- xvfb-run -a "dist/anime-nyaa-linux-x86_64-v${APPIMAGE_VERSION}.AppImage" --appimage-extract-and-run --smoke-test 2>&1 \
+            | tee /tmp/anime-nyaa-appimage-smoke.log
+          if grep -q 'Traceback (most recent call last):' /tmp/anime-nyaa-appimage-smoke.log; then
+            echo 'The AppImage startup logged a Python traceback.' >&2
+            exit 1
+          fi
+          if grep -Eq 'AdwActionRow .* placed into GtkBox' /tmp/anime-nyaa-appimage-smoke.log; then
+            echo 'The AppImage placed an Adw.ActionRow into an unsupported GtkBox.' >&2
+            exit 1
+          fi
+
+      - name: Archive executable bundle
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: tar -czf "dist/anime-nyaa-linux-x86_64-${RELEASE_TAG}.tar.gz" -C dist anime-nyaa
+
+      - name: Create source archive
+        env:
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: git archive --format=tar --prefix=anime-nyaa/ HEAD | gzip -n > "dist/anime-nyaa-source-${RELEASE_TAG}.tar.gz"
+
+      - name: Generate checksums
+        working-directory: dist
+        run: sha256sum anime-nyaa-linux-x86_64-*.AppImage* anime-nyaa-*.tar.gz > SHA256SUMS.txt
+
+      - name: Upload release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ inputs.artifact_name }}
+          retention-days: ${{ inputs.retention_days }}
+          if-no-files-found: error
+          path: |
+            dist/anime-nyaa-linux-x86_64-*.AppImage
+            dist/anime-nyaa-linux-x86_64-*.AppImage.zsync
+            dist/anime-nyaa-*.tar.gz
+            dist/SHA256SUMS.txt

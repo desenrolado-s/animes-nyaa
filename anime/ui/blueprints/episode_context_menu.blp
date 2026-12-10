@@ -1,0 +1,34 @@
+using Gtk 4.0;
+
+Gtk.Popover popover {
+  styles [
+    "episode-context-menu",
+  ]
+
+  child: Gtk.Box menu_box {
+    orientation: vertical;
+    spacing: 2;
+
+    Gtk.Button toggle_watched_button {
+      styles [
+        "flat",
+      ]
+    }
+
+    Gtk.Button mark_above_watched_button {
+      label: _("Marcar todos acima como assistidos");
+
+      styles [
+        "flat",
+      ]
+    }
+
+    Gtk.Button mark_above_unwatched_button {
+      label: _("Marcar todos acima como não assistidos");
+
+      styles [
+        "flat",
+      ]
+    }
+  };
+}

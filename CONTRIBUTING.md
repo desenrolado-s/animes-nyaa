@@ -5,7 +5,7 @@ Thank you for contributing! Here is a simple guide to help you get started.
 > [!IMPORTANT]
 > **Always use the `dev` branch!**
 > - All new branches and Pull Requests must be based on **`dev`**, not `main`.
-> - The `main` branch is reserved for automated stable releases.
+> - The `main` branch is reserved for stable releases (published via `v*` tags).
 
 ---
 
@@ -37,19 +37,22 @@ Install the necessary dependencies for your Linux distribution:
 
 - **Debian / Ubuntu**:
   ```sh
-  sudo apt install python3 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 mpv nodejs npm
-  sudo npm install --global webtorrent-cli
+  sudo apt install python3 python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 mpv
   ```
 - **Arch Linux**:
   ```sh
-  sudo pacman -S python python-gobject gtk4 libadwaita mpv nodejs npm
-  sudo npm install --global webtorrent-cli
+  sudo pacman -S python python-gobject gtk4 libadwaita mpv
   ```
 - **Fedora**:
   ```sh
-  sudo dnf install python3 python3-gobject gtk4 libadwaita mpv nodejs npm
-  sudo npm install --global webtorrent-cli
+  sudo dnf install python3 python3-gobject gtk4 libadwaita mpv
   ```
+
+Build the Rust torrent streamer (requires Rust 1.85+ / Cargo):
+
+```sh
+cargo build --release --locked --manifest-path rust/anime-stream/Cargo.toml
+```
 
 ---
 
@@ -63,11 +66,25 @@ Test the application directly by running:
 ```
 
 ### Run tests
-Run the unit test suite before opening a Pull Request:
+Run the Python and Rust test suites before opening a Pull Request:
 
 ```sh
 python3 -m unittest discover -s tests -v
+cargo test --locked --manifest-path rust/anime-stream/Cargo.toml
+cargo clippy --locked --all-targets --manifest-path rust/anime-stream/Cargo.toml -- -D warnings
 ```
+
+### Editing the UI (Blueprint)
+All GTK 4 / Libadwaita layouts live in [anime/ui/blueprints/](anime/ui/blueprints/) as `.blp` Blueprint files, with precompiled `.ui` files in [anime/ui/compiled/](anime/ui/compiled/).
+
+- **Automatic dev reload:** When running `./anime-nyaa` from source with `blueprint-compiler` installed, any `.blp` file newer than its compiled `.ui` file is automatically recompiled on load.
+- **Before committing UI changes:** Recompile all templates so users and CI environments without `blueprint-compiler` stay in sync:
+  ```sh
+  ./scripts/compile-blueprints.sh
+  ```
+- **Translations:** Mark user-facing strings in `.blp` with `_("...")`. The template loader translates them at runtime via `anime/ui/i18n.py`.
+- **Naming convention:** Widget IDs in `.blp` match the Python attributes bound via `bind_widgets(...)` in `anime/application.py` and `anime/ui/*.py`.
+- **Modular CSS (`anime/ui/styles/`):** Stylesheets are split per screen, subview, and dialog (`base.css` loads first, followed by `anime_overview.css`, `batches.css`, `catalog.css`, `catalog_card.css`, `episodes.css`, `header.css`, `history.css`, `library.css`, `mal_editor.css`, `overlays.css`, `results.css`, `settings.css`, and `sidebar.css`). Add semantic classes via `styles [...]` in `.blp` alongside existing Libadwaita classes and edit only the matching `.css` file.
 
 ---
 

@@ -1,0 +1,29 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.ActionRow row {
+  use-markup: false;
+
+  styles [
+    "batch-row",
+  ]
+
+  [prefix]
+  Gtk.Image source_icon {
+    icon-name: "folder-videos-symbolic";
+  }
+
+  [suffix]
+  Gtk.Button favorite_button {
+    icon-name: "non-starred-symbolic";
+
+    styles [
+      "flat",
+    ]
+  }
+
+  [suffix]
+  Gtk.Button episodes_button {
+    label: _("Ver episódios");
+  }
+}

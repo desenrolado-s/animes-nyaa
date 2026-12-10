@@ -1,5 +1,4 @@
 """Nyaa result lists, batch file browsing and mpv playback."""
-import atexit
 import os
 import shutil
 import subprocess
@@ -11,15 +10,13 @@ import urllib.parse
 import webbrowser
 
 import gi
-gi.require_version('Adw', '1')
-gi.require_version('Gtk', '4.0')
-gi.require_version('Pango', '1.0')
-from gi.repository import Adw, GLib, Gtk, Pango
+from gi.repository import GLib
 
-from ..services import anilist, lastfm, mal_sync, nyaa, torrent
+from ..services import anilist, archive, lastfm, mal_sync, nyaa, torrent
 from ..storage import history, lastfm_progress, library, settings
 from .common import CATEGORY_CODES
 from .i18n import tr
+from .loader import bind_widgets, load_ui
 
 
 BATCH_ROW_RENDER_BATCH_SIZE = 30
@@ -29,107 +26,25 @@ ACTIVE_PLAYBACK_DIRECTORIES = set()
 
 class ResultsUI:
     def build_results_page(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10)
-        page.set_margin_top(10)
-        page.set_margin_bottom(12)
-        page.set_margin_start(14)
-        page.set_margin_end(14)
-        nav = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
-        nav.set_margin_bottom(2)
-        back_to_episodes = Gtk.Button.new_from_icon_name('go-previous-symbolic')
-        back_to_episodes.add_css_class('flat')
-        back_to_episodes.set_tooltip_text(tr('Voltar aos episódios'))
+        builder = load_ui('results_page')
+        bind_widgets(
+            self, builder,
+            'results_heading', 'search_info_button', 'search_trace',
+            'release_query', 'extra_pattern_revealer', 'extra_pattern',
+            'extra_pattern_button', 'results_count', 'release_list',
+        )
+        back_to_episodes = builder.get_object('back_to_episodes_button')
         back_to_episodes.connect('clicked', lambda *_: self.show_anime())
-        nav.append(back_to_episodes)
-        self.results_heading = self.label('')
-        self.results_heading.add_css_class('title-2')
-        self.results_heading.set_hexpand(True)
-        self.results_heading.set_ellipsize(Pango.EllipsizeMode.END)
-        nav.append(self.results_heading)
-        page.append(nav)
-
-        search_card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL)
-        search_card.add_css_class('card')
-        search_card.set_margin_bottom(6)
-
-        search_inner = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        search_inner.set_margin_top(14)
-        search_inner.set_margin_bottom(14)
-        search_inner.set_margin_start(14)
-        search_inner.set_margin_end(14)
-
-        header_box = Gtk.Box(spacing=8, valign=Gtk.Align.CENTER)
-        search_label = self.label(tr('Consulta enviada ao Nyaa'), 'caption-heading')
-        search_label.set_hexpand(True)
-        header_box.append(search_label)
-
-        self.search_info_button = Gtk.MenuButton()
-        self.search_info_button.set_icon_name('dialog-information-symbolic')
-        self.search_info_button.add_css_class('flat')
-        self.search_info_button.set_tooltip_text(tr('Ver termos de busca alternativos'))
-        self.search_info_button.set_valign(Gtk.Align.CENTER)
-
-        search_popover = Gtk.Popover()
-        pop_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        pop_box.set_margin_top(10)
-        pop_box.set_margin_bottom(10)
-        pop_box.set_margin_start(12)
-        pop_box.set_margin_end(12)
-        pop_title = self.label(tr('Consultas enviadas ao Nyaa'), 'heading')
-        self.search_trace = self.label('', 'dim-label')
-        self.search_trace.set_wrap(True)
-        self.search_trace.set_max_width_chars(42)
-        pop_box.append(pop_title)
-        pop_box.append(self.search_trace)
-        search_popover.set_child(pop_box)
-        self.search_info_button.set_popover(search_popover)
-        self.search_info_button.set_visible(False)
-        header_box.append(self.search_info_button)
-        search_inner.append(header_box)
-
-        query_row = Gtk.Box(spacing=8)
-        self.release_query = Gtk.Entry(placeholder_text=tr('Termos usados na pesquisa'), hexpand=True)
-        self.release_query.set_activates_default(True)
         self.release_query.connect('activate', lambda *_: self.search_edited_releases())
-        query_row.append(self.release_query)
-        search_button = self.button(tr('Buscar'), self.search_edited_releases)
-        search_button.add_css_class('suggested-action')
-        query_row.append(search_button)
-        search_inner.append(query_row)
-
-        self.extra_pattern_revealer = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
-        self.extra_pattern = Gtk.Entry(placeholder_text='E.g. 1080p, [Group], dual audio', hexpand=True)
-        self.extra_pattern.set_tooltip_text(tr('Este termo será acrescentado à consulta principal.'))
-        self.extra_pattern_revealer.set_child(self.extra_pattern)
-        search_inner.append(self.extra_pattern_revealer)
-        pattern_actions = Gtk.Box(spacing=8)
-        self.extra_pattern_button = self.button('＋ Adicionar padrão de pesquisa', self.toggle_extra_pattern)
-        self.extra_pattern_button.add_css_class('flat')
-        pattern_actions.append(self.extra_pattern_button)
-        search_inner.append(pattern_actions)
-
-        search_card.append(search_inner)
-        page.append(search_card)
-
-        self.results_count = self.label('Resultados encontrados', 'heading')
-        page.append(self.results_count)
-        self.release_list = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
-        self.release_list.add_css_class('boxed-list')
-        self.release_list.set_placeholder(Adw.StatusPage(
-            icon_name='system-search-symbolic', title=tr('Nenhuma release encontrada'),
-            description=tr('Altere os termos da consulta e tente novamente.'),
-        ))
-        scroller = Gtk.ScrolledWindow(vexpand=True)
-        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_child(self.release_list)
-        page.append(scroller)
-        actions = Gtk.Box(spacing=10)
-        play = self.button('▶  Assistir selecionado', self.play_selected)
-        play.add_css_class('suggested-action')
-        actions.append(play)
-        actions.append(self.button('Busca no Nyaa', self.open_page))
-        page.append(actions)
-        return page
+        search_button = builder.get_object('search_releases_button')
+        search_button.connect('clicked', lambda *_: self.search_edited_releases())
+        self.extra_pattern_button.connect('clicked', lambda *_: self.toggle_extra_pattern())
+        play_selected = builder.get_object('play_selected_button')
+        play_selected.connect('clicked', lambda *_: self.play_selected())
+        open_nyaa = builder.get_object('open_nyaa_button')
+        open_nyaa.connect('clicked', lambda *_: self.open_page())
+        self.set_pointer_cursor(search_button, self.extra_pattern_button, play_selected, open_nyaa)
+        return builder.get_object('results_page')
 
     def update_search_trace(self, text):
         self.search_trace.set_text(text)
@@ -170,8 +85,8 @@ class ResultsUI:
                     tr('Você pode buscar batches ou favoritar um para encontrá-lo aqui depois.'))
 
     def search_releases(self, query, mode='episode', episode=None, edited=False):
-        if self.busy:
-            return
+        self.release_search_request = getattr(self, 'release_search_request', 0) + 1
+        request_id = self.release_search_request
         self.busy = True
         self.show_notice('Buscando releases no Nyaa…')
         self.clear_release_rows()
@@ -185,16 +100,22 @@ class ResultsUI:
                    for key in ('english', 'romaji', 'native')]
         season = next((value for value in seasons if value is not None), None)
         view_url = nyaa.parse_view_url(query) if mode == 'batch' else None
-        if view_url:
-            display_queries = [view_url]
-            editable_query = view_url
+        archive_url = archive.parse_url(query) if (mode == 'batch' and not view_url) else None
+        direct_url = view_url or archive_url
+        if direct_url:
+            display_queries = [direct_url]
+            editable_query = direct_url
+            self._last_auto_batch_url = direct_url
         else:
             base_query_sets = [[query]] if edited else self.default_query_sets(mode, episode)
             query_sets = [[f'{term} {extra_pattern}'.strip() for term in terms] for terms in base_query_sets]
             display_queries = list(dict.fromkeys(term for terms in query_sets for term in terms))
             editable_query = query if edited else (base_query_sets[0][0] if base_query_sets and base_query_sets[0] else query)
         if mode == 'batch':
-            self.batch_search_query.set_text(editable_query)
+            if hasattr(self, '_set_batch_query_text'):
+                self._set_batch_query_text(editable_query)
+            else:
+                self.batch_search_query.set_text(editable_query)
             self.update_batch_search_trace(tr('Consultas: ') + '  ·  '.join(display_queries))
         else:
             self.release_query.set_text(editable_query)
@@ -208,6 +129,11 @@ class ResultsUI:
                 if view_url:
                     searched.append(view_url)
                     result = nyaa.fetch_view(view_url)
+                    result['is_batch'] = True
+                    rows.append(result)
+                elif archive_url:
+                    searched.append(archive_url)
+                    result = archive.fetch_item(archive_url)
                     result['is_batch'] = True
                     rows.append(result)
                 else:
@@ -232,7 +158,7 @@ class ResultsUI:
             except Exception as exc:
                 rows, error, searched = [], exc, []
             callback = self.finish_batches if mode == 'batch' else self.finish_releases
-            GLib.idle_add(callback, rows, error, query, searched)
+            GLib.idle_add(callback, rows, error, query, searched, request_id)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -307,7 +233,9 @@ class ResultsUI:
             else:
                 self.show_saved_batches()
 
-    def finish_batches(self, rows, error, query='', searched=None):
+    def finish_batches(self, rows, error, query='', searched=None, request_id=None):
+        if request_id is not None and request_id != getattr(self, 'release_search_request', request_id):
+            return False
         self.busy = False
         if error:
             self.show_notice(tr(f'Falha ao consultar batches no Nyaa: {tr(str(error))}'))
@@ -349,29 +277,36 @@ class ResultsUI:
         end = min(start + BATCH_ROW_RENDER_BATCH_SIZE, len(self.batch_results))
         for item in self.batch_results[start:end]:
             item['is_batch'] = True
-            row = Adw.ActionRow()
-            row.set_use_markup(False)
+            builder = load_ui('batch_row')
+            row = builder.get_object('row')
             row.set_title(item.get('title') or tr('Batch sem título'))
             size = item.get('size') or '—'
-            seeders = item.get('seeders') or '0'
-            leechers = item.get('leechers') or '0'
-            downloads = item.get('downloads') or '0'
-            row.set_subtitle(
-                f"{size}   ·   ↑ {seeders}   ·   ↓ {leechers}   ·   {downloads} downloads"
-            )
-            if nyaa.is_trusted_group(item.get('title', '')):
-                trusted_icon = Gtk.Image.new_from_icon_name('emblem-default-symbolic')
-                trusted_icon.set_tooltip_text(tr('Fonte recomendada (grupo confiável)'))
-                row.add_prefix(trusted_icon)
+            if item.get('source_type') == 'archive' or archive.parse_url(item.get('magnet', '')):
+                file_count = item.get('file_count')
+                subtitle_parts = [size]
+                if file_count:
+                    subtitle_parts.append(tr(f'{file_count} vídeos'))
+                subtitle_parts.append('Internet Archive')
+                row.set_subtitle('   ·   '.join(subtitle_parts))
             else:
-                row.add_prefix(Gtk.Image.new_from_icon_name('folder-videos-symbolic'))
+                seeders = item.get('seeders') or '0'
+                leechers = item.get('leechers') or '0'
+                downloads = item.get('downloads') or '0'
+                row.set_subtitle(
+                    f"{size}   ·   ↑ {seeders}   ·   ↓ {leechers}   ·   {downloads} downloads"
+                )
+            source_icon = builder.get_object('source_icon')
+            if nyaa.is_trusted_group(item.get('title', '')):
+                source_icon.set_from_icon_name('emblem-default-symbolic')
+                source_icon.set_tooltip_text(tr('Fonte recomendada (grupo confiável)'))
             favorite = library.is_favorite_batch(self.current_anime, item)
-            favorite_button = Gtk.Button.new_from_icon_name('starred-symbolic' if favorite else 'non-starred-symbolic')
-            favorite_button.add_css_class('flat')
+            favorite_button = builder.get_object('favorite_button')
+            favorite_button.set_icon_name('starred-symbolic' if favorite else 'non-starred-symbolic')
             favorite_button.set_tooltip_text(tr('Remover dos batches favoritos') if favorite else tr('Favoritar batch'))
             favorite_button.connect('clicked', lambda *_args, selected=item: self.toggle_batch_favorite(selected))
-            row.add_suffix(favorite_button)
-            row.add_suffix(self.button('Ver episódios', lambda selected=item: self.load_batch_episodes(selected)))
+            episodes_button = builder.get_object('episodes_button')
+            episodes_button.connect('clicked', lambda *_args, selected=item: self.load_batch_episodes(selected))
+            self.set_pointer_cursor(episodes_button)
             self.batch_list.append(row)
         self.batch_rows_rendered = end
         return False
@@ -381,7 +316,9 @@ class ResultsUI:
         self.batch_results = self.sort_batches_by_favorite(self.batch_results)
         self.render_batch_rows()
 
-    def finish_releases(self, rows, error, query='', searched=None):
+    def finish_releases(self, rows, error, query='', searched=None, request_id=None):
+        if request_id is not None and request_id != getattr(self, 'release_search_request', request_id):
+            return False
         self.busy = False
         if error:
             self.show_notice(tr(f'Falha ao consultar Nyaa: {error}'))
@@ -394,29 +331,18 @@ class ResultsUI:
         for item in rows:
             title = item['title'] or tr('Release sem título')
             meta = f"{item['size']}   ·   {item['downloads']} downloads"
-            row = Adw.ActionRow()
-            row.set_use_markup(False)
+            builder = load_ui('release_row')
+            row = builder.get_object('row')
             row.set_title(title)
             row.set_subtitle(meta)
-            seeders = Gtk.Label(label=f"↑ {item['seeders']}")
-            seeders.add_css_class('success')
-            seeders.add_css_class('numeric')
+            source_icon = builder.get_object('source_icon')
             if nyaa.is_trusted_group(title):
-                trusted_icon = Gtk.Image.new_from_icon_name('emblem-default-symbolic')
-                trusted_icon.set_tooltip_text(tr('Fonte recomendada (grupo confiável)'))
-                row.add_prefix(trusted_icon)
-            else:
-                row.add_prefix(Gtk.Image.new_from_icon_name('package-x-generic-symbolic'))
-            row.add_suffix(seeders)
-            leechers = Gtk.Label(label=f"↓ {item['leechers']}")
-            leechers.add_css_class('dim-label')
-            row.add_suffix(leechers)
-            play = Gtk.Button.new_from_icon_name('media-playback-start-symbolic')
-            play.add_css_class('suggested-action')
-            play.set_tooltip_text(tr('Reproduzir esta release'))
-            play.connect('clicked', lambda *_args, selected=item: self.play_item(selected))
-            row.add_suffix(play)
-            row.set_activatable(True)
+                source_icon.set_from_icon_name('emblem-default-symbolic')
+                source_icon.set_tooltip_text(tr('Fonte recomendada (grupo confiável)'))
+            builder.get_object('seeders_label').set_label(f"↑ {item['seeders']}")
+            builder.get_object('leechers_label').set_label(f"↓ {item['leechers']}")
+            play_button = builder.get_object('play_button')
+            play_button.connect('clicked', lambda *_args, selected=item: self.play_item(selected))
             self.release_list.append(row)
         active_ep = getattr(self, 'active_episode', None)
         if rows:
@@ -445,7 +371,16 @@ class ResultsUI:
 
         def worker():
             try:
-                files, error = torrent.list_video_files(item['magnet']), None
+                if item.get('archive_files'):
+                    files = list(item['archive_files'])
+                elif item.get('source_type') == 'archive' or archive.parse_url(item.get('magnet', '')):
+                    loaded = archive.fetch_item(item['magnet'])
+                    item['archive_files'] = loaded['archive_files']
+                    item['file_count'] = loaded['file_count']
+                    files = list(loaded['archive_files'])
+                else:
+                    files = torrent.list_video_files(item['magnet'], torrent_url=item.get('torrent_url'))
+                error = None
             except Exception as exc:
                 files, error = [], exc
             GLib.idle_add(self.finish_batch_episodes, files, error, item, request_id)
@@ -499,26 +434,16 @@ class ResultsUI:
         end = min(start + BATCH_FILE_RENDER_BATCH_SIZE, len(self.batch_filtered_files))
         watched = getattr(self, 'watched_episodes', set())
         for number, filename, file in self.batch_filtered_files[start:end]:
-            row = Adw.ActionRow()
-            row.set_use_markup(False)
+            builder = load_ui('batch_episode_row')
+            row = builder.get_object('row')
             row.set_title(self.episode_row_title(number))
             row.set_subtitle(f"{file['name']}  ·  {file['size']}")
-            badge = Gtk.Label(label=f'{number:02d}')
-            badge.add_css_class('numeric')
-            badge.add_css_class('heading')
-            badge.set_size_request(28, -1)
-            row.add_prefix(badge)
-            play = Gtk.Button.new_from_icon_name('media-playback-start-symbolic')
-            play.add_css_class('suggested-action')
-            play.set_tooltip_text(tr(f'Assistir episódio {number:02d}'))
-            play.connect('clicked', lambda *_args, selected=file: self.play_batch_episode(selected))
-            row.add_suffix(play)
-            watched_badge = Gtk.Image.new_from_icon_name('emblem-ok-symbolic')
-            watched_badge.add_css_class('success')
-            watched_badge.set_tooltip_text(tr('Assistido'))
+            builder.get_object('number_badge').set_label(f'{number:02d}')
+            play_button = builder.get_object('play_button')
+            play_button.set_tooltip_text(tr(f'Assistir episódio {number:02d}'))
+            play_button.connect('clicked', lambda *_args, selected=file: self.play_batch_episode(selected))
+            watched_badge = builder.get_object('watched_badge')
             watched_badge.set_visible(number in watched)
-            row.add_suffix(watched_badge)
-            row.set_activatable(True)
             row.connect('activated', lambda *_args, selected=file: self.play_batch_episode(selected))
             self.add_episode_context_menu(row, number,
                                           lambda selected=file: self.batch_episodes_above(selected))
@@ -538,48 +463,76 @@ class ResultsUI:
 
     def play_batch_episode(self, file):
         if getattr(self, 'selected_batch', None):
-            self.play_item(self.selected_batch, file_index=file['index'], file_name=file['name'])
+            self.play_item(
+                self.selected_batch,
+                file_index=file['index'],
+                file_name=file['name'],
+                stream_url=file.get('url'),
+            )
+
+    @staticmethod
+    def _child_environment():
+        child_environment = os.environ.copy()
+        # PyInstaller prepends its private libraries for Python and GTK.
+        # External Node/npm native modules and the host mpv must use the
+        # distro libraries instead of incompatible bundled OpenSSL/libffi.
+        original_library_path = child_environment.pop('LD_LIBRARY_PATH_ORIG', None)
+        if original_library_path:
+            child_environment['LD_LIBRARY_PATH'] = original_library_path
+        else:
+            child_environment.pop('LD_LIBRARY_PATH', None)
+        return child_environment
 
     def play_item(self, item, use_current_anime=True, file_index=None, file_name=None,
-                  episode_number=None):
-        webtorrent = shutil.which('webtorrent')
-        node = shutil.which('node')
+                  episode_number=None, stream_url=None):
+        direct_url = stream_url or item.get('stream_url')
         mpv = shutil.which('mpv')
         if not mpv:
             self.show_notice('Instale o mpv para reproduzir torrents.')
             return
-        if not webtorrent or not node:
-            self.show_notice('Node.js e WebTorrent CLI não foram encontrados. Reinstale o aplicativo.')
-            return
+        streamer = None
+        webtorrent = None
+        node = None
+        if not direct_url:
+            streamer = torrent.find_streamer_executable()
+            if not streamer:
+                webtorrent = shutil.which('webtorrent')
+                node = shutil.which('node')
+                if not webtorrent or not node:
+                    self.show_notice('Componente de streaming (anime-stream) não foi encontrado. Reinstale o aplicativo.')
+                    return
         playback_directory = None
         try:
-            temporary_directory = settings.temporary_directory()
-            temporary_directory.mkdir(parents=True, exist_ok=True)
-            playback_directory = Path(tempfile.mkdtemp(prefix='anime-nyaa-', dir=temporary_directory))
-            ACTIVE_PLAYBACK_DIRECTORIES.add(playback_directory)
-            helper = Path(__file__).resolve().parents[1] / 'services' / 'stream_episode.mjs'
-            command = [node, str(helper), webtorrent, item['magnet'],
-                       str(file_index) if file_index is not None else '-1',
-                       str(playback_directory), mpv]
-            child_environment = os.environ.copy()
-            # PyInstaller prepends its private libraries for Python and GTK.
-            # External Node/npm native modules and the host mpv must use the
-            # distro libraries instead of incompatible bundled OpenSSL/libffi.
-            original_library_path = child_environment.pop('LD_LIBRARY_PATH_ORIG', None)
-            if original_library_path:
-                child_environment['LD_LIBRARY_PATH'] = original_library_path
+            child_environment = self._child_environment()
+            if direct_url:
+                command = [mpv, '--really-quiet', '--loop=no', '--ontop', direct_url]
             else:
-                child_environment.pop('LD_LIBRARY_PATH', None)
+                temporary_directory = settings.temporary_directory()
+                temporary_directory.mkdir(parents=True, exist_ok=True)
+                playback_directory = Path(tempfile.mkdtemp(prefix='anime-nyaa-', dir=temporary_directory))
+                ACTIVE_PLAYBACK_DIRECTORIES.add(playback_directory)
+                if streamer:
+                    command = [
+                        streamer, 'stream', item['magnet'],
+                        str(file_index) if file_index is not None else '-1',
+                        str(playback_directory), mpv,
+                    ]
+                else:
+                    helper = Path(__file__).resolve().parents[1] / 'services' / 'stream_episode.mjs'
+                    command = [node, str(helper), webtorrent, item['magnet'],
+                               str(file_index) if file_index is not None else '-1',
+                               str(playback_directory), mpv]
             process = subprocess.Popen(
                 command, cwd=str(Path.home()), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 env=child_environment,
                 start_new_session=True,
             )
-            try:
-                (playback_directory / 'session.pid').write_text(str(process.pid), encoding='ascii')
-            except OSError:
-                pass
+            if playback_directory is not None:
+                try:
+                    (playback_directory / 'session.pid').write_text(str(process.pid), encoding='ascii')
+                except OSError:
+                    pass
         except (OSError, KeyError, ValueError) as exc:
             if playback_directory is not None:
                 ACTIVE_PLAYBACK_DIRECTORIES.discard(playback_directory)
@@ -601,7 +554,7 @@ class ResultsUI:
             self.show_notice(tr(f'A reprodução iniciou, mas não foi possível salvar o progresso: {exc}'))
         try:
             history.record(item, anime, file_index=file_index, file_name=file_name,
-                           episode_number=episode_number)
+                           episode_number=episode_number, stream_url=direct_url)
         except Exception as exc:
             self.show_notice(tr(f'A reprodução iniciou, mas não foi possível salvar no histórico: {exc}'))
         if anime_id and (self.current_anime or {}).get('id') == anime_id:
@@ -619,11 +572,13 @@ class ResultsUI:
         self.current_playback_session_id = session_id
         threading.Thread(
             target=self.monitor_playback,
-            args=(process, file_name or item['title'], playback_directory, session_id), daemon=True,
+            args=(process, file_name or item['title'], playback_directory, session_id, bool(direct_url)),
+            daemon=True,
         ).start()
         display_title = file_name or item.get('title', 'Anime')
+        initial_status = tr('Abrindo o reprodutor mpv…') if direct_url else tr('Conectando ao WebTorrent…')
         if hasattr(self, 'show_playback_status'):
-            self.show_playback_status(display_title, tr('Conectando ao WebTorrent…'), process, session_id=session_id)
+            self.show_playback_status(display_title, initial_status, process, session_id=session_id)
         else:
             self.show_notice(tr(f'Abrindo no mpv: {display_title}'))
 
@@ -646,9 +601,11 @@ class ResultsUI:
             lastfm_progress.release(anime_id, episode_number)
             GLib.idle_add(self.show_notice, tr(f'Falha ao enviar os temas ao Last.fm: {exc}'))
 
-    def monitor_playback(self, process, title, playback_directory=None, session_id=None):
+    def monitor_playback(self, process, title, playback_directory=None, session_id=None, direct_stream=False):
         output_lines = []
         try:
+            if direct_stream and hasattr(self, 'update_playback_status'):
+                GLib.idle_add(self.update_playback_status, tr('Reproduzindo no mpv'), True, session_id)
             if process.stdout:
                 for line in iter(process.stdout.readline, ''):
                     output_lines.append(line)

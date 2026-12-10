@@ -3,7 +3,11 @@ a = Analysis(
     ['anime_app.py'],
     pathex=[],
     binaries=[],
-    datas=[('anime/services/stream_episode.mjs', 'anime/services')],
+    datas=[
+        ('anime/services/stream_episode.mjs', 'anime/services'),
+        ('anime/ui/compiled/*.ui', 'anime/ui/compiled'),
+        ('anime/ui/styles/*.css', 'anime/ui/styles'),
+    ],
     hiddenimports=[
         'gi.repository.Gtk',
         'gi.repository.Adw',

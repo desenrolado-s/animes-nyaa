@@ -1,0 +1,45 @@
+[
+  {
+    "label": "Run App",
+    "command": "./anime-nyaa",
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "Test Python",
+    "command": "python3",
+    "args": ["-m", "unittest", "discover", "-s", "tests", "-v"],
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "Test Rust",
+    "command": "cargo",
+    "args": ["test", "--locked", "--manifest-path", "rust/anime-stream/Cargo.toml"],
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "Clippy Rust",
+    "command": "cargo",
+    "args": [
+      "clippy",
+      "--locked",
+      "--all-targets",
+      "--manifest-path",
+      "rust/anime-stream/Cargo.toml",
+      "--",
+      "-D",
+      "warnings"
+    ],
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "Build anime-stream (release)",
+    "command": "cargo",
+    "args": ["build", "--release", "--locked", "--manifest-path", "rust/anime-stream/Cargo.toml"],
+    "cwd": "$ZED_WORKTREE_ROOT"
+  },
+  {
+    "label": "Compile Blueprints",
+    "command": "./scripts/compile-blueprints.sh",
+    "cwd": "$ZED_WORKTREE_ROOT"
+  }
+]

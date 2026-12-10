@@ -124,7 +124,7 @@ def toggle_favorite_batch(media, item):
             data['favorite_batches'].pop(media_id, None)
         save(data)
         return False
-    saved = dict(item)
+    saved = {key: value for key, value in item.items() if key != 'archive_files'}
     saved['magnet'] = magnet
     saved.setdefault('title', 'Batch sem título')
     favorites.insert(0, saved)

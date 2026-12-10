@@ -9,17 +9,17 @@ import gi
 gi.require_version('Adw', '1')
 gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
-gi.require_version('Pango', '1.0')
-from gi.repository import Adw, Gdk, Gio, GLib, Gtk, Pango
+from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
 from .services import lastfm
 from .storage import settings
-from .ui.i18n import tr
 from .ui.catalog_ui import CatalogUI
 from .ui.common import CommonUI
 from .ui.detail_ui import DetailUI
 from .ui.history_ui import HistoryUI
+from .ui.i18n import tr
 from .ui.library_ui import LibraryUI
+from .ui.loader import bind_widgets, clear_template_cache, load_styles, load_ui
 from .ui.mal_ui import MalUI
 from .ui.results_ui import ResultsUI
 
@@ -92,170 +92,51 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         display = Gdk.Display.get_default()
         if display is not None:
             self._configure_bundled_icon_fallback(display)
+            load_styles(display)
             if self.smoke:
                 self.smoke_error = self._bundled_icon_smoke_error()
                 if self.smoke_error:
                     GLib.idle_add(self.quit)
                     return
-        self.window = Adw.ApplicationWindow(application=self, title='にゃあ')
-        self.window.set_default_size(1120, 800)
 
-        toolbar = Adw.ToolbarView()
-        header = Adw.HeaderBar()
-        self.query = Gtk.SearchEntry(placeholder_text=tr('Buscar anime'), width_chars=24)
-        self.query.set_max_width_chars(32)
-        self.query.set_search_delay(350)
+        builder = load_ui('main_window')
+        bind_widgets(
+            self, builder,
+            'window', 'query', 'sidebar_revealer', 'sidebar_toggle',
+            'category', 'stack', 'sidebar_paned', 'main_overlay',
+            'notification_revealer', 'notification_label',
+            'playback_revealer', 'playback_spinner',
+            'playback_title_label', 'playback_status_label',
+            'playback_cancel_button',
+        )
+        self.window.set_application(self)
+
         self.query.connect('activate', lambda *_: self.search_catalog())
         self.query.connect('search-changed', self.catalog_search_changed)
-        header.set_title_widget(self.query)
-        settings_button = Gtk.Button.new_from_icon_name('emblem-system-symbolic')
-        settings_button.set_tooltip_text(tr('Configurações'))
-        settings_button.connect('clicked', lambda *_: self.show_settings())
-        header.pack_end(settings_button)
-        self.sidebar_revealer = Gtk.Revealer(
-            transition_type=Gtk.RevealerTransitionType.SLIDE_LEFT,
-            transition_duration=180,
-        )
-        self.sidebar_toggle = Gtk.ToggleButton()
-        self.sidebar_toggle.set_child(Gtk.Image.new_from_icon_name('sidebar-show-symbolic'))
-        self.sidebar_toggle.set_active(True)
-        self.sidebar_toggle.set_tooltip_text(tr('Mostrar ou ocultar a barra lateral'))
+        builder.get_object('settings_button').connect('clicked', lambda *_: self.show_settings())
         self.sidebar_toggle.connect('toggled', self.toggle_sidebar)
-        header.pack_start(self.sidebar_toggle)
-        toolbar.add_top_bar(header)
 
-        body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        for side in ('top', 'bottom', 'start', 'end'):
-            getattr(body, 'set_margin_' + side)(24)
-        toolbar.set_content(body)
-        self.window.set_content(toolbar)
-
-        workspace = Gtk.Paned(orientation=Gtk.Orientation.HORIZONTAL, wide_handle=True, vexpand=True)
-        workspace.set_resize_start_child(False)
-        workspace.set_resize_end_child(True)
-        workspace.set_shrink_start_child(True)
-        sidebar = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-        sidebar.add_css_class('sidebar')
-        sidebar.set_margin_top(4)
-        sidebar.set_margin_bottom(4)
-        sidebar.set_margin_start(4)
-        sidebar.set_margin_end(4)
-        sidebar_title = self.label('NAVEGAÇÃO', 'caption-heading')
-        sidebar_title.set_margin_start(8)
-        sidebar.append(sidebar_title)
-        sidebar.append(self.sidebar_button('view-grid-symbolic', 'Catálogo', self.show_catalog))
-        sidebar.append(self.sidebar_button('starred-symbolic', 'Minha lista', self.show_my_list))
-        sidebar.append(self.sidebar_button('document-open-recent-symbolic', 'Histórico', self.show_history))
-        category_title = self.label('CATEGORIA DOS TORRENTS', 'caption-heading')
-        category_title.set_margin_start(8)
-        category_title.set_margin_top(18)
-        sidebar.append(category_title)
-        self.category = Gtk.DropDown(model=Gtk.StringList.new([
-            tr('Todas as categorias'), tr('Legendados em inglês'),
-            tr('Legendados em outros idiomas'), tr('Sem legendas'),
-        ]))
-        self.category.set_hexpand(True)
+        builder.get_object('nav_catalog_button').connect('clicked', lambda *_: self.show_catalog())
+        builder.get_object('nav_my_list_button').connect('clicked', lambda *_: self.show_my_list())
+        builder.get_object('nav_history_button').connect('clicked', lambda *_: self.show_history())
         self.category.connect('notify::selected', self.category_changed)
-        sidebar.append(self.category)
-        self.sidebar_revealer.set_child(sidebar)
-        self.sidebar_revealer.set_reveal_child(True)
-        workspace.set_start_child(self.sidebar_revealer)
 
-        self.stack = Gtk.Stack(vexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE)
-        self.stack.set_transition_duration(120)
         self.stack.add_named(self.build_catalog_page(), 'catalog')
         self.stack.add_named(self.build_anime_page(), 'anime')
         self.stack.add_named(self.build_my_list_page(), 'my-list')
         self.stack.add_named(self.build_history_page(), 'history')
-        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, hexpand=True, vexpand=True)
-        content.append(self.stack)
-        workspace.set_end_child(content)
+
         self.sidebar_position = 250
         self.sidebar_animating = False
         self.sidebar_animation_source = 0
-        workspace.connect('notify::position', self.clamp_sidebar_width)
-        workspace.set_position(250)
-        self.sidebar_paned = workspace
+        self.sidebar_paned.connect('notify::position', self.clamp_sidebar_width)
 
-        self.main_overlay = Gtk.Overlay()
-        self.main_overlay.set_child(workspace)
-        self.notification_revealer = Gtk.Revealer(
-            transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN,
-            transition_duration=160,
-            halign=Gtk.Align.END,
-            valign=Gtk.Align.START,
-        )
-        self.notification_revealer.set_margin_top(12)
-        self.notification_revealer.set_margin_end(12)
-        notice = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        notice.add_css_class('card')
-        notice.set_size_request(440, -1)
-        notice_content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-        for side in ('top', 'bottom', 'start', 'end'):
-            getattr(notice_content, 'set_margin_' + side)(12)
-        notice_content.append(Gtk.Image.new_from_icon_name('dialog-information-symbolic'))
-        self.notification_label = self.label('')
-        self.notification_label.set_max_width_chars(42)
-        self.notification_label.set_hexpand(True)
-        self.notification_label.set_valign(Gtk.Align.CENTER)
-        self.notification_label.set_wrap(True)
-        notice_content.append(self.notification_label)
-        dismiss = Gtk.Button.new_from_icon_name('window-close-symbolic')
-        dismiss.add_css_class('flat')
-        dismiss.set_tooltip_text(tr('Fechar aviso'))
-        dismiss.connect('clicked', lambda *_: self.dismiss_notification())
-        notice_content.append(dismiss)
-        notice.append(notice_content)
-        self.notification_revealer.set_child(notice)
-        self.main_overlay.add_overlay(self.notification_revealer)
-        self.playback_revealer = Gtk.Revealer(
-            transition_type=Gtk.RevealerTransitionType.SLIDE_UP,
-            transition_duration=200,
-            halign=Gtk.Align.CENTER,
-            valign=Gtk.Align.END,
-        )
-        self.playback_revealer.set_margin_bottom(24)
-        self.playback_revealer.set_margin_start(16)
-        self.playback_revealer.set_margin_end(16)
-        playback_card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL)
-        playback_card.add_css_class('card')
-        playback_card.set_size_request(520, -1)
-
-        playback_content = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=14)
-        for side in ('top', 'bottom'):
-            getattr(playback_content, 'set_margin_' + side)(12)
-        for side in ('start', 'end'):
-            getattr(playback_content, 'set_margin_' + side)(16)
-
-        self.playback_spinner = Gtk.Spinner(width_request=24, height_request=24, valign=Gtk.Align.CENTER)
-        playback_content.append(self.playback_spinner)
-
-        info_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=3, hexpand=True, valign=Gtk.Align.CENTER)
-        self.playback_title_label = self.label('', 'heading')
-        self.playback_title_label.set_lines(1)
-        self.playback_title_label.set_ellipsize(Pango.EllipsizeMode.END)
-        self.playback_status_label = self.label('', 'dim-label')
-        self.playback_status_label.set_lines(1)
-        self.playback_status_label.set_ellipsize(Pango.EllipsizeMode.END)
-        info_box.append(self.playback_title_label)
-        info_box.append(self.playback_status_label)
-        playback_content.append(info_box)
-
-        self.playback_cancel_button = Gtk.Button.new_from_icon_name('process-stop-symbolic')
-        self.playback_cancel_button.add_css_class('flat')
-        self.playback_cancel_button.set_tooltip_text(tr('Cancelar reprodução'))
-        self.playback_cancel_button.set_valign(Gtk.Align.CENTER)
+        builder.get_object('notification_dismiss_button').connect('clicked', lambda *_: self.dismiss_notification())
         self.playback_cancel_button.connect('clicked', lambda *_: self.cancel_current_playback())
-        playback_content.append(self.playback_cancel_button)
 
-        playback_card.append(playback_content)
-        self.playback_revealer.set_child(playback_card)
-        self.main_overlay.add_overlay(self.playback_revealer)
         self.playback_process = None
         self.playback_dismiss_timeout = 0
-
         self.notification_timeout = 0
-        body.append(self.main_overlay)
 
         self.window.present()
         if not self.smoke:
@@ -264,20 +145,6 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
             GLib.timeout_add(300, lambda: (self.quit(), False)[1])
         else:
             self.load_catalog(reset=True)
-
-    def sidebar_button(self, icon, text, callback):
-        button = Gtk.Button(has_frame=False, hexpand=True)
-        row = Gtk.Box(spacing=10)
-        row.set_margin_start(6)
-        row.set_margin_end(6)
-        row.append(Gtk.Image.new_from_icon_name(icon))
-        label = self.label(text)
-        label.set_hexpand(True)
-        row.append(label)
-        button.set_child(row)
-        button.set_halign(Gtk.Align.FILL)
-        button.connect('clicked', lambda *_args: callback())
-        return button
 
     def show_playback_status(self, title, status_text, process=None, session_id=None):
         self.playback_process = process
@@ -333,86 +200,43 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         self.show_notice('Reprodução cancelada.')
 
     def show_settings(self):
-        window = Adw.PreferencesWindow(transient_for=self.window, modal=True, title=tr('Configurações'))
+        builder = load_ui('settings_window')
+        window = builder.get_object('settings_window')
+        window.set_transient_for(self.window)
         window.connect('close-request', self.cancel_mal_authorization)
-        window.set_default_size(700, 620)
-        page = Adw.PreferencesPage(title=tr('Geral'), icon_name='preferences-system-symbolic')
-        language_group = Adw.PreferencesGroup(title=tr('Idioma'))
-        language_row = Adw.ActionRow(title=tr('Idioma do aplicativo'),
-                                     subtitle=tr('A interface é atualizada imediatamente.'))
-        self.language_dropdown = Gtk.DropDown(
-            model=Gtk.StringList.new([tr('English'), tr('Português')]),
-            selected=0 if settings.language() == 'en' else 1,
-            valign=Gtk.Align.CENTER,
+
+        bind_widgets(
+            self, builder,
+            'language_dropdown',
+            'lastfm_api_key_entry', 'lastfm_api_secret_entry',
+            'lastfm_enabled_switch', 'lastfm_status',
+            'lastfm_connect_button', 'lastfm_finish_button',
         )
+
+        self.language_dropdown.set_selected(0 if settings.language() == 'en' else 1)
         self.language_dropdown.connect('notify::selected', self.language_changed)
-        language_row.add_suffix(self.language_dropdown)
-        language_group.add(language_row)
-        page.add(language_group)
-        group = Adw.PreferencesGroup(
-            title=tr('Downloads temporários'),
-            description=tr('Escolha onde o WebTorrent armazena os dados enquanto reproduz vídeos.'),
-        )
-        row = Adw.ActionRow(title=tr('Pasta dos vídeos temporários'))
-        row.set_subtitle(str(settings.temporary_directory()))
-        actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6, valign=Gtk.Align.CENTER)
-        choose = Gtk.Button(label=tr('Escolher pasta'))
-        choose.connect('clicked', lambda *_: self.choose_temporary_directory(window, row))
-        reset = Gtk.Button(label=tr('Usar /tmp'))
-        reset.connect('clicked', lambda *_: self.reset_temporary_directory(row))
-        actions.append(choose)
-        actions.append(reset)
-        row.add_suffix(actions)
-        group.add(row)
-        page.add(group)
 
-        lastfm_group = Adw.PreferencesGroup(
-            title='Last.fm',
-            description=tr('Envie a abertura e o encerramento de cada episódio na primeira reprodução.'),
+        temp_row = builder.get_object('temp_dir_row')
+        temp_row.set_subtitle(str(settings.temporary_directory()))
+        builder.get_object('choose_temp_dir_button').connect(
+            'clicked', lambda *_: self.choose_temporary_directory(window, temp_row)
         )
+        builder.get_object('reset_temp_dir_button').connect(
+            'clicked', lambda *_: self.reset_temporary_directory(temp_row)
+        )
+
         credentials = settings.lastfm_credentials()
-        self.lastfm_api_key_entry = Gtk.Entry(placeholder_text=tr('Chave de API do Last.fm'),
-                                               text=credentials['api_key'], hexpand=True)
-        api_key_row = Adw.ActionRow(title=tr('Chave de API'))
-        api_key_row.add_suffix(self.lastfm_api_key_entry)
-        lastfm_group.add(api_key_row)
-        self.lastfm_api_secret_entry = Gtk.PasswordEntry(placeholder_text=tr('Segredo da API'), hexpand=True)
+        self.lastfm_api_key_entry.set_text(credentials['api_key'])
         self.lastfm_api_secret_entry.set_text(credentials['api_secret'])
-        self.lastfm_api_secret_entry.set_show_peek_icon(True)
-        secret_row = Adw.ActionRow(title=tr('Segredo da API'))
-        secret_row.add_suffix(self.lastfm_api_secret_entry)
-        lastfm_group.add(secret_row)
-
-        self.lastfm_enabled_switch = Gtk.Switch(active=credentials['enabled'], valign=Gtk.Align.CENTER)
+        self.lastfm_enabled_switch.set_active(credentials['enabled'])
         self.lastfm_enabled_switch.connect('notify::active', self.lastfm_enabled_changed)
-        enabled_row = Adw.ActionRow(title=tr('Enviar temas ao Last.fm'),
-                                    subtitle=tr('Cada episódio é enviado uma única vez.'))
-        enabled_row.add_suffix(self.lastfm_enabled_switch)
-        enabled_row.set_activatable_widget(self.lastfm_enabled_switch)
-        lastfm_group.add(enabled_row)
-
-        actions_row = Adw.ActionRow(title=tr('Conectar conta'))
-        self.lastfm_status = Gtk.Label(xalign=1, wrap=True,
-                                      label=self.lastfm_status_text(credentials))
-        self.lastfm_status.set_max_width_chars(30)
-        actions_row.add_suffix(self.lastfm_status)
-        self.lastfm_connect_button = Gtk.Button(label=tr('Autorizar'))
+        self.lastfm_status.set_label(self.lastfm_status_text(credentials))
         self.lastfm_connect_button.connect('clicked', self.start_lastfm_authorization)
-        actions_row.add_suffix(self.lastfm_connect_button)
-        self.lastfm_finish_button = Gtk.Button(label=tr('Concluir conexão'))
         self.lastfm_finish_button.set_visible(bool(credentials['pending_token']))
         self.lastfm_finish_button.connect('clicked', self.finish_lastfm_authorization)
-        actions_row.add_suffix(self.lastfm_finish_button)
-        lastfm_group.add(actions_row)
 
-        info_row = Adw.ActionRow(title=tr('Credenciais do aplicativo'),
-                                 subtitle=tr('Crie uma chave em last.fm/api/account/create. Os dados ficam neste computador.'))
-        api_link = Gtk.LinkButton(uri='https://www.last.fm/api/account/create', label=tr('Obter chave'))
-        info_row.add_suffix(api_link)
-        lastfm_group.add(info_row)
-        page.add(lastfm_group)
+        page = builder.get_object('general_page')
         page.add(self.build_mal_settings())
-        window.add(page)
         self.settings_window = window
         window.present()
 
@@ -421,6 +245,7 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         if selected_language == settings.language():
             return
         settings.set_language(selected_language)
+        clear_template_cache()
         active_page = self.stack.get_visible_child_name()
         current_anime = self.current_anime
         settings_window = getattr(self, 'settings_window', None)
@@ -440,7 +265,6 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
             return False
 
         GLib.idle_add(restore_page)
-
 
     @staticmethod
     def lastfm_status_text(credentials):

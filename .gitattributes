@@ -1,0 +1,3 @@
+* text=auto eol=lf
+anime/ui/compiled/*.ui linguist-generated=true
+rust/anime-stream/Cargo.lock linguist-generated=true

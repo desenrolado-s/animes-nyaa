@@ -1,0 +1,27 @@
+name: Feature Request
+description: Suggest an enhancement or new feature for Anime Nyaa.
+labels: [enhancement]
+title: "[Feature] "
+
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature description
+      description: Describe the feature you would like to see.
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+      description: What problem does this solve or how would it improve your workflow?
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional notes on alternative approaches or references.

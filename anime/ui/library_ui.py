@@ -1,38 +1,20 @@
 """Personal anime list and list membership actions."""
 import gi
-gi.require_version('Adw', '1')
 gi.require_version('Gdk', '4.0')
-gi.require_version('Gtk', '4.0')
-from gi.repository import Adw, Gdk, GLib, Gtk
+from gi.repository import Gdk, GLib
 
 from ..services import anilist
 from ..storage import library
-from .i18n import tr
 from .common import IMAGE_POOL
+from .i18n import tr
+from .loader import bind_widgets, load_ui
 
 
 class LibraryUI:
     def build_my_list_page(self):
-        page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-        heading = Gtk.Box(spacing=10, valign=Gtk.Align.CENTER)
-        title = self.label('Minha lista', 'title-1')
-        title.set_hexpand(True)
-        heading.append(title)
-        self.my_list_count = self.label('', 'dim-label')
-        heading.append(self.my_list_count)
-        page.append(heading)
-        self.my_list_rows = Gtk.ListBox(selection_mode=Gtk.SelectionMode.NONE)
-        self.my_list_rows.add_css_class('boxed-list')
-        self.my_list_rows.set_vexpand(True)
-        self.my_list_rows.set_placeholder(Adw.StatusPage(
-            icon_name='starred-symbolic', title=tr('Sua lista está vazia'),
-            description=tr('Abra um anime e use “Minha lista” para guardá-lo aqui.'),
-        ))
-        scroller = Gtk.ScrolledWindow(vexpand=True)
-        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        scroller.set_child(self.my_list_rows)
-        page.append(scroller)
-        return page
+        builder = load_ui('my_list_page')
+        bind_widgets(self, builder, 'my_list_count', 'my_list_rows')
+        return builder.get_object('my_list_page')
 
     def show_my_list(self):
         self.refresh_my_list()
@@ -50,22 +32,16 @@ class LibraryUI:
                 str(media.get('seasonYear') or ''),
                 tr(f"{media.get('episodes')} episódios") if media.get('episodes') else '',
             ) if value)
-            row = Adw.ActionRow()
-            row.set_use_markup(False)
+            builder = load_ui('library_row')
+            row = builder.get_object('row')
             row.set_title(title)
             row.set_subtitle(subtitle)
-            cover = Gtk.Picture()
-            cover.set_size_request(64, 90)
-            cover.set_content_fit(Gtk.ContentFit.COVER)
-            cover.set_can_shrink(True)
-            cover.set_visible(False)
-            poster = Gtk.Overlay()
-            poster.set_size_request(64, 90)
-            poster.set_child(Gtk.Image.new_from_icon_name('image-x-generic-symbolic'))
-            poster.add_overlay(cover)
-            row.add_prefix(poster)
-            row.add_suffix(self.button('Abrir', lambda selected=media: self.open_anime(selected)))
-            row.add_suffix(self.button('Remover', lambda selected=media: self.remove_from_my_list(selected)))
+            cover = builder.get_object('cover_picture')
+            open_button = builder.get_object('open_button')
+            open_button.connect('clicked', lambda *_args, selected=media: self.open_anime(selected))
+            remove_button = builder.get_object('remove_button')
+            remove_button.connect('clicked', lambda *_args, selected=media: self.remove_from_my_list(selected))
+            self.set_pointer_cursor(open_button, remove_button)
             self.my_list_rows.append(row)
             image = media.get('coverImage') or {}
             cover_url = image.get('large') or image.get('medium') or media.get('cover_url')

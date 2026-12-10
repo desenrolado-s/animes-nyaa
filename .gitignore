@@ -9,6 +9,7 @@ venv/
 build/
 dist/
 *.egg-info/
+rust/anime-stream/target/
 
 # Downloaded media and torrent artifacts
 *.mkv

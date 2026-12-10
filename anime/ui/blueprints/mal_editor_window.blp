@@ -1,0 +1,147 @@
+using Gtk 4.0;
+
+Gtk.Window mal_editor_window {
+  title: _("Editar MyAnimeList");
+  modal: true;
+  default-width: 420;
+  default-height: 460;
+
+  styles [
+    "mal-editor-window",
+  ]
+
+  child: Gtk.Box editor_box {
+    orientation: vertical;
+    spacing: 12;
+    margin-top: 20;
+    margin-bottom: 20;
+    margin-start: 20;
+    margin-end: 20;
+
+    styles [
+      "mal-editor-box",
+    ]
+
+    Gtk.Label {
+      label: _("Situação");
+      xalign: 0;
+    }
+
+    Gtk.DropDown state_dropdown {
+      model: Gtk.StringList {
+        strings [
+          _("Assistindo"),
+          _("Concluído"),
+          _("Em espera"),
+          _("Abandonado"),
+          _("Planejo assistir"),
+        ]
+      };
+    }
+
+    Gtk.Label {
+      label: _("Episódios assistidos");
+      xalign: 0;
+    }
+
+    Gtk.SpinButton count_spin {
+      adjustment: Gtk.Adjustment {
+        lower: 0;
+        upper: 999999;
+        step-increment: 1;
+      };
+    }
+
+    Gtk.Label {
+      label: _("Nota (0 para não avaliado)");
+      xalign: 0;
+    }
+
+    Gtk.SpinButton score_spin {
+      adjustment: Gtk.Adjustment {
+        lower: 0;
+        upper: 10;
+        step-increment: 1;
+      };
+    }
+
+    Gtk.Box rewatch_row {
+      spacing: 8;
+
+      Gtk.Label {
+        label: _("Reassistindo");
+        xalign: 0;
+        hexpand: true;
+      }
+
+      Gtk.Switch rewatch_switch {}
+    }
+
+    Gtk.Label rewatch_count_label {
+      xalign: 0;
+      wrap: true;
+    }
+
+    Gtk.SpinButton rewatch_count_spin {
+      adjustment: Gtk.Adjustment {
+        lower: 0;
+        upper: 9999;
+        step-increment: 1;
+      };
+    }
+
+    Gtk.Box dates_row {
+      spacing: 12;
+      homogeneous: true;
+
+      styles [
+        "mal-editor-dates",
+      ]
+
+      Gtk.Box start_box {
+        orientation: vertical;
+        spacing: 6;
+
+        Gtk.Label {
+          label: _("Data de início (AAAA-MM-DD)");
+          xalign: 0;
+        }
+
+        Gtk.Entry start_entry {
+          placeholder-text: "AAAA-MM-DD";
+          hexpand: true;
+        }
+      }
+
+      Gtk.Box finish_box {
+        orientation: vertical;
+        spacing: 6;
+
+        Gtk.Label {
+          label: _("Data de término (AAAA-MM-DD)");
+          xalign: 0;
+        }
+
+        Gtk.Entry finish_entry {
+          placeholder-text: "AAAA-MM-DD";
+          hexpand: true;
+        }
+      }
+    }
+
+    Gtk.Label feedback_label {
+      label: "";
+      wrap: true;
+      xalign: 0;
+    }
+
+    Gtk.Button save_button {
+      label: _("Salvar no MyAnimeList");
+
+      styles [
+        "suggested-action",
+        "mal-editor-save-button",
+      ]
+    }
+  };
+}

@@ -1,0 +1,369 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.ApplicationWindow window {
+  title: "にゃあ";
+  default-width: 1120;
+  default-height: 800;
+
+  content: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      styles [
+        "main-header",
+      ]
+
+      [start]
+      Gtk.ToggleButton sidebar_toggle {
+        active: true;
+        tooltip-text: _("Mostrar ou ocultar a barra lateral");
+
+        styles [
+          "sidebar-toggle-button",
+        ]
+
+        child: Gtk.Image {
+          icon-name: "sidebar-show-symbolic";
+        };
+      }
+
+      [title]
+      Gtk.SearchEntry query {
+        placeholder-text: _("Buscar anime");
+        width-chars: 24;
+        max-width-chars: 32;
+        search-delay: 350;
+
+        styles [
+          "main-header-search",
+        ]
+      }
+
+      [end]
+      Gtk.Button settings_button {
+        icon-name: "emblem-system-symbolic";
+        tooltip-text: _("Configurações");
+
+        styles [
+          "settings-button",
+        ]
+      }
+    }
+
+    content: Gtk.Box body {
+      orientation: vertical;
+      spacing: 14;
+      margin-top: 24;
+      margin-bottom: 24;
+      margin-start: 24;
+      margin-end: 24;
+
+      Gtk.Overlay main_overlay {
+        child: Gtk.Paned sidebar_paned {
+          orientation: horizontal;
+          wide-handle: true;
+          vexpand: true;
+          resize-start-child: false;
+          resize-end-child: true;
+          shrink-start-child: true;
+          position: 250;
+
+          start-child: Gtk.Revealer sidebar_revealer {
+            transition-type: slide_left;
+            transition-duration: 180;
+            reveal-child: true;
+
+            child: Gtk.Box sidebar {
+              orientation: vertical;
+              spacing: 8;
+              margin-top: 4;
+              margin-bottom: 4;
+              margin-start: 4;
+              margin-end: 4;
+
+              styles [
+                "sidebar",
+                "main-sidebar",
+              ]
+
+              Gtk.Label {
+                label: _("NAVEGAÇÃO");
+                xalign: 0;
+                wrap: true;
+                margin-start: 8;
+
+                styles [
+                  "caption-heading",
+                  "sidebar-section-title",
+                ]
+              }
+
+              Gtk.Button nav_catalog_button {
+                has-frame: false;
+                hexpand: true;
+                halign: fill;
+
+                styles [
+                  "sidebar-nav-button",
+                ]
+
+                child: Gtk.Box {
+                  spacing: 10;
+                  margin-start: 6;
+                  margin-end: 6;
+
+                  Gtk.Image {
+                    icon-name: "view-grid-symbolic";
+                  }
+
+                  Gtk.Label {
+                    label: _("Catálogo");
+                    xalign: 0;
+                    wrap: true;
+                    hexpand: true;
+                  }
+                };
+              }
+
+              Gtk.Button nav_my_list_button {
+                has-frame: false;
+                hexpand: true;
+                halign: fill;
+
+                styles [
+                  "sidebar-nav-button",
+                ]
+
+                child: Gtk.Box {
+                  spacing: 10;
+                  margin-start: 6;
+                  margin-end: 6;
+
+                  Gtk.Image {
+                    icon-name: "starred-symbolic";
+                  }
+
+                  Gtk.Label {
+                    label: _("Minha lista");
+                    xalign: 0;
+                    wrap: true;
+                    hexpand: true;
+                  }
+                };
+              }
+
+              Gtk.Button nav_history_button {
+                has-frame: false;
+                hexpand: true;
+                halign: fill;
+
+                styles [
+                  "sidebar-nav-button",
+                ]
+
+                child: Gtk.Box {
+                  spacing: 10;
+                  margin-start: 6;
+                  margin-end: 6;
+
+                  Gtk.Image {
+                    icon-name: "document-open-recent-symbolic";
+                  }
+
+                  Gtk.Label {
+                    label: _("Histórico");
+                    xalign: 0;
+                    wrap: true;
+                    hexpand: true;
+                  }
+                };
+              }
+
+              Gtk.Label {
+                label: _("CATEGORIA DOS TORRENTS");
+                xalign: 0;
+                wrap: true;
+                margin-start: 8;
+                margin-top: 18;
+
+                styles [
+                  "caption-heading",
+                  "sidebar-section-title",
+                ]
+              }
+
+              Gtk.DropDown category {
+                hexpand: true;
+
+                styles [
+                  "sidebar-category-dropdown",
+                ]
+
+                model: Gtk.StringList {
+                  strings [
+                    _("Todas as categorias"),
+                    _("Legendados em inglês"),
+                    _("Legendados em outros idiomas"),
+                    _("Sem legendas"),
+                  ]
+                };
+              }
+            };
+          };
+
+          end-child: Gtk.Box content {
+            orientation: vertical;
+            spacing: 10;
+            hexpand: true;
+            vexpand: true;
+
+            Gtk.Stack stack {
+              vexpand: true;
+              transition-type: crossfade;
+              transition-duration: 120;
+            }
+          };
+        };
+
+        [overlay]
+        Gtk.Revealer notification_revealer {
+          transition-type: slide_down;
+          transition-duration: 160;
+          halign: end;
+          valign: start;
+          margin-top: 12;
+          margin-end: 12;
+
+          child: Gtk.Box notice {
+            orientation: horizontal;
+            spacing: 10;
+            width-request: 440;
+
+            styles [
+              "card",
+              "toast-card",
+            ]
+
+            Gtk.Box notice_content {
+              orientation: horizontal;
+              spacing: 10;
+              margin-top: 12;
+              margin-bottom: 12;
+              margin-start: 12;
+              margin-end: 12;
+
+              styles [
+                "toast-content",
+              ]
+
+              Gtk.Image {
+                icon-name: "dialog-information-symbolic";
+              }
+
+              Gtk.Label notification_label {
+                label: "";
+                xalign: 0;
+                wrap: true;
+                max-width-chars: 42;
+                hexpand: true;
+                valign: center;
+              }
+
+              Gtk.Button notification_dismiss_button {
+                icon-name: "window-close-symbolic";
+                tooltip-text: _("Fechar aviso");
+
+                styles [
+                  "flat",
+                  "toast-dismiss-button",
+                ]
+              }
+            }
+          };
+        }
+
+        [overlay]
+        Gtk.Revealer playback_revealer {
+          transition-type: slide_up;
+          transition-duration: 200;
+          halign: center;
+          valign: end;
+          margin-bottom: 24;
+          margin-start: 16;
+          margin-end: 16;
+
+          child: Gtk.Box playback_card {
+            orientation: horizontal;
+            width-request: 520;
+
+            styles [
+              "card",
+              "playback-card",
+            ]
+
+            Gtk.Box playback_content {
+              orientation: horizontal;
+              spacing: 14;
+              margin-top: 12;
+              margin-bottom: 12;
+              margin-start: 16;
+              margin-end: 16;
+
+              styles [
+                "playback-content",
+              ]
+
+              Gtk.Spinner playback_spinner {
+                width-request: 24;
+                height-request: 24;
+                valign: center;
+              }
+
+              Gtk.Box info_box {
+                orientation: vertical;
+                spacing: 3;
+                hexpand: true;
+                valign: center;
+
+                Gtk.Label playback_title_label {
+                  label: "";
+                  xalign: 0;
+                  wrap: true;
+                  lines: 1;
+                  ellipsize: end;
+
+                  styles [
+                    "heading",
+                  ]
+                }
+
+                Gtk.Label playback_status_label {
+                  label: "";
+                  xalign: 0;
+                  wrap: true;
+                  lines: 1;
+                  ellipsize: end;
+
+                  styles [
+                    "dim-label",
+                  ]
+                }
+              }
+
+              Gtk.Button playback_cancel_button {
+                icon-name: "process-stop-symbolic";
+                tooltip-text: _("Cancelar reprodução");
+                valign: center;
+
+                styles [
+                  "flat",
+                  "playback-cancel-button",
+                ]
+              }
+            }
+          };
+        }
+      }
+    };
+  };
+}

@@ -5,11 +5,12 @@ import threading
 import webbrowser
 from urllib.parse import urlparse
 
-from gi.repository import Adw, GLib, Gtk
+from gi.repository import GLib
 
 from ..services import anilist, mal_callback, mal_sync, myanimelist
 from ..storage import history, settings
 from .i18n import tr
+from .loader import bind_widgets, load_ui
 
 
 _MAL_DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}$')
@@ -46,47 +47,20 @@ def _is_valid_mal_date(value):
 class MalUI:
     def build_mal_settings(self):
         credentials = settings.mal_credentials()
-        group = Adw.PreferencesGroup(
-            title='MyAnimeList',
-            description=tr('Acompanhe apenas os animes que você escolher.'))
-        self.mal_client_entry = Gtk.Entry(text=credentials['client_id'], hexpand=True)
-        row = Adw.ActionRow(title=tr('ID do cliente MyAnimeList'))
-        row.add_suffix(self.mal_client_entry)
-        group.add(row)
-        self.mal_secret_entry = Gtk.PasswordEntry(hexpand=True)
+        builder = load_ui('mal_settings')
+        bind_widgets(
+            self, builder,
+            'mal_client_entry', 'mal_secret_entry', 'mal_redirect_entry',
+            'mal_status', 'mal_auth_button', 'mal_callback_entry',
+        )
+        self.mal_client_entry.set_text(credentials['client_id'])
         self.mal_secret_entry.set_text(credentials['client_secret'])
-        self.mal_secret_entry.set_show_peek_icon(True)
-        row = Adw.ActionRow(title=tr('Segredo do cliente (se houver)'))
-        row.add_suffix(self.mal_secret_entry)
-        group.add(row)
-        self.mal_redirect_entry = Gtk.Entry(text=credentials['redirect_uri'] or 'http://localhost:8765/callback', hexpand=True)
-        row = Adw.ActionRow(title=tr('URL de redirecionamento'))
-        row.add_suffix(self.mal_redirect_entry)
-        group.add(row)
-        row = Adw.ActionRow(title=tr('Aplicativo MyAnimeList'),
-                            subtitle=tr('Crie um cliente de API e use a mesma URL de redirecionamento.'))
-        row.add_suffix(Gtk.LinkButton(uri='https://myanimelist.net/apiconfig', label=tr('Criar cliente')))
-        group.add(row)
-        row = Adw.ActionRow(title=tr('Conectar conta'))
-        self.mal_status = Gtk.Label(label=self.mal_status_text(), xalign=1, wrap=True)
-        self.mal_status.set_max_width_chars(28)
-        row.add_suffix(self.mal_status)
-        self.mal_auth_button = Gtk.Button(label=tr('Autorizar'))
+        self.mal_redirect_entry.set_text(credentials['redirect_uri'] or 'http://localhost:8765/callback')
+        self.mal_status.set_label(self.mal_status_text())
         self.mal_auth_button.connect('clicked', self.start_mal_authorization)
-        row.add_suffix(self.mal_auth_button)
-        disconnect = Gtk.Button(label=tr('Desconectar'))
-        disconnect.connect('clicked', self.disconnect_mal)
-        row.add_suffix(disconnect)
-        group.add(row)
-        row = Adw.ActionRow(title=tr('URL após autorização'),
-                            subtitle=tr('Se a conexão automática falhar, cole a URL completa de retorno.'))
-        self.mal_callback_entry = Gtk.Entry(hexpand=True)
-        row.add_suffix(self.mal_callback_entry)
-        finish = Gtk.Button(label=tr('Concluir conexão'))
-        finish.connect('clicked', self.finish_mal_authorization)
-        row.add_suffix(finish)
-        group.add(row)
-        return group
+        builder.get_object('mal_disconnect_button').connect('clicked', self.disconnect_mal)
+        builder.get_object('mal_finish_button').connect('clicked', self.finish_mal_authorization)
+        return builder.get_object('mal_group')
 
     @staticmethod
     def mal_status_text():
@@ -278,55 +252,40 @@ class MalUI:
         new_entry = not status
         status = status or {}
         username = settings.mal_credentials()['username']
-        window = Gtk.Window(title=tr('Editar MyAnimeList'), transient_for=self.window, modal=True)
-        window.set_default_size(420, 460)
-        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        box.set_margin_top(20)
-        box.set_margin_bottom(20)
-        box.set_margin_start(20)
-        box.set_margin_end(20)
-        window.set_child(box)
+
+        builder = load_ui('mal_editor_window')
+        window = builder.get_object('mal_editor_window')
+        window.set_transient_for(self.window)
+
         states = ['watching', 'completed', 'on_hold', 'dropped', 'plan_to_watch']
-        names = [tr('Assistindo'), tr('Concluído'), tr('Em espera'), tr('Abandonado'), tr('Planejo assistir')]
-        box.append(Gtk.Label(label=tr('Situação'), xalign=0))
-        state = Gtk.DropDown(model=Gtk.StringList.new(names))
+        state = builder.get_object('state_dropdown')
         state.set_selected(states.index(status['status']) if status.get('status') in states else 4)
-        box.append(state)
-        box.append(Gtk.Label(label=tr('Episódios assistidos'), xalign=0))
-        count = Gtk.SpinButton.new_with_range(0, 999999, 1)
+
+        count = builder.get_object('count_spin')
         count.set_value(int(status.get('num_episodes_watched') or 0))
-        box.append(count)
-        box.append(Gtk.Label(label=tr('Nota (0 para não avaliado)'), xalign=0))
-        score = Gtk.SpinButton.new_with_range(0, 10, 1)
+
+        score = builder.get_object('score_spin')
         score.set_value(int(status.get('score') or 0))
-        box.append(score)
-        rewatch_row = Gtk.Box(spacing=8)
-        rewatch_label = Gtk.Label(label=tr('Reassistindo'), xalign=0, hexpand=True)
-        rewatch_row.append(rewatch_label)
-        rewatch = Gtk.Switch(active=bool(status.get('is_rewatching')))
-        rewatch_row.append(rewatch)
-        box.append(rewatch_row)
-        box.append(Gtk.Label(label=tr('Vezes que reassistiu') if 'num_times_rewatched' in status else
-                             tr('Vezes que reassistiu (valor não informado pelo MyAnimeList)'), xalign=0, wrap=True))
-        rewatch_count = Gtk.SpinButton.new_with_range(0, 9999, 1)
+
+        rewatch = builder.get_object('rewatch_switch')
+        rewatch.set_active(bool(status.get('is_rewatching')))
+
+        rewatch_count_label = builder.get_object('rewatch_count_label')
+        rewatch_count_label.set_label(
+            tr('Vezes que reassistiu') if 'num_times_rewatched' in status else
+            tr('Vezes que reassistiu (valor não informado pelo MyAnimeList)')
+        )
+        rewatch_count = builder.get_object('rewatch_count_spin')
         rewatch_count.set_value(int(status.get('num_times_rewatched') or 0))
-        box.append(rewatch_count)
         rewatch_count_changed = [False]
         rewatch_count.connect('value-changed', lambda *_: rewatch_count_changed.__setitem__(0, True))
+
         initial_start = (status.get('start_date') or '').strip()
         initial_finish = (status.get('finish_date') or '').strip()
-        dates_row = Gtk.Box(spacing=12, homogeneous=True)
-        start_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        start_box.append(Gtk.Label(label=tr('Data de início (AAAA-MM-DD)'), xalign=0))
-        start_entry = Gtk.Entry(text=initial_start, placeholder_text='AAAA-MM-DD', hexpand=True)
-        start_box.append(start_entry)
-        finish_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-        finish_box.append(Gtk.Label(label=tr('Data de término (AAAA-MM-DD)'), xalign=0))
-        finish_entry = Gtk.Entry(text=initial_finish, placeholder_text='AAAA-MM-DD', hexpand=True)
-        finish_box.append(finish_entry)
-        dates_row.append(start_box)
-        dates_row.append(finish_box)
-        box.append(dates_row)
+        start_entry = builder.get_object('start_entry')
+        start_entry.set_text(initial_start)
+        finish_entry = builder.get_object('finish_entry')
+        finish_entry.set_text(initial_finish)
 
         auto_filled = {'start': False, 'finish': False}
         updating_dates = [False]
@@ -368,11 +327,8 @@ class MalUI:
 
         initial = (state.get_selected(), count.get_value_as_int(), score.get_value_as_int(),
                    rewatch.get_active(), rewatch_count.get_value_as_int(), initial_start, initial_finish)
-        feedback = Gtk.Label(label='', wrap=True, xalign=0)
-        box.append(feedback)
-        save = Gtk.Button(label=tr('Salvar no MyAnimeList'))
-        save.add_css_class('suggested-action')
-        box.append(save)
+        feedback = builder.get_object('feedback_label')
+        save = builder.get_object('save_button')
 
         def save_clicked(_button):
             if not mal_sync.is_tracked(media['id']):
