@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from anime.services import archive, lastfm, nyaa, torrent
+from anime.services import anilist, archive, episode_titles, kitsu, lastfm, nyaa, torrent
 from anime.storage import history, lastfm_progress, settings, watch_progress
 from anime.ui.i18n import tr
 
@@ -448,6 +448,107 @@ class PlaybackStatusTests(unittest.TestCase):
         tracker.playback_status_label.set_text.assert_called_with('New message')
         tracker.dismiss_playback_status(session_id=2)
         tracker.playback_revealer.set_reveal_child.assert_called_with(False)
+
+
+class EpisodeMetadataTests(unittest.TestCase):
+    def test_kitsu_metadata_fetches_titles_covers_and_skips_placeholders(self):
+        mapping_payload = {'included': [{'type': 'anime', 'id': '46474'}]}
+        episodes_payload = {
+            'data': [
+                {
+                    'attributes': {
+                        'number': 1,
+                        'canonicalTitle': 'Episode 1',
+                        'titles': {'en': 'Episode 1'},
+                        'thumbnail': {'small': 'https://media.kitsu.app/ep1.jpg'},
+                    },
+                },
+                {
+                    'attributes': {
+                        'number': 2,
+                        'canonicalTitle': "It Didn't Have to Be Magic",
+                        'thumbnail': {'medium': 'https://media.kitsu.app/ep2.jpg'},
+                    },
+                },
+            ],
+            'links': {},
+        }
+
+        def fake_get_json(url, timeout=10):
+            if '/mappings?' in url:
+                return mapping_payload
+            return episodes_payload
+
+        with patch.object(kitsu, '_get_json', side_effect=fake_get_json):
+            titles, covers = kitsu.get_episode_metadata(anilist_id=154587, mal_id=52991)
+
+        self.assertEqual(titles, {2: "It Didn't Have to Be Magic"})
+        self.assertEqual(covers, {1: 'https://media.kitsu.app/ep1.jpg', 2: 'https://media.kitsu.app/ep2.jpg'})
+
+    def test_episode_metadata_merges_jikan_and_kitsu_with_cache_and_fallback(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            with patch.object(
+                episode_titles,
+                '_fetch_jikan_metadata',
+                return_value=({1: 'Jikan Ep 1'}, {1: 'https://cdn.myanimelist.net/ep1.jpg'}, {1: '2023-09-29'}),
+            ), patch.object(
+                kitsu,
+                'get_episode_metadata_full',
+                return_value=(
+                    {1: 'Kitsu Ep 1', 2: 'Kitsu Ep 2'},
+                    {1: 'https://media.kitsu.app/ep1.jpg', 2: 'https://media.kitsu.app/ep2.jpg'},
+                    {2: '2023-10-06'},
+                ),
+            ):
+                titles, covers = episode_titles.get_episode_metadata(mal_id=52991, anilist_id=154587)
+
+            # Jikan title takes priority while Kitsu fills missing episode 2; Kitsu covers take priority
+            self.assertEqual(titles, {1: 'Jikan Ep 1', 2: 'Kitsu Ep 2'})
+            self.assertEqual(covers, {1: 'https://media.kitsu.app/ep1.jpg', 2: 'https://media.kitsu.app/ep2.jpg'})
+            self.assertEqual(
+                episode_titles.get_cached_airdates(mal_id=52991, anilist_id=154587),
+                {1: '2023-09-29', 2: '2023-10-06'},
+            )
+
+            # Second call hits fresh local metadata cache without touching network
+            with patch.object(episode_titles, '_fetch_jikan_metadata', side_effect=AssertionError('should use cache')), \
+                    patch.object(kitsu, 'get_episode_metadata_full', side_effect=AssertionError('should use cache')):
+                cached_titles, cached_covers = episode_titles.get_episode_metadata(mal_id=52991, anilist_id=154587)
+            self.assertEqual(cached_titles, {1: 'Jikan Ep 1', 2: 'Kitsu Ep 2'})
+            self.assertEqual(cached_covers, {1: 'https://media.kitsu.app/ep1.jpg', 2: 'https://media.kitsu.app/ep2.jpg'})
+
+            # If Jikan fails completely, Kitsu still provides titles and covers
+            with patch.object(episode_titles, '_fetch_jikan_metadata', side_effect=RuntimeError('jikan down')), \
+                    patch.object(kitsu, 'get_episode_metadata_full', return_value=({1: 'Kitsu Only'}, {1: 'https://media.kitsu.app/only.jpg'}, {})):
+                t2, c2 = episode_titles.get_episode_metadata(mal_id=99999, anilist_id=88888)
+            self.assertEqual(t2, {1: 'Kitsu Only'})
+            self.assertEqual(c2, {1: 'https://media.kitsu.app/only.jpg'})
+
+    def test_anilist_streaming_episodes_and_progressive_update(self):
+        media = {
+            'streamingEpisodes': [
+                {'title': 'Episode 1 - A Tiny Happenstance', 'thumbnail': 'https://img.example/1.jpg'},
+                {'title': '2 - You Wear More Than One Face', 'thumbnail': 'https://img.example/2.jpg'},
+            ],
+        }
+        seed_t, seed_c = anilist.streaming_episodes_metadata(media)
+        self.assertEqual(seed_t, {1: 'A Tiny Happenstance', 2: 'You Wear More Than One Face'})
+        self.assertEqual(seed_c, {1: 'https://img.example/1.jpg', 2: 'https://img.example/2.jpg'})
+
+        updates = []
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            with patch.object(episode_titles, '_fetch_jikan_metadata', return_value=({}, {}, {})), \
+                    patch.object(kitsu, 'get_episode_metadata_full', return_value=({3: 'Kitsu Ep 3'}, {3: 'https://media.kitsu.app/3.jpg'}, {3: '2026-01-03'})):
+                t, c = episode_titles.get_episode_metadata(
+                    mal_id=42897,
+                    anilist_id=124080,
+                    seed_titles=seed_t,
+                    seed_covers=seed_c,
+                    on_update=lambda ut, uc: updates.append((ut, uc)),
+                )
+        self.assertEqual(len(updates), 1)
+        self.assertEqual(t, {1: 'A Tiny Happenstance', 2: 'You Wear More Than One Face', 3: 'Kitsu Ep 3'})
+        self.assertEqual(c, {1: 'https://img.example/1.jpg', 2: 'https://img.example/2.jpg', 3: 'https://media.kitsu.app/3.jpg'})
 
 
 if __name__ == '__main__':

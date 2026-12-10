@@ -19,6 +19,71 @@ Adw.ActionRow row {
     ]
   }
 
+  [prefix]
+  Gtk.Overlay cover_frame {
+    width-request: 136;
+    height-request: 76;
+    valign: center;
+    overflow: hidden;
+    visible: false;
+
+    styles [
+      "card",
+      "episode-cover-frame",
+    ]
+
+    child: Gtk.Image {
+      icon-name: "image-x-generic-symbolic";
+
+      styles [
+        "dimmed",
+      ]
+    };
+
+    [overlay]
+    Gtk.Picture cover_picture {
+      width-request: 136;
+      height-request: 76;
+      content-fit: cover;
+      can-shrink: true;
+      visible: false;
+    }
+
+    [overlay]
+    Gtk.Box cover_watched_bar {
+      height-request: 3;
+      valign: end;
+      halign: fill;
+      visible: false;
+
+      styles [
+        "episode-cover-watched-bar",
+      ]
+    }
+
+    [overlay]
+    Gtk.Box cover_watched_badge {
+      halign: end;
+      valign: start;
+      margin-top: 6;
+      margin-end: 6;
+      visible: false;
+
+      styles [
+        "episode-cover-watched-badge",
+      ]
+
+      Gtk.Image {
+        icon-name: "emblem-ok-symbolic";
+        pixel-size: 13;
+        halign: center;
+        valign: center;
+        hexpand: true;
+        vexpand: true;
+      }
+    }
+  }
+
   [suffix]
   Gtk.Image watched_badge {
     icon-name: "emblem-ok-symbolic";

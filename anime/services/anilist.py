@@ -1,6 +1,7 @@
 """Public AniList GraphQL catalogue client."""
 
 import json
+import re
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -21,6 +22,7 @@ _MEDIA_FIELDS = '''
   description(asHtml: false)
   genres
   siteUrl
+  streamingEpisodes { title thumbnail }
 '''
 
 _TRENDING_QUERY = f'''
@@ -139,3 +141,26 @@ def episode_count(media):
     airing = media.get('nextAiringEpisode') or {}
     upcoming = airing.get('episode')
     return max(int(upcoming) - 1, 0) if upcoming else 0
+
+
+def streaming_episodes_metadata(media):
+    """Return ({episode_number: title}, {episode_number: thumbnail_url}) from AniList streamingEpisodes."""
+    titles = {}
+    covers = {}
+    for item in (media or {}).get('streamingEpisodes') or []:
+        raw_title = str(item.get('title') or '').strip()
+        match = re.match(r'^(?:episode|ep\.?)\s*0*(\d+)\s*(?:[-:–—]\s*(.*))?$', raw_title, re.IGNORECASE)
+        if not match:
+            match = re.match(r'^0*(\d+)\s*[.:–—-]\s*(.*)$', raw_title)
+        if not match:
+            continue
+        number = int(match.group(1))
+        if number < 1:
+            continue
+        ep_title = (match.group(2) or '').strip()
+        if ep_title and number not in titles:
+            titles[number] = ep_title
+        thumb = str(item.get('thumbnail') or '').strip()
+        if thumb.startswith(('http://', 'https://')) and number not in covers:
+            covers[number] = thumb
+    return titles, covers
