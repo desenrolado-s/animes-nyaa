@@ -600,4 +600,149 @@ class DetailLayoutTests(unittest.TestCase):
             ]
             self.assertEqual(len(controllers), 1)
 
+    def test_finish_batch_episodes_sorts_by_parsed_episode_number(self):
+        files = [
+            {'name': '[Judas] Horimiya - S01E13.mkv', 'size': '350 MB', 'index': 0},
+            {'name': '[Judas] Horimiya - S01E02.mkv', 'size': '258 MB', 'index': 1},
+            {'name': '[Judas] Horimiya - NCOP.mkv', 'size': '40 MB', 'index': 2},
+            {'name': '[Judas] Horimiya - S01E01.mkv', 'size': '270 MB', 'index': 3},
+        ]
+        self.app.finish_batch_episodes(files, None, {'title': 'Horimiya Batch'})
+        self.assertEqual(
+            [(num, file['index']) for num, _name, file in self.app.batch_episode_files],
+            [(1, 3), (2, 1), (13, 0), (3, 2)],
+        )
+        self.assertEqual(
+            self.app.batch_episodes_above(self.app.batch_episode_files[2][2]),
+            [1, 2],
+        )
+
+    def test_multi_season_batch_sorts_by_season_and_scopes_mal_sync(self):
+        from anime.storage import history, watch_progress
+        from anime.ui import results_ui
+
+        files = [
+            {'name': '[Trix] Shingeki no Kyojin - AV1/Season 1/[Trix] Shingeki no Kyojin S01E02 (02).mkv', 'size': '331 MB', 'index': 0},
+            {'name': '[Trix] Shingeki no Kyojin - AV1/Season 4/[Trix] Shingeki no Kyojin S04E01 (60).mkv', 'size': '253 MB', 'index': 1},
+            {'name': '[Trix] Shingeki no Kyojin - AV1/Season 2/[Trix] Shingeki no Kyojin S02E01 (26).mkv', 'size': '418 MB', 'index': 2},
+            {'name': '[Trix] Shingeki no Kyojin - AV1/OVAs/[Trix] Shingeki no Kyojin OVA 01.mkv', 'size': '150 MB', 'index': 3},
+            {'name': '[Trix] Shingeki no Kyojin - AV1/Season 1/[Trix] Shingeki no Kyojin S01E01 (01).mkv', 'size': '339 MB', 'index': 4},
+            {'name': '[Trix] Shingeki no Kyojin - AV1/Season 3/[Trix] Shingeki no Kyojin S03E01 (38).mkv', 'size': '212 MB', 'index': 5},
+        ]
+        batch_item = {'title': '[Trix] Shingeki no Kyojin (Complete Series + OVAs)', 'magnet': 'magnet:?xt=urn:btih:aot'}
+        proc = type('Proc', (), {'pid': 12345, 'stdout': None, 'returncode': 0, 'wait': lambda self: 0})()
+
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)), \
+                patch.object(results_ui.shutil, 'which', side_effect=lambda name: '/usr/bin/mpv' if name == 'mpv' else None), \
+                patch.object(results_ui.torrent, 'find_streamer_executable', return_value='/usr/bin/anime-stream'), \
+                patch.object(results_ui.subprocess, 'Popen', return_value=proc), \
+                patch.object(self.app, 'queue_mal_sync') as mal_queue_mock:
+            self.app.current_anime = {
+                'id': 16498,
+                'title': {'english': 'Attack on Titan', 'romaji': 'Shingeki no Kyojin'},
+                'episodes': 25,
+            }
+            self.app.current_episode_titles = {1: 'To You, in 2,000 Years'}
+            self.app.selected_batch = batch_item
+            self.app.finish_batch_episodes(files, None, batch_item)
+
+            self.assertEqual(
+                [file['index'] for _num, _name, file in self.app.batch_episode_files],
+                [4, 0, 2, 5, 1, 3],
+            )
+            self.assertTrue(self.app.batch_has_multiple_seasons)
+            self.assertEqual(self.app.batch_target_season, 1)
+            self.assertEqual(list(self.app.batch_watched_badges.keys()), [1, 2])
+            self.assertEqual(len(self.app.batch_watched_badges[1]), 1)
+
+            self.app.finish_episode_titles(16498, {1: 'To You, in 2,000 Years'})
+            self.assertIn('To You, in 2,000 Years', self.app.batch_episode_rows[0][2].get_title())
+            self.assertNotIn('To You, in 2,000 Years', self.app.batch_episode_rows[2][2].get_title())
+
+            # Playing Season 2 episode while viewing Season 1 must not sync Season 1 MAL/progress
+            self.app.play_batch_episode(self.app.batch_episode_files[2][2])
+            self.assertEqual(watch_progress.watched_episodes(16498), set())
+            mal_queue_mock.assert_not_called()
+            self.assertNotIn('episode_number', history.load()[0])
+
+            # Playing Season 1 episode syncs Season 1 progress & MAL
+            self.app.play_batch_episode(self.app.batch_episode_files[1][2])
+            self.assertEqual(watch_progress.watched_episodes(16498), {2})
+            mal_queue_mock.assert_called_once()
+            self.assertEqual(mal_queue_mock.call_args.kwargs['push_through'], 2)
+            self.assertTrue(self.app.batch_watched_badges[2][0].get_visible())
+
+            # Switching to Season 2 entry targets Season 2 for MAL sync
+            mal_queue_mock.reset_mock()
+            self.app.current_anime = {
+                'id': 20958,
+                'title': {'english': 'Attack on Titan Season 2', 'romaji': 'Shingeki no Kyojin 2'},
+                'episodes': 12,
+            }
+            self.app.finish_batch_episodes(files, None, batch_item)
+            self.assertEqual(self.app.batch_target_season, 2)
+            self.app.play_batch_episode(self.app.batch_episode_files[2][2])
+            self.assertEqual(watch_progress.watched_episodes(20958), {1})
+            mal_queue_mock.assert_called_once()
+            self.assertEqual(mal_queue_mock.call_args.kwargs['push_through'], 1)
+
+    def test_continuous_seasons_and_multi_arc_batches(self):
+        from anime.storage import watch_progress
+        from anime.ui import results_ui
+
+        self.app.current_anime = {
+            'id': 21,
+            'title': {'english': 'ONE PIECE', 'romaji': 'ONE PIECE'},
+            'episodes': 1180,
+        }
+        self.app.active_query = 'ONE PIECE'
+        ep_queries = self.app.default_query_sets('episode', 1)
+        self.assertTrue(any(q.endswith(' S01E01') for q in ep_queries[0]))
+
+        one_piece_files = [
+            {'name': '[Anime Time] One Piece (0001-1071)/Season 01/[Anime Time] One Piece - 0001.mkv', 'size': '200 MB', 'index': 0},
+            {'name': '[Anime Time] One Piece (0001-1071)/Season 02/[Anime Time] One Piece - 0063.mkv', 'size': '210 MB', 'index': 1},
+        ]
+        batch_item = {'title': 'One Piece Batch', 'magnet': 'magnet:?xt=urn:btih:op'}
+        proc = type('Proc', (), {'pid': 12345, 'stdout': None, 'returncode': 0, 'wait': lambda self: 0})()
+
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)), \
+                patch.object(results_ui.shutil, 'which', side_effect=lambda name: '/usr/bin/mpv' if name == 'mpv' else None), \
+                patch.object(results_ui.torrent, 'find_streamer_executable', return_value='/usr/bin/anime-stream'), \
+                patch.object(results_ui.subprocess, 'Popen', return_value=proc), \
+                patch.object(self.app, 'queue_mal_sync') as mal_queue_mock:
+            self.app.selected_batch = batch_item
+            self.app.finish_batch_episodes(one_piece_files, None, batch_item)
+            self.assertFalse(self.app.batch_has_multiple_seasons)
+            self.app.play_batch_episode(self.app.batch_episode_files[1][2])
+            self.assertEqual(watch_progress.watched_episodes(21), {63})
+            mal_queue_mock.assert_called_once()
+            self.assertEqual(mal_queue_mock.call_args.kwargs['push_through'], 63)
+
+            # Multi-arc batch without Sxx tags scopes progress by matching arc folder
+            mal_queue_mock.reset_mock()
+            demon_slayer_files = [
+                {'name': 'Kimetsu no Yaiba/Kimetsu no Yaiba Yuukaku-hen/[DB]Kimetsu_-_01_(x265).mkv', 'size': '300 MB', 'index': 0},
+                {'name': 'Kimetsu no Yaiba/Kimetsu no Yaiba Hashira Geiko-hen/[DB]Kimetsu_-_01_(x265).mkv', 'size': '300 MB', 'index': 1},
+            ]
+            self.app.current_anime = {
+                'id': 166240,
+                'title': {
+                    'english': 'Demon Slayer: Kimetsu no Yaiba Hashira Training Arc',
+                    'romaji': 'Kimetsu no Yaiba: Hashira Geiko-hen',
+                },
+                'episodes': 8,
+            }
+            self.app.finish_batch_episodes(demon_slayer_files, None, batch_item)
+            self.assertTrue(self.app.batch_has_multiple_arcs)
+            self.assertEqual(self.app.batch_target_arc, 'Kimetsu no Yaiba Hashira Geiko-hen')
+            self.app.play_batch_episode(self.app.batch_episode_files[0][2])  # Yuukaku-hen
+            self.assertEqual(watch_progress.watched_episodes(166240), set())
+            mal_queue_mock.assert_not_called()
+            self.app.play_batch_episode(self.app.batch_episode_files[1][2])  # Hashira Geiko-hen
+            self.assertEqual(watch_progress.watched_episodes(166240), {1})
+            mal_queue_mock.assert_called_once()
+
 

@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from typing import NamedTuple
 from urllib.request import Request, urlopen
 
 VIDEO_EXTENSIONS = {
@@ -159,18 +160,129 @@ def list_video_files(magnet, timeout=120, torrent_url=None):
     return files
 
 
-def episode_number(filename):
-    season = re.search(r'\bS\d{1,2}[ ._-]*E(?:P)?0*(\d{1,3})(?!\d)', filename, re.IGNORECASE)
+class EpisodeInfo(NamedTuple):
+    season: int | None
+    episode: int | None
+    is_extra: bool
+
+
+_SEASON_EPISODE_RE = re.compile(
+    r'\bS0*(\d{1,2})[ ._-]*E(?:P)?0*(\d{1,4})(?!\d)',
+    re.IGNORECASE,
+)
+_FOLDER_SEASON_PATTERNS = (
+    re.compile(r'(?:^|[^a-zA-Z0-9])(?:season|temporada|series)[ ._-]*0*(\d{1,2})(?!\d)', re.IGNORECASE),
+    re.compile(r'(?:^|[^a-zA-Z0-9])0*(\d{1,2})(?:st|nd|rd|th)[ ._-]*season(?=$|[^a-zA-Z0-9])', re.IGNORECASE),
+    re.compile(r'(?:^|[^a-zA-Z0-9])S0*(\d{1,2})(?=$|[^a-zA-Z0-9])', re.IGNORECASE),
+)
+_PACK_ROOT_RE = re.compile(
+    r'\+|batch|complete|series|\bseasons?\s*\d+\s*[-~–+]|0*\d{1,4}\s*[-~–]\s*0*\d{2,4}',
+    re.IGNORECASE,
+)
+_EXTRA_FOLDER_RE = re.compile(
+    r'(?:^|[^a-zA-Z0-9])(?:'
+    r'OVAs?|OADs?|Specials?|Extras?|Movies?|Films?|Openings?|Endings?|'
+    r'NCOP\d*|NCED\d*|NC|4-?Koma|Trailers?|Menus?|Previews?|PV\d*|CM\d*|Bonus|Outtakes?'
+    r')(?=$|[^a-zA-Z0-9])',
+    re.IGNORECASE,
+)
+_EXTRA_NAME_RE = re.compile(
+    r'(?:^|[^a-zA-Z0-9])(?:'
+    r'OVAs?|OADs?|Specials|Extras|Extra\s*\d+|Special\s*\d+|S0*\d{1,2}SP\d+|SP\d*|'
+    r'NCOP\d*|NCED\d*|(?:OP|ED)\s*\d+|The\s+Movie|Movie(?:\s*\d+)?|'
+    r'4-?Koma|Trailers?|Menus?|Previews?|PV\d*|CM\d*'
+    r')(?=$|[^a-zA-Z0-9])',
+    re.IGNORECASE,
+)
+_TECH_NOISE_RE = re.compile(
+    r'\[[0-9A-Fa-f]{8}\]'
+    r'|\b(?:x|h\.?)26[45]\b'
+    r'|\b(?:av1|hevc(?:-\d+b(?:it)?)?|avc|flac|opus|ac3|eac3|mp4|mkv)\b'
+    r'|\b(?:aac|ddp?|dts)\s*\d+(?:\.\d+)?\b'
+    r'|\b\d{1,2}bit\b'
+    r'|\b\d{3,4}[pi]\b'
+    r'|\b\d\.\d\b'
+    r'|\b4-?koma\b',
+    re.IGNORECASE,
+)
+_HALF_EPISODE_RE = re.compile(r'(?<!\d)0*(\d{1,4})[._]5(?=$|[\s._\[(])')
+
+
+def _season_from_parts(parts):
+    for part in reversed(parts):
+        for pattern in _FOLDER_SEASON_PATTERNS:
+            match = pattern.search(part)
+            if match:
+                return int(match.group(1))
+    return None
+
+
+def _is_extra_folder(parents):
+    if not parents:
+        return False
+    check_parts = parents[1:] if len(parents) >= 2 else parents
+    for part in check_parts:
+        if len(parents) == 1 and _PACK_ROOT_RE.search(part):
+            continue
+        if _EXTRA_FOLDER_RE.search(part):
+            return True
+    return False
+
+
+def _extract_episode_from_name(name, allow_bare=True):
+    season = _SEASON_EPISODE_RE.search(name)
     if season:
-        return int(season.group(1))
+        return int(season.group(2))
     explicit = re.search(
-        r'\b(?:EP(?:IS[ÓO]DIO|ISODE)?|CAP(?:[IÍ]TULO)?|CHAPTER)[ ._-]*0*(\d{1,3})(?!\d)',
-        filename, re.IGNORECASE,
+        r'\b(?:EP(?:IS[ÓO]DIO|ISODE)?|CAP(?:[IÍ]TULO)?|CHAPTER|OVA|OAD|SPECIAL|EXTRA|S0*\d{1,2}SP|SP|OP|ED)[ ._-]*0*(\d{1,4})(?!\d)',
+        name, re.IGNORECASE,
     )
     if explicit:
         return int(explicit.group(1))
-    after_separator = re.search(r'[-~–]\s*0*(\d{1,3})(?=\s|[._\[(]|$)', filename)
+    after_separator = re.search(
+        r'[-~–][\s._]*0*(\d{1,4})(?:v\d+)?(?=\s|[._\[(]|$)', name, re.IGNORECASE,
+    )
     if after_separator:
         return int(after_separator.group(1))
-    candidates = re.findall(r'(?<!\d)0*(\d{1,3})(?!\d)', filename)
+    if not allow_bare:
+        return None
+    cleaned = _TECH_NOISE_RE.sub(' ', name)
+    candidates = re.findall(r'(?<!\d)0*(\d{1,4})(?!\d)', cleaned)
     return int(candidates[-1]) if candidates else None
+
+
+def parse_episode_info(filename):
+    """Extract season, episode number, and extra/OVA flag from a batch file path."""
+    normalized = str(filename).replace('\\', '/')
+    parts = [part for part in normalized.split('/') if part]
+    basename = parts[-1] if parts else normalized
+    parents = parts[:-1]
+    stem, ext = os.path.splitext(basename)
+    name = stem if ext.lower() in VIDEO_EXTENSIONS else basename
+
+    season_match = _SEASON_EPISODE_RE.search(name)
+    half_match = _HALF_EPISODE_RE.search(name)
+    is_extra = _is_extra_folder(parents) or bool(half_match) or (
+        bool(_EXTRA_NAME_RE.search(name)) and not season_match
+    )
+    if season_match:
+        season = int(season_match.group(1))
+        episode = int(season_match.group(2))
+        return EpisodeInfo(season=season, episode=episode, is_extra=is_extra)
+
+    season = _season_from_parts(parents) or _season_from_parts([name])
+    if half_match:
+        return EpisodeInfo(season=season, episode=int(half_match.group(1)), is_extra=True)
+    episode = _extract_episode_from_name(name, allow_bare=not is_extra)
+    if episode is None and parents and not is_extra:
+        fallback_parts = parents[1:] if len(parents) >= 2 else (
+            [] if _PACK_ROOT_RE.search(parents[0]) else parents
+        )
+        if fallback_parts:
+            episode = _extract_episode_from_name('/'.join(fallback_parts))
+    return EpisodeInfo(season=season, episode=episode, is_extra=is_extra)
+
+
+def episode_number(filename):
+    """Extract the episode number from a file name, ignoring batch folder ranges when possible."""
+    return parse_episode_info(filename).episode
