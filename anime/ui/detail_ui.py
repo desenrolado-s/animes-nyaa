@@ -76,11 +76,13 @@ class DetailUI:
 
         episode_count: int
         current_episode_titles: dict[int, str]
+        current_episode_covers: dict[int, str]
         episode_filter_query: str
         episode_filtered_numbers: Sequence[int]
         episode_rendered_count: int
         episode_rows: list[tuple[int, Adw.ActionRow]]
         episode_watched_badges: dict[int, Gtk.Image]
+        episode_cover_widgets: dict[int, tuple[Gtk.Widget, Gtk.Picture]]
         watched_episodes: set[int]
         _scroll_loader_pending: set[int]
         _updating_batch_query: bool
@@ -177,10 +179,12 @@ class DetailUI:
 
         self.episode_count = 0
         self.current_episode_titles = {}
+        self.current_episode_covers = {}
         self.episode_filter_query = ''
         self.episode_filtered_numbers = []
         self.episode_rendered_count = 0
         self.episode_rows = []
+        self.episode_cover_widgets = {}
         self.batch_episode_files = []
         self.batch_episode_meta = {}
         self.batch_episode_arcs = {}
@@ -198,6 +202,7 @@ class DetailUI:
         self.current_anime = dict(media)
         self.current_anime['display_title'] = anilist.display_title(media)
         self.current_episode_titles = {}
+        self.current_episode_covers = {}
         self.update_my_list_button()
         self.query.set_text(self.current_anime['display_title'])
         self.overview_title.set_text(self.current_anime['display_title'])
@@ -235,6 +240,7 @@ class DetailUI:
     def fetch_episode_titles(self: AnimeAppProtocol, media):
         media_id = media.get('id')
         mal_id = media.get('idMal')
+        media_titles = media.get('title')
 
         def worker():
             resolved_mal_id = mal_id
@@ -243,28 +249,41 @@ class DetailUI:
                     resolved_mal_id = anilist.mal_id(media_id)
                 except Exception:
                     resolved_mal_id = None
-            titles = episode_titles.get_episode_titles(resolved_mal_id) if resolved_mal_id else {}
-            GLib.idle_add(self.finish_episode_titles, media_id, titles, resolved_mal_id)
+            titles, covers = episode_titles.get_episode_metadata(
+                mal_id=resolved_mal_id,
+                anilist_id=media_id,
+                titles=media_titles,
+            )
+            GLib.idle_add(self.finish_episode_titles, media_id, titles, resolved_mal_id, covers)
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def finish_episode_titles(self: AnimeAppProtocol, media_id, titles, mal_id=None):
+    def finish_episode_titles(self: AnimeAppProtocol, media_id, titles, mal_id=None, covers=None):
         if not self.current_anime or self.current_anime.get('id') != media_id:
             return False
         if mal_id and not self.current_anime.get('idMal'):
             self.current_anime['idMal'] = mal_id
             library.update_anime_metadata(self.current_anime)
-        self.current_episode_titles = titles
+        self.current_episode_titles = titles or {}
+        self.current_episode_covers = covers or {}
+        cover_widgets = getattr(self, 'episode_cover_widgets', {})
         for number, row in self.episode_rows:
-            title = titles.get(number)
+            title = self.current_episode_titles.get(number)
             if title:
                 row.set_subtitle(title)
+            if id(row) in cover_widgets:
+                frame, picture = cover_widgets[id(row)]
+                self._load_episode_cover(frame, picture, number)
+        batch_covers = getattr(self, 'batch_episode_cover_widgets', {})
         for number, _filename, row, file in getattr(self, 'batch_episode_rows', []):
             if self._batch_file_tracks_progress(file):
                 row.set_title(self._batch_episode_row_title(number, file))
+                if id(row) in batch_covers:
+                    frame, picture = batch_covers[id(row)]
+                    self._load_episode_cover(frame, picture, number)
         if getattr(self, 'episode_filter_query', ''):
             self.filter_episodes()
-        if getattr(self, 'active_episode', None) in titles:
+        if getattr(self, 'active_episode', None) in self.current_episode_titles:
             self.results_heading.set_text(self.episode_row_title(self.active_episode))
         return False
 
@@ -322,6 +341,7 @@ class DetailUI:
         self.episode_scroll.get_vadjustment().set_value(0)
         self.episode_rows = []
         self.episode_watched_badges = {}
+        self.episode_cover_widgets = {}
         self.episode_count = count
         self.watched_episodes = watch_progress.watched_episodes(
             (self.current_anime or {}).get('id')
@@ -382,6 +402,12 @@ class DetailUI:
             row.set_subtitle(title if title else tr('Pesquisar releases no Nyaa'))
             number_badge = builder.get_object('number_badge')
             number_badge.set_label(f'{number:02d}')
+            cover_frame = builder.get_object('cover_frame')
+            cover_picture = builder.get_object('cover_picture')
+            if not hasattr(self, 'episode_cover_widgets'):
+                self.episode_cover_widgets = {}
+            self.episode_cover_widgets[id(row)] = (cover_frame, cover_picture)
+            self._load_episode_cover(cover_frame, cover_picture, number)
             search_button = builder.get_object('search_button')
             search_button.set_tooltip_text(tr(f'Pesquisar episódio {number:02d}'))
             search_button.connect(
@@ -474,6 +500,7 @@ class DetailUI:
         self.episode_scroll.get_vadjustment().set_value(0)
         self.episode_rows = []
         self.episode_watched_badges = {}
+        self.episode_cover_widgets = {}
         self.episode_rendered_count = 0
         self.load_more_episodes()
 

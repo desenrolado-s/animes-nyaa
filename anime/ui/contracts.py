@@ -109,11 +109,13 @@ class AnimeAppProtocol(Protocol):
 
     episode_count: int
     current_episode_titles: dict[int, str]
+    current_episode_covers: dict[int, str]
     episode_filter_query: str
     episode_filtered_numbers: Sequence[int]
     episode_rendered_count: int
     episode_rows: list[tuple[int, Adw.ActionRow]]
     episode_watched_badges: dict[int, Gtk.Image]
+    episode_cover_widgets: dict[int, tuple[Gtk.Widget, Gtk.Picture]]
     watched_episodes: set[int]
     _scroll_loader_pending: set[int]
     _updating_batch_query: bool
@@ -151,6 +153,7 @@ class AnimeAppProtocol(Protocol):
     selected_batch: dict[str, Any] | None
     batch_load_request: int
     batch_watched_badges: dict[int, list[Gtk.Image]]
+    batch_episode_cover_widgets: dict[int, tuple[Gtk.Widget, Gtk.Picture]]
 
     # HistoryUI widgets
     history_count: Gtk.Label
@@ -182,6 +185,21 @@ class AnimeAppProtocol(Protocol):
     def clear_list(widget: Any) -> None: ...
     @staticmethod
     def _install_smooth_scroll(scrolled: Gtk.ScrolledWindow) -> None: ...
+    @staticmethod
+    def cached_episode_cover(cache_key: Any, number: int, url: str) -> Path: ...
+    def _load_episode_cover(
+        self,
+        cover_frame: Gtk.Widget,
+        cover_picture: Gtk.Picture,
+        number: int,
+    ) -> None: ...
+    def _set_episode_cover(
+        self,
+        cover_frame: Gtk.Widget,
+        cover_picture: Gtk.Picture,
+        future: Future[Path],
+        media_id: Any,
+    ) -> bool: ...
 
     # AnimeApp playback status methods
     def show_playback_status(
@@ -234,6 +252,7 @@ class AnimeAppProtocol(Protocol):
         media_id: Any,
         titles: dict[int, str],
         mal_id: int | None = None,
+        covers: dict[int, str] | None = None,
     ) -> bool: ...
     def episode_row_title(self, number: int) -> str: ...
     @staticmethod

@@ -22,6 +22,36 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         </style>
       </object>
     </child>
+    <child type="prefix">
+      <object class="GtkOverlay" id="cover_frame">
+        <property name="width-request">88</property>
+        <property name="height-request">50</property>
+        <property name="valign">3</property>
+        <property name="overflow">1</property>
+        <property name="visible">false</property>
+        <style>
+          <class name="card"/>
+          <class name="episode-cover-frame"/>
+        </style>
+        <property name="child">
+          <object class="GtkImage">
+            <property name="icon-name">image-x-generic-symbolic</property>
+            <style>
+              <class name="dimmed"/>
+            </style>
+          </object>
+        </property>
+        <child type="overlay">
+          <object class="GtkPicture" id="cover_picture">
+            <property name="width-request">88</property>
+            <property name="height-request">50</property>
+            <property name="content-fit">2</property>
+            <property name="can-shrink">true</property>
+            <property name="visible">false</property>
+          </object>
+        </child>
+      </object>
+    </child>
     <child type="suffix">
       <object class="GtkImage" id="watched_badge">
         <property name="icon-name">emblem-ok-symbolic</property>

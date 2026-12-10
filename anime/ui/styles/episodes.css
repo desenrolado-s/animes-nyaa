@@ -12,6 +12,12 @@
 
 .episode-number-badge {}
 
+.episode-cover-frame {
+  margin-top: 4px;
+  margin-bottom: 4px;
+  border-radius: 6px;
+}
+
 .episode-watched-badge {
   margin-right: 5px;
 }

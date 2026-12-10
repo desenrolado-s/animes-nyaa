@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.request import Request, urlopen
 
 import gi
 gi.require_version('Adw', '1')
@@ -100,3 +102,47 @@ class CommonUI:
 
         controller.connect('scroll', on_scroll)
         scrolled.add_controller(controller)
+
+    @staticmethod
+    def cached_episode_cover(cache_key, number, url):
+        cache = Path.home() / '.cache' / 'anime-nyaa' / 'episode-covers' / str(cache_key)
+        cache.mkdir(parents=True, exist_ok=True)
+        path = cache / f'{int(number)}.img'
+        if not path.is_file():
+            request = Request(url, headers={'User-Agent': 'AnimeNyaa/1.0'})
+            with urlopen(request, timeout=15) as response:
+                data = response.read(3_000_000)
+            temporary = path.with_suffix('.tmp')
+            temporary.write_bytes(data)
+            temporary.replace(path)
+        return path
+
+    def _load_episode_cover(self: AnimeAppProtocol, cover_frame, cover_picture, number):
+        covers = getattr(self, 'current_episode_covers', None) or {}
+        url = covers.get(number)
+        if not url or not self.current_anime:
+            cover_frame.set_visible(False)
+            cover_picture.set_visible(False)
+            return
+        media_id = self.current_anime.get('id')
+        mal_id = self.current_anime.get('idMal')
+        cache_key = f'mal-{mal_id}' if mal_id else f'al-{media_id}'
+        cover_frame.set_visible(True)
+        future = IMAGE_POOL.submit(self.cached_episode_cover, cache_key, number, url)
+        future.add_done_callback(
+            lambda result, frame=cover_frame, pic=cover_picture, aid=media_id: GLib.idle_add(
+                self._set_episode_cover, frame, pic, result, aid,
+            )
+        )
+
+    def _set_episode_cover(self: AnimeAppProtocol, cover_frame, cover_picture, future, media_id):
+        if not cover_picture.get_parent() or not self.current_anime or self.current_anime.get('id') != media_id:
+            return False
+        try:
+            texture = Gdk.Texture.new_from_filename(str(future.result()))
+            cover_picture.set_paintable(texture)
+            cover_picture.set_visible(True)
+        except Exception:
+            cover_picture.set_visible(False)
+            cover_frame.set_visible(False)
+        return False

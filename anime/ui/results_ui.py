@@ -59,6 +59,7 @@ class ResultsUI:
         batch_has_multiple_arcs: bool
         batch_target_arc: str | None
         batch_watched_badges: dict[int, list[Gtk.Image]]
+        batch_episode_cover_widgets: dict[int, tuple[Gtk.Widget, Gtk.Picture]]
 
     def build_results_page(self: AnimeAppProtocol):
         builder = load_ui('results_page')
@@ -434,6 +435,7 @@ class ResultsUI:
         self.clear_list(self.batch_episode_list)
         self.batch_episode_rows = []
         self.batch_watched_badges = {}
+        self.batch_episode_cover_widgets = {}
         self.batch_episode_meta = {}
         self.batch_episode_arcs = {}
         self.batch_has_multiple_seasons = False
@@ -508,6 +510,7 @@ class ResultsUI:
         self.batch_episode_scroll.get_vadjustment().set_value(0)
         self.batch_episode_rows = []
         self.batch_watched_badges = {}
+        self.batch_episode_cover_widgets = {}
         self.batch_files_rendered = 0
         self.batch_episode_count.set_text(tr(f'{len(self.batch_filtered_files)} episódios'))
         self.load_more_batch_episodes()
@@ -643,6 +646,13 @@ class ResultsUI:
             else:
                 badge_label = f'{number:02d}'
             number_badge.set_label(badge_label)
+            cover_frame = builder.get_object('cover_frame')
+            cover_picture = builder.get_object('cover_picture')
+            if not hasattr(self, 'batch_episode_cover_widgets'):
+                self.batch_episode_cover_widgets = {}
+            if tracks_progress:
+                self.batch_episode_cover_widgets[id(row)] = (cover_frame, cover_picture)
+                self._load_episode_cover(cover_frame, cover_picture, number)
             play_button = builder.get_object('play_button')
             play_button.set_tooltip_text(tr(f'Assistir episódio {number:02d}'))
             play_button.connect('clicked', lambda *_args, selected=file: self.play_batch_episode(selected))

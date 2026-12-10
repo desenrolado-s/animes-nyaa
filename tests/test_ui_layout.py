@@ -745,4 +745,66 @@ class DetailLayoutTests(unittest.TestCase):
             self.assertEqual(watch_progress.watched_episodes(166240), {1})
             mal_queue_mock.assert_called_once()
 
+    def test_episode_and_batch_covers_render_with_kitsu_jikan_metadata(self):
+        from gi.repository import GdkPixbuf
+        from anime.ui import common
+
+        pixbuf = GdkPixbuf.Pixbuf.new(GdkPixbuf.Colorspace.RGB, False, 8, 16, 9)
+        pixbuf.fill(0x336699FF)
+        _ok, png_bytes = pixbuf.save_to_bufferv('png', [], [])
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)):
+            self.app.current_anime = {
+                'id': 154587,
+                'idMal': 52991,
+                'title': {'english': "Frieren: Beyond Journey's End"},
+                'episodes': 2,
+            }
+            self.app.populate_episodes(2)
+            ep1_row = self.app.episode_rows[0][1]
+            ep2_row = self.app.episode_rows[1][1]
+            ep1_frame, ep1_pic = self.app.episode_cover_widgets[id(ep1_row)]
+            ep2_frame, ep2_pic = self.app.episode_cover_widgets[id(ep2_row)]
+            self.assertFalse(ep1_frame.get_visible())
+
+            files = [
+                {'name': 'Frieren/Season 1/Frieren S01E01.mkv', 'size': '500 MB', 'index': 0},
+                {'name': 'Frieren/Season 2/Frieren S02E01.mkv', 'size': '500 MB', 'index': 1},
+            ]
+            self.app.finish_batch_episodes(files, None, {'title': 'Frieren Complete'})
+            batch_s1_row = self.app.batch_episode_rows[0][2]
+            batch_s2_row = self.app.batch_episode_rows[1][2]
+            batch_s1_frame, batch_s1_pic = self.app.batch_episode_cover_widgets[id(batch_s1_row)]
+            self.assertNotIn(id(batch_s2_row), self.app.batch_episode_cover_widgets)
+
+            def fake_cached_cover(cache_key, number, url):
+                p = Path(home) / f'{cache_key}-{number}.png'
+                p.write_bytes(png_bytes)
+                return p
+
+            class ImmediatePool:
+                def submit(self, fn, *args):
+                    fut = concurrent.futures.Future()
+                    fut.set_result(fn(*args))
+                    return fut
+
+            import concurrent.futures
+            with patch.object(common, 'IMAGE_POOL', ImmediatePool()), \
+                    patch.object(self.app, 'cached_episode_cover', side_effect=fake_cached_cover), \
+                    patch.object(common.GLib, 'idle_add', side_effect=lambda fn, *a: fn(*a)):
+                self.app.finish_episode_titles(
+                    154587,
+                    {1: "The Journey's End"},
+                    mal_id=52991,
+                    covers={1: 'https://media.kitsu.app/ep1.png'},
+                )
+
+            self.assertEqual(ep1_row.get_subtitle(), "The Journey's End")
+            self.assertTrue(ep1_frame.get_visible())
+            self.assertTrue(ep1_pic.get_visible())
+            self.assertIsNotNone(ep1_pic.get_paintable())
+            self.assertFalse(ep2_frame.get_visible())
+            self.assertTrue(batch_s1_frame.get_visible())
+            self.assertTrue(batch_s1_pic.get_visible())
+
 
