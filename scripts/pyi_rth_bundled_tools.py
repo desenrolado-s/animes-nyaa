@@ -1,4 +1,4 @@
-"""Expose the bundled Node.js and WebTorrent CLI to the packaged app."""
+"""Expose bundled streaming tools (anime-stream, optional Node/WebTorrent) to the packaged app."""
 import os
 import sys
 
@@ -11,6 +11,7 @@ if bundle:
         os.environ['XDG_DATA_DIRS'] = os.pathsep.join((icon_data_dir, data_dirs))
 
     bundled_paths = (
+        os.path.join(bundle, 'bin'),
         os.path.join(bundle, 'node', 'bin'),
         os.path.join(bundle, 'webtorrent-cli', 'node_modules', '.bin'),
     )
