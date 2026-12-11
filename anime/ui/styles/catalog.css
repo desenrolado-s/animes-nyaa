@@ -10,7 +10,22 @@
 }
 
 .catalog-more-button {
+  min-width: 156px;
+  min-height: 24px;
+  padding: 10px 22px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
 
 .catalog-more-loading {
+  border-radius: 9999px;
+  min-height: 24px;
+  padding: 10px 20px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+}
+
+.catalog-more-spinner {
+}
+
+.catalog-more-loading-label {
+  font-size: 0.95em;
 }

@@ -42,40 +42,84 @@ Gtk.Box catalog_page {
     };
 
     [overlay]
-    Gtk.Button more_button {
-      label: _("Carregar mais");
-      width-request: 150;
+    Gtk.Revealer more_revealer {
+      transition-type: slide_up;
+      transition-duration: 220;
       halign: center;
       valign: end;
-      margin-bottom: 15;
-      visible: false;
+      margin-bottom: 8;
+      reveal-child: false;
+      can-target: false;
 
-      styles [
-        "suggested-action",
-        "catalog-more-button",
-      ]
-    }
+      child: Gtk.Stack more_stack {
+        transition-type: crossfade;
+        transition-duration: 200;
+        hhomogeneous: false;
+        vhomogeneous: false;
+        interpolate-size: true;
 
-    [overlay]
-    Gtk.Box more_loading {
-      halign: center;
-      valign: end;
-      margin-bottom: 15;
-      width-request: 48;
-      height-request: 48;
-      visible: false;
+        Gtk.StackPage {
+          name: "button";
 
-      styles [
-        "card",
-        "catalog-more-loading",
-      ]
+          child: Gtk.Button more_button {
+            label: _("Carregar mais");
+            halign: center;
+            valign: center;
+            margin-top: 8;
+            margin-bottom: 10;
+            margin-start: 16;
+            margin-end: 16;
 
-      Gtk.Spinner more_spinner {
-        width-request: 24;
-        height-request: 24;
-        halign: center;
-        valign: center;
-      }
+            styles [
+              "suggested-action",
+              "pill",
+              "catalog-more-button",
+            ]
+          };
+        }
+
+        Gtk.StackPage {
+          name: "loading";
+
+          child: Gtk.Box more_loading {
+            orientation: horizontal;
+            spacing: 10;
+            halign: center;
+            valign: center;
+            margin-top: 8;
+            margin-bottom: 10;
+            margin-start: 16;
+            margin-end: 16;
+
+            styles [
+              "card",
+              "catalog-more-loading",
+            ]
+
+            Gtk.DrawingArea more_spinner {
+              content-width: 20;
+              content-height: 20;
+              halign: center;
+              valign: center;
+
+              styles [
+                "accent",
+                "catalog-more-spinner",
+              ]
+            }
+
+            Gtk.Label more_loading_label {
+              label: _("Carregando…");
+              valign: center;
+
+              styles [
+                "heading",
+                "catalog-more-loading-label",
+              ]
+            }
+          };
+        }
+      };
     }
   }
 }

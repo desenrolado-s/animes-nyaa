@@ -94,6 +94,17 @@ class BlueprintFilesTests(unittest.TestCase):
             xml_pt = loader._render_ui_xml('main_window')
             self.assertIn('Buscar anime', xml_pt)
             self.assertIn('Catálogo', xml_pt)
+
+            catalog_pt = loader._render_ui_xml('catalog_page')
+            self.assertIn('Carregar mais', catalog_pt)
+            self.assertIn('Carregando…', catalog_pt)
+            settings.set_language('en')
+            catalog_en = loader._render_ui_xml('catalog_page')
+            self.assertIn('Load more', catalog_en)
+            self.assertIn('Loading…', catalog_en)
+            self.assertIn('id="more_revealer"', catalog_en)
+            self.assertIn('id="more_stack"', catalog_en)
+            self.assertIn('class="GtkDrawingArea" id="more_spinner"', catalog_en)
             loader.clear_template_cache()
 
     def test_loader_auto_compiles_newer_blueprint_in_dev_mode(self):

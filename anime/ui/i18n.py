@@ -51,6 +51,7 @@ _PT_TO_EN = {
     'A URL não contém um código de autorização.': 'The URL does not contain an authorization code.',
     'Escolha um anime do catálogo para pesquisar releases no Nyaa.': 'Choose an anime from the catalog to search for releases on Nyaa.',
     'Em alta no AniList': 'Trending on AniList', 'Carregar mais': 'Load more',
+    'Carregando…': 'Loading…',
     'Buscando no AniList…': 'Searching AniList…', 'Falha ao consultar AniList: {error}': 'AniList lookup failed: {error}',
     'Resultados para “{query}”': 'Results for “{query}”', '{count} animes encontrados no AniList.': '{count} anime found on AniList.',
     'Nenhum anime encontrado no AniList.': 'No anime found on AniList.', 'Capa indisponível': 'Cover unavailable',

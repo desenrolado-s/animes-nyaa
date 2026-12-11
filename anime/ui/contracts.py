@@ -68,9 +68,11 @@ class AnimeAppProtocol(Protocol):
     # CatalogUI widgets
     catalog_heading: Gtk.Label
     catalog_grid: Gtk.FlowBox
+    more_revealer: Gtk.Revealer
+    more_stack: Gtk.Stack
     more_button: Gtk.Button
     more_loading: Gtk.Box
-    more_spinner: Gtk.Spinner
+    more_spinner: Gtk.DrawingArea
     catalog_scrolled: Gtk.ScrolledWindow
 
     # DetailUI widgets and state
@@ -256,6 +258,7 @@ class AnimeAppProtocol(Protocol):
         query: str,
         page: int,
         reset: bool,
+        request_id: int | None = None,
     ) -> bool: ...
     def add_media_card(self, media: dict[str, Any]) -> None: ...
     @staticmethod
@@ -264,7 +267,7 @@ class AnimeAppProtocol(Protocol):
     def set_cover(
         picture: Gtk.Picture,
         placeholder: Gtk.Widget,
-        future: Future[Path],
+        future: Future[Any],
     ) -> bool: ...
 
     # DetailUI methods

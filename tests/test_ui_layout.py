@@ -845,4 +845,62 @@ class DetailLayoutTests(unittest.TestCase):
         self.assertEqual(badge_states(self.app.batch_list.get_row_at_index(1)), {'NF': False, 'CR': True})
         self.assertEqual(badge_states(self.app.batch_list.get_row_at_index(2)), {'NF': False, 'CR': False})
 
+    def test_catalog_load_more_transitions_and_chunks_cards(self):
+        from anime.ui import catalog_ui
+
+        def make_rows(start, count):
+            return [
+                {'id': idx, 'title': {'romaji': f'Anime {idx}'}, 'format': 'TV', 'seasonYear': 2025}
+                for idx in range(start, start + count)
+            ]
+
+        def count_cards():
+            total = 0
+            child = self.app.catalog_grid.get_first_child()
+            while child is not None:
+                total += 1
+                child = child.get_next_sibling()
+            return total
+
+        self.app.clear_list(self.app.catalog_grid)
+        self.app.catalog_has_next = False
+        self.app.catalog_page = 0
+        self.app.busy = False
+
+        # First page: 10 items should append chunked across idle iterations without freezing.
+        self.app.finish_catalog(make_rows(1, 10), {'hasNextPage': True}, None, '', 1, True)
+        self.assertEqual(count_cards(), catalog_ui._CATALOG_CHUNK_SIZE)
+        while GLib.MainContext.default().iteration(False):
+            pass
+        self.assertEqual(count_cards(), 10)
+        self.assertTrue(self.app.more_revealer.get_reveal_child())
+        self.assertEqual(self.app.more_stack.get_visible_child_name(), 'button')
+
+        # Trigger load_more: switch immediately to loading pill with active spinner.
+        with patch.object(catalog_ui.threading, 'Thread') as thread_cls:
+            self.app.load_more()
+            thread_cls.return_value.start.assert_called_once()
+        self.assertTrue(self.app.busy)
+        self.assertTrue(self.app.more_revealer.get_reveal_child())
+        self.assertEqual(self.app.more_stack.get_visible_child_name(), 'loading')
+        self.assertTrue(self.app._more_spinner_active)
+
+        # Second page completes with no further pages: cards append in chunks, then revealer hides.
+        self.app.finish_catalog(make_rows(11, 8), {'hasNextPage': False}, None, '', 2, False)
+        while GLib.MainContext.default().iteration(False):
+            pass
+        self.assertEqual(count_cards(), 18)
+        self.assertFalse(self.app.more_revealer.get_reveal_child())
+        self.assertFalse(self.app._more_spinner_active)
+
+        # Verify custom vector spinner draws cleanly at multiple animation phases.
+        import cairo
+
+        surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 24, 24)
+        cr = cairo.Context(surface)
+        for phase in (0.0, 0.35, 0.7, 1.35):
+            self.app._more_spinner_phase = phase
+            self.app._draw_more_spinner(self.app.more_spinner, cr, 24, 24)
+
+
 
