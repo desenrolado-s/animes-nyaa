@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from anime.services import anilist, archive, episode_titles, kitsu, lastfm, nyaa, torrent
+from anime.services import anilist, archive, episode_titles, kitsu, lastfm, mpv_ipc, nyaa, torrent
 from anime.storage import history, lastfm_progress, settings, watch_progress
 from anime.ui.i18n import tr
 
@@ -453,13 +453,11 @@ class PlaybackStatusTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             torrent.list_video_files('magnet:?xt=urn:btih:abc', cancel_event=cancel_event)
 
-        from anime.ui.results_ui import ResultsUI
-
-        self.assertFalse(ResultsUI._is_mpv_playback_started_msg({'error': 'success', 'request_id': 4, 'data': 0}))
-        self.assertTrue(ResultsUI._is_mpv_playback_started_msg({'error': 'success', 'request_id': 1, 'data': 0.5}))
-        self.assertTrue(ResultsUI._is_mpv_playback_started_msg({'event': 'file-loaded'}))
+        self.assertFalse(mpv_ipc.is_playback_started_msg({'error': 'success', 'request_id': 4, 'data': 0}))
+        self.assertTrue(mpv_ipc.is_playback_started_msg({'error': 'success', 'request_id': 1, 'data': 0.5}))
+        self.assertTrue(mpv_ipc.is_playback_started_msg({'event': 'file-loaded'}))
         self.assertEqual(
-            ResultsUI._extract_mpv_buffering_pct({'event': 'property-change', 'name': 'cache-buffering-state', 'data': 67}),
+            mpv_ipc.extract_buffering_pct({'event': 'property-change', 'name': 'cache-buffering-state', 'data': 67}),
             67,
         )
 

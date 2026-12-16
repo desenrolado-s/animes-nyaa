@@ -4,7 +4,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import secrets
 import shutil
 import socket
 import subprocess
@@ -16,10 +15,9 @@ import webbrowser
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-import gi
 from gi.repository import GLib
 
-from ..services import anilist, archive, lastfm, mal_sync, nyaa, torrent
+from ..services import anilist, archive, lastfm, mal_sync, mpv_ipc, nyaa, torrent
 from ..storage import history, lastfm_progress, library, settings
 from .common import CATEGORY_CODES
 from .i18n import tr
@@ -968,42 +966,15 @@ class ResultsUI:
 
     @staticmethod
     def _make_mpv_ipc_socket_path() -> str:
-        base_dir = tempfile.gettempdir()
-        token = secrets.token_hex(4)
-        candidate = os.path.join(base_dir, f'nyaa-mpv-{os.getpid()}-{token}.sock')
-        if len(candidate.encode('utf-8')) >= 100:
-            candidate = os.path.join('/tmp', f'nyaa-mpv-{os.getpid()}-{token}.sock')
-        try:
-            os.unlink(candidate)
-        except OSError:
-            pass
-        return candidate
+        return mpv_ipc.make_ipc_socket_path()
 
     @staticmethod
     def _is_mpv_playback_started_msg(msg: dict[str, Any]) -> bool:
-        event = msg.get('event')
-        if event in ('playback-restart', 'file-loaded'):
-            return True
-        if event == 'property-change' and msg.get('name') in ('time-pos', 'playback-time'):
-            data = msg.get('data')
-            return isinstance(data, (int, float)) and not isinstance(data, bool)
-        if msg.get('error') == 'success' and msg.get('request_id') in (1, 2):
-            data = msg.get('data')
-            return isinstance(data, (int, float)) and not isinstance(data, bool)
-        return False
+        return mpv_ipc.is_playback_started_msg(msg)
 
     @staticmethod
     def _extract_mpv_buffering_pct(msg: dict[str, Any]) -> int | None:
-        event = msg.get('event')
-        if event == 'property-change' and msg.get('name') == 'cache-buffering-state':
-            data = msg.get('data')
-            if isinstance(data, (int, float)) and not isinstance(data, bool):
-                return max(0, min(100, int(data)))
-        if msg.get('error') == 'success' and msg.get('request_id') == 4:
-            data = msg.get('data')
-            if isinstance(data, (int, float)) and not isinstance(data, bool):
-                return max(0, min(100, int(data)))
-        return None
+        return mpv_ipc.extract_buffering_pct(msg)
 
     def _watch_direct_mpv_ipc(
         self: AnimeAppProtocol,

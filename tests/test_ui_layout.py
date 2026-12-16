@@ -347,9 +347,11 @@ class DetailLayoutTests(unittest.TestCase):
         self.assertEqual(row.get_subtitle(), '1.3 GiB & fast   ·   5 downloads')
 
     def test_episode_subtitles_consistency_and_special_chars(self):
+        from anime.ui.i18n import tr
+
         row0 = self.app.episode_list.get_row_at_index(0)
-        self.assertEqual(row0.get_title(), 'Episódio 01')
-        self.assertEqual(row0.get_subtitle(), 'Pesquisar releases no Nyaa')
+        self.assertEqual(row0.get_title(), tr('Episódio 01'))
+        self.assertEqual(row0.get_subtitle(), tr('Pesquisar releases no Nyaa'))
 
         self.app.finish_episode_titles(self.sample_anime['id'], {1: 'Asta & Yuno <Magic>'})
         self.assertEqual(row0.get_title(), '1. Asta & Yuno <Magic>')
