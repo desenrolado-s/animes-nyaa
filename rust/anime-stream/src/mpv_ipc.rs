@@ -46,7 +46,7 @@ pub fn is_playback_started_line(line: &str) -> bool {
         if msg.get("error").and_then(Value::as_str) == Some("success")
             && msg.get("request_id")
                 .and_then(Value::as_i64)
-                .is_none_or(|id| matches!(id, 0 | 1 | 2))
+                .is_none_or(|id| matches!(id, 0..=2))
             && msg.get("data").is_some_and(Value::is_number)
         {
             return true;
