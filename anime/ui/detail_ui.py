@@ -16,7 +16,7 @@ from gi.repository import Gdk, GLib, Gtk
 
 from ..services import anilist, archive, episode_titles, mal_sync, nyaa
 from ..storage import library, watch_progress
-from .common import IMAGE_POOL
+from .common import IMAGE_POOL, draw_vector_spinner
 from .i18n import tr
 from .loader import bind_widgets, load_ui
 
@@ -66,8 +66,25 @@ class DetailUI:
         batch_search_trace: Gtk.Label
         batch_search_query: Gtk.Entry
         batch_search_extra: Gtk.Entry
+        batch_search_loading_revealer: Gtk.Revealer
+        batch_search_spinner: Gtk.Spinner
+        batch_search_loading_label: Gtk.Label
+        batch_search_loading_detail: Gtk.Label
+        batch_search_cancel_button: Gtk.Button
+        batch_empty_status: Adw.StatusPage
         batch_list: Gtk.ListBox
         batch_scroll: Gtk.ScrolledWindow
+        batch_loading_back_button: Gtk.Button
+        batch_loading_heading: Gtk.Label
+        batch_loading_source_badge: Gtk.Label
+        batch_loading_icon_stack: Gtk.Stack
+        batch_loading_spinner: Gtk.DrawingArea
+        batch_loading_title: Gtk.Label
+        batch_loading_status: Gtk.Label
+        batch_loading_progress: Gtk.ProgressBar
+        batch_loading_elapsed: Gtk.Label
+        batch_loading_retry_button: Gtk.Button
+        batch_loading_cancel_button: Gtk.Button
         batch_episode_heading: Gtk.Label
         batch_episode_count: Gtk.Label
         batch_episode_search: Gtk.SearchEntry
@@ -126,8 +143,25 @@ class DetailUI:
             'batch_search_trace',
             'batch_search_query',
             'batch_search_extra',
+            'batch_search_loading_revealer',
+            'batch_search_spinner',
+            'batch_search_loading_label',
+            'batch_search_loading_detail',
+            'batch_search_cancel_button',
+            'batch_empty_status',
             'batch_list',
             'batch_scroll',
+            'batch_loading_back_button',
+            'batch_loading_heading',
+            'batch_loading_source_badge',
+            'batch_loading_icon_stack',
+            'batch_loading_spinner',
+            'batch_loading_title',
+            'batch_loading_status',
+            'batch_loading_progress',
+            'batch_loading_elapsed',
+            'batch_loading_retry_button',
+            'batch_loading_cancel_button',
             'batch_episode_heading',
             'batch_episode_count',
             'batch_episode_search',
@@ -156,17 +190,31 @@ class DetailUI:
         batch_search_button.connect('clicked', lambda *_: self.search_edited_batches())
         batch_pattern_button = builder.get_object('batch_pattern_button')
         batch_pattern_button.connect('clicked', lambda *_: self.toggle_batch_pattern())
+        self.batch_search_cancel_button.connect('clicked', lambda *_: self.cancel_batch_search())
+        self.batch_loading_back_button.connect('clicked', lambda *_: self.cancel_batch_episode_load())
+        self.batch_loading_cancel_button.connect('clicked', lambda *_: self.cancel_batch_episode_load())
+        self.batch_loading_retry_button.connect('clicked', lambda *_: self.retry_batch_episode_load())
         back_to_batches = builder.get_object('back_to_batches_button')
         back_to_batches.connect(
             'clicked', lambda *_: self.batch_view.set_visible_child_name('catalog')
         )
         self.batch_episode_search.connect('search-changed', self.filter_batch_episodes)
 
+        self._batch_spinner_active = False
+        self._batch_spinner_tick_id = 0
+        self._batch_spinner_start_us = 0
+        self._batch_spinner_phase = 0.0
+        self.batch_loading_spinner.set_draw_func(self._draw_batch_spinner)
+
         self.set_pointer_cursor(
             self.my_list_button,
             empty_view_batches,
             batch_search_button,
             batch_pattern_button,
+            self.batch_search_cancel_button,
+            self.batch_loading_back_button,
+            self.batch_loading_retry_button,
+            self.batch_loading_cancel_button,
         )
 
         self._connect_scroll_loader(self.episode_scroll, self.load_more_episodes)
@@ -227,6 +275,8 @@ class DetailUI:
         if hasattr(self, 'episode_tab_stack'):
             self.episode_tab_stack.set_visible_child_name('episodes')
         self.anime_tabs.set_visible_child_name('episodes')
+        if hasattr(self, '_cancel_active_batch_operations'):
+            self._cancel_active_batch_operations()
         self.batch_view.set_visible_child_name('catalog')
         self._cancel_batch_link_timer()
         self._last_auto_batch_url = ''
@@ -654,7 +704,6 @@ class DetailUI:
         self.active_query = anilist.torrent_query(self.current_anime)
         self.batch_view.set_visible_child_name('catalog')
         self.clear_batch_rows()
-        self.show_notice('Buscando batches no Nyaa…')
         self.batch_results = library.favorite_batches(self.current_anime)
         self.render_batch_rows()
         query = self.batch_search_query.get_text().strip() if edited else self.active_query
@@ -672,6 +721,41 @@ class DetailUI:
         if hasattr(self, 'episode_tab_stack'):
             self.episode_tab_stack.set_visible_child_name('episodes')
         self.stack.set_visible_child_name('anime')
+
+    def _draw_batch_spinner(self: AnimeAppProtocol, area, cr, width, height):
+        draw_vector_spinner(area, cr, width, height, getattr(self, '_batch_spinner_phase', 0.0))
+
+    def _on_batch_spinner_tick(self: AnimeAppProtocol, widget: Gtk.Widget, frame_clock) -> int:
+        if not getattr(self, '_batch_spinner_active', False):
+            self._batch_spinner_tick_id = 0
+            return GLib.SOURCE_REMOVE
+        frame_time = frame_clock.get_frame_time()
+        if not self._batch_spinner_start_us:
+            self._batch_spinner_start_us = frame_time
+        elapsed_us = max(0, frame_time - self._batch_spinner_start_us)
+        self._batch_spinner_phase = elapsed_us / 1_000_000.0
+        widget.queue_draw()
+        return GLib.SOURCE_CONTINUE
+
+    def _start_batch_spinner(self: AnimeAppProtocol) -> None:
+        self._batch_spinner_active = True
+        spinner = getattr(self, 'batch_loading_spinner', None)
+        if spinner is None:
+            return
+        if not getattr(self, '_batch_spinner_tick_id', 0):
+            self._batch_spinner_start_us = 0
+            self._batch_spinner_tick_id = spinner.add_tick_callback(self._on_batch_spinner_tick)
+        spinner.queue_draw()
+
+    def _stop_batch_spinner(self: AnimeAppProtocol) -> None:
+        self._batch_spinner_active = False
+        spinner = getattr(self, 'batch_loading_spinner', None)
+        tick_id = getattr(self, '_batch_spinner_tick_id', 0)
+        if spinner is not None and tick_id:
+            spinner.remove_tick_callback(tick_id)
+            self._batch_spinner_tick_id = 0
+        if spinner is not None:
+            spinner.queue_draw()
 
     def update_batch_search_trace(self: AnimeAppProtocol, text):
         self.batch_search_trace.set_text(text)

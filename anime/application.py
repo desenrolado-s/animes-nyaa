@@ -83,6 +83,7 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         self.playback_session_counter = 0
         self.current_playback_session_id = None
         self.cancelled_playback_sessions = set()
+        self._loading_direct_url = None
 
     def _configure_bundled_icon_fallback(self, display):
         bundle = getattr(sys, '_MEIPASS', None)
@@ -223,6 +224,7 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         self.playback_revealer.set_reveal_child(False)
         self.playback_dismiss_timeout = 0
         self.playback_process = None
+        self._loading_direct_url = None
         return False
 
     def cancel_current_playback(self):
@@ -231,6 +233,7 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         if session_id:
             self.cancelled_playback_sessions.add(session_id)
         self.playback_process = None
+        self._loading_direct_url = None
         if proc:
             try:
                 os.killpg(os.getpgid(proc.pid), signal.SIGTERM)

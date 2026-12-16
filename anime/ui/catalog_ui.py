@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import math
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -16,7 +15,7 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, GLib, Gtk
 
 from ..services import anilist
-from .common import IMAGE_POOL
+from .common import IMAGE_POOL, draw_vector_spinner
 from .i18n import tr
 from .loader import bind_widgets, load_ui
 
@@ -24,13 +23,6 @@ if TYPE_CHECKING:
     from .contracts import AnimeAppProtocol
 
 _CATALOG_CHUNK_SIZE = 6
-_SPINNER_PERIOD_SECONDS = 1.35
-
-
-def _ease_in_out_cubic(progress: float) -> float:
-    if progress < 0.5:
-        return 4.0 * progress * progress * progress
-    return 1.0 - ((-2.0 * progress + 2.0) ** 3) / 2.0
 
 
 class CatalogUI:
@@ -142,41 +134,7 @@ class CatalogUI:
         width: int,
         height: int,
     ) -> None:
-        size = min(width, height)
-        if size <= 2:
-            return
-        cx = width / 2.0
-        cy = height / 2.0
-        stroke = max(2.2, size * 0.13)
-        radius = (size - stroke) / 2.0 - 0.5
-        rgba = area.get_color()
-
-        cr.set_line_width(stroke)
-        cr.set_line_cap(cairo.LINE_CAP_ROUND)
-
-        # Subtle background track ring
-        cr.set_source_rgba(rgba.red, rgba.green, rgba.blue, rgba.alpha * 0.2)
-        cr.arc(cx, cy, radius, 0.0, math.tau)
-        cr.stroke()
-
-        # Continuous eased arc sweep synced to the display frame clock
-        elapsed = getattr(self, '_more_spinner_phase', 0.0)
-        cycles = math.floor(elapsed / _SPINNER_PERIOD_SECONDS)
-        progress = (elapsed / _SPINNER_PERIOD_SECONDS) % 1.0
-        sweep_span = 0.65 * math.tau
-        min_arc = 0.12 * math.tau
-        base_rot = cycles * sweep_span + elapsed * 1.15 * math.pi - math.pi / 2.0
-
-        if progress < 0.5:
-            head = _ease_in_out_cubic(progress * 2.0) * sweep_span
-            tail = 0.0
-        else:
-            head = sweep_span
-            tail = _ease_in_out_cubic((progress - 0.5) * 2.0) * sweep_span
-
-        cr.set_source_rgba(rgba.red, rgba.green, rgba.blue, rgba.alpha)
-        cr.arc(cx, cy, radius, base_rot + tail, base_rot + head + min_arc)
-        cr.stroke()
+        draw_vector_spinner(area, cr, width, height, getattr(self, '_more_spinner_phase', 0.0))
 
     def _set_more_controls(self: AnimeAppProtocol, *, visible: bool, loading: bool) -> None:
         """Transition the bottom pagination pill between hidden, button, and loading states."""

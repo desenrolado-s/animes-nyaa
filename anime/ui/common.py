@@ -3,10 +3,12 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.request import Request, urlopen
 
+import cairo
 import gi
 gi.require_version('Adw', '1')
 gi.require_version('Gdk', '4.0')
@@ -23,6 +25,57 @@ IMAGE_POOL = ThreadPoolExecutor(max_workers=6, thread_name_prefix='anime-cover')
 CATEGORY_CODES = ('1_0', '1_2', '1_3', '1_4')
 _EN_MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
 _PT_MONTHS = ('jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez')
+_SPINNER_PERIOD_SECONDS = 1.35
+
+
+def _ease_in_out_cubic(progress: float) -> float:
+    if progress < 0.5:
+        return 4.0 * progress * progress * progress
+    return 1.0 - ((-2.0 * progress + 2.0) ** 3) / 2.0
+
+
+def draw_vector_spinner(
+    area: Gtk.DrawingArea,
+    cr: cairo.Context,
+    width: int,
+    height: int,
+    phase: float,
+) -> None:
+    """Draw a smooth frame-clock-driven indeterminate spinner arc."""
+    size = min(width, height)
+    if size <= 2:
+        return
+    cx = width / 2.0
+    cy = height / 2.0
+    stroke = max(2.2, size * 0.13)
+    radius = (size - stroke) / 2.0 - 0.5
+    rgba = area.get_color()
+
+    cr.set_line_width(stroke)
+    cr.set_line_cap(cairo.LINE_CAP_ROUND)
+
+    # Subtle background track ring
+    cr.set_source_rgba(rgba.red, rgba.green, rgba.blue, rgba.alpha * 0.2)
+    cr.arc(cx, cy, radius, 0.0, math.tau)
+    cr.stroke()
+
+    # Continuous eased arc sweep synced to the display frame clock
+    cycles = math.floor(phase / _SPINNER_PERIOD_SECONDS)
+    progress = (phase / _SPINNER_PERIOD_SECONDS) % 1.0
+    sweep_span = 0.65 * math.tau
+    min_arc = 0.12 * math.tau
+    base_rot = cycles * sweep_span + phase * 1.15 * math.pi - math.pi / 2.0
+
+    if progress < 0.5:
+        head = _ease_in_out_cubic(progress * 2.0) * sweep_span
+        tail = 0.0
+    else:
+        head = sweep_span
+        tail = _ease_in_out_cubic((progress - 0.5) * 2.0) * sweep_span
+
+    cr.set_source_rgba(rgba.red, rgba.green, rgba.blue, rgba.alpha)
+    cr.arc(cx, cy, radius, base_rot + tail, base_rot + head + min_arc)
+    cr.stroke()
 
 
 class CommonUI:

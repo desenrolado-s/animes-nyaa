@@ -575,10 +575,13 @@ class DetailLayoutTests(unittest.TestCase):
 
             self.app.play_batch_episode(self.app.batch_episode_files[0][2])
             popen_mock.assert_called_once()
-            self.assertEqual(
-                popen_mock.call_args.args[0],
-                ['/usr/bin/mpv', '--really-quiet', '--loop=no', '--ontop', fetched['archive_files'][0]['url']],
-            )
+            cmd = popen_mock.call_args.args[0]
+            self.assertEqual(cmd[0], '/usr/bin/mpv')
+            self.assertIn('--no-ytdl', cmd)
+            self.assertIn('--quiet', cmd)
+            self.assertIn('--msg-level=all=error', cmd)
+            self.assertTrue(any(arg.startswith('--input-ipc-server=') for arg in cmd))
+            self.assertEqual(cmd[-1], fetched['archive_files'][0]['url'])
             saved_history = history.load()
             self.assertEqual(saved_history[0]['stream_url'], fetched['archive_files'][0]['url'])
             self.assertEqual(saved_history[0]['episode_number'], 11)
@@ -901,6 +904,206 @@ class DetailLayoutTests(unittest.TestCase):
         for phase in (0.0, 0.35, 0.7, 1.35):
             self.app._more_spinner_phase = phase
             self.app._draw_more_spinner(self.app.more_spinner, cr, 24, 24)
+
+    def test_batch_search_and_episode_loading_indicators_and_cancellation(self):
+        import threading
+        from anime.services import archive, torrent
+        from anime.ui import results_ui
+        from anime.ui.i18n import tr
+
+        # 1. Batch search loading banner shows accurate source text & supports cancellation.
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)), \
+                patch.object(results_ui.threading, 'Thread') as thread_cls:
+            self.app.search_releases('https://archive.org/download/monster-ptbr', mode='batch', edited=True)
+            thread_cls.return_value.start.assert_called_once()
+            self.assertTrue(self.app.batch_search_loading_revealer.get_reveal_child())
+            self.assertEqual(
+                self.app.batch_search_loading_label.get_text(),
+                tr('Carregando batch do Internet Archive…'),
+            )
+            self.assertEqual(self.app.batch_empty_status.get_title(), tr('Carregando batches…'))
+            self.app.cancel_batch_search()
+            self.assertFalse(self.app.busy)
+            self.assertFalse(self.app.batch_search_loading_revealer.get_reveal_child())
+            self.assertEqual(self.app.batch_empty_status.get_title(), tr('Nenhum batch salvo ainda'))
+
+        # 2. Loading uncached Internet Archive batch enters loading view with progress & allows cancel.
+        ia_batch = {
+            'title': 'Monster Archive Batch',
+            'magnet': 'https://archive.org/download/monster-ptbr',
+            'source_type': 'archive',
+        }
+        started_worker = threading.Event()
+        release_worker = threading.Event()
+
+        def slow_ia_fetch(_url, on_status=None):
+            if on_status:
+                on_status('Lendo lista de arquivos do Internet Archive…')
+            started_worker.set()
+            release_worker.wait(timeout=2)
+            return {
+                'archive_files': [{'index': 0, 'name': 'Ep 01.mkv', 'size': '200 MB', 'url': 'https://archive.org/download/x/01.mkv'}],
+                'file_count': 1,
+            }
+
+        with patch.object(archive, 'fetch_item', side_effect=slow_ia_fetch):
+            self.app.load_batch_episodes(ia_batch)
+            self.assertEqual(self.app.batch_view.get_visible_child_name(), 'loading')
+            self.assertEqual(self.app.batch_loading_icon_stack.get_visible_child_name(), 'spinner')
+            self.assertTrue(self.app._batch_spinner_active)
+            self.assertEqual(self.app.batch_loading_source_badge.get_text(), 'Internet Archive')
+            self.assertTrue(self.app.batch_loading_progress.get_visible())
+            self.assertTrue(started_worker.wait(timeout=2))
+            while GLib.MainContext.default().iteration(False):
+                pass
+            self.assertEqual(
+                self.app.batch_loading_status.get_text(),
+                tr('Lendo lista de arquivos do Internet Archive…'),
+            )
+            self.app.cancel_batch_episode_load()
+            release_worker.set()
+            self.assertEqual(self.app.batch_view.get_visible_child_name(), 'catalog')
+            self.assertFalse(self.app._batch_spinner_active)
+
+        # 3. Nyaa batch loading error switches loading card to error state with retry, then succeeds.
+        nyaa_batch = {
+            'title': '[SubsPlease] Show Batch',
+            'magnet': 'magnet:?xt=urn:btih:abc',
+            'torrent_url': 'https://nyaa.si/download/123.torrent',
+        }
+        with patch.object(torrent, 'list_video_files', side_effect=RuntimeError('Timeout de teste')):
+            self.app.load_batch_episodes(nyaa_batch)
+            deadline = time.monotonic() + 2
+            while self.app.batch_loading_icon_stack.get_visible_child_name() != 'error' and time.monotonic() < deadline:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(0.01)
+            self.assertEqual(self.app.batch_view.get_visible_child_name(), 'loading')
+            self.assertEqual(self.app.batch_loading_icon_stack.get_visible_child_name(), 'error')
+            self.assertTrue(self.app.batch_loading_retry_button.get_visible())
+            self.assertFalse(self.app.batch_loading_progress.get_visible())
+
+        with patch.object(
+            torrent,
+            'list_video_files',
+            return_value=[{'index': 0, 'name': 'Show - 01.mkv', 'size': '300 MB'}],
+        ):
+            self.app.retry_batch_episode_load()
+            deadline = time.monotonic() + 2
+            while self.app.batch_view.get_visible_child_name() != 'episodes' and time.monotonic() < deadline:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(0.01)
+            self.assertEqual(self.app.batch_view.get_visible_child_name(), 'episodes')
+            self.assertEqual(len(self.app.batch_episode_files), 1)
+
+    def test_archive_mpv_playback_stays_loading_until_ipc_reports_playing(self):
+        import socket as pysocket
+        import threading
+        from anime.ui import results_ui
+        from anime.ui.i18n import tr
+
+        ia_url = 'https://archive.org/download/monster-ptbr/ep01.mkv'
+        batch_item = {
+            'title': 'Monster Archive',
+            'magnet': 'https://archive.org/download/monster-ptbr',
+            'source_type': 'archive',
+        }
+        allow_exit = threading.Event()
+
+        class FakeProc:
+            def __init__(self):
+                self.pid = 424242
+                self.stdout = None
+                self.returncode = 0
+
+            def poll(self):
+                return None if not allow_exit.is_set() else 0
+
+            def wait(self):
+                allow_exit.wait(timeout=3)
+                return 0
+
+        fake_proc = FakeProc()
+        captured_sock_path = {}
+        server_ready = threading.Event()
+        send_file_loaded = threading.Event()
+
+        def fake_popen(cmd, **_kwargs):
+            for arg in cmd:
+                if arg.startswith('--input-ipc-server='):
+                    captured_sock_path['path'] = arg.split('=', 1)[1]
+            return fake_proc
+
+        def ipc_server():
+            sock_path = captured_sock_path['path']
+            listener = pysocket.socket(pysocket.AF_UNIX, pysocket.SOCK_STREAM)
+            listener.bind(sock_path)
+            listener.listen(1)
+            server_ready.set()
+            conn, _ = listener.accept()
+            with conn:
+                conn.sendall(b'{"event":"property-change","id":4,"name":"cache-buffering-state","data":35}\n')
+                send_file_loaded.wait(timeout=2)
+                conn.sendall(b'{"event":"file-loaded"}\n')
+            listener.close()
+
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)), \
+                patch.object(results_ui.shutil, 'which', side_effect=lambda name: '/usr/bin/mpv' if name == 'mpv' else None), \
+                patch.object(results_ui.subprocess, 'Popen', side_effect=fake_popen) as popen_mock:
+            self.app.play_item(
+                batch_item,
+                file_index=0,
+                file_name='Monster - 01.mkv',
+                episode_number=1,
+                stream_url=ia_url,
+            )
+            popen_mock.assert_called_once()
+            self.assertIn('path', captured_sock_path)
+            self.assertTrue(self.app.playback_revealer.get_reveal_child())
+            self.assertTrue(self.app.playback_spinner.get_visible())
+            self.assertTrue(self.app.playback_cancel_button.get_visible())
+            self.assertEqual(self.app.playback_status_label.get_text(), tr('Conectando ao Internet Archive…'))
+
+            # Double-clicking the same loading Internet Archive episode must not spawn a second mpv.
+            self.app.play_item(
+                batch_item,
+                file_index=0,
+                file_name='Monster - 01.mkv',
+                episode_number=1,
+                stream_url=ia_url,
+            )
+            popen_mock.assert_called_once()
+
+            srv = threading.Thread(target=ipc_server, daemon=True)
+            srv.start()
+            self.assertTrue(server_ready.wait(timeout=2))
+
+            deadline = time.monotonic() + 2
+            while self.app.playback_status_label.get_text() != tr('Carregando stream no mpv…') and time.monotonic() < deadline:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(0.01)
+
+            # Still buffering -> spinner and cancel button remain active (not prematurely marked playing).
+            self.assertTrue(self.app.playback_spinner.get_visible())
+            self.assertTrue(self.app.playback_cancel_button.get_visible())
+
+            send_file_loaded.set()
+            deadline = time.monotonic() + 2
+            while self.app.playback_status_label.get_text() != tr('Reproduzindo no mpv') and time.monotonic() < deadline:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(0.01)
+            self.assertEqual(self.app.playback_status_label.get_text(), tr('Reproduzindo no mpv'))
+            self.assertFalse(self.app.playback_spinner.get_visible())
+            self.assertFalse(self.app.playback_cancel_button.get_visible())
+
+            allow_exit.set()
+            srv.join(timeout=1)
+            deadline = time.monotonic() + 2
+            while self.app.playback_status_label.get_text() != tr('Reprodução concluída') and time.monotonic() < deadline:
+                GLib.MainContext.default().iteration(False)
+                time.sleep(0.01)
+
 
 
 

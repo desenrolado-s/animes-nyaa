@@ -447,6 +447,76 @@ Gtk.Box anime_page {
                 }
               }
 
+              Gtk.Revealer batch_search_loading_revealer {
+                transition-type: slide_down;
+                transition-duration: 180;
+                reveal-child: false;
+
+                child: Gtk.Box batch_search_loading_card {
+                  orientation: horizontal;
+                  margin-bottom: 4;
+
+                  styles [
+                    "card",
+                    "batch-loading-banner",
+                  ]
+
+                  Gtk.Box {
+                    orientation: horizontal;
+                    spacing: 12;
+                    margin-top: 10;
+                    margin-bottom: 10;
+                    margin-start: 14;
+                    margin-end: 14;
+                    hexpand: true;
+
+                    Gtk.Spinner batch_search_spinner {
+                      width-request: 20;
+                      height-request: 20;
+                      valign: center;
+                    }
+
+                    Gtk.Box {
+                      orientation: vertical;
+                      spacing: 2;
+                      hexpand: true;
+                      valign: center;
+
+                      Gtk.Label batch_search_loading_label {
+                        label: _("Buscando batches…");
+                        xalign: 0;
+                        wrap: true;
+
+                        styles [
+                          "heading",
+                        ]
+                      }
+
+                      Gtk.Label batch_search_loading_detail {
+                        label: "";
+                        xalign: 0;
+                        wrap: true;
+                        visible: false;
+
+                        styles [
+                          "dim-label",
+                          "caption",
+                        ]
+                      }
+                    }
+
+                    Gtk.Button batch_search_cancel_button {
+                      label: _("Cancelar");
+                      valign: center;
+
+                      styles [
+                        "flat",
+                      ]
+                    }
+                  }
+                };
+              }
+
               Gtk.ScrolledWindow batch_scroll {
                 vexpand: true;
                 hscrollbar-policy: never;
@@ -461,12 +531,198 @@ Gtk.Box anime_page {
                   ]
 
                   [placeholder]
-                  Adw.StatusPage {
+                  Adw.StatusPage batch_empty_status {
                     icon-name: "folder-videos-symbolic";
                     title: _("Nenhum batch salvo ainda");
                     description: _("Use “Buscar batches” ou cole um link do Nyaa ou Archive.org.");
                   }
                 };
+              }
+            };
+          }
+
+          Gtk.StackPage {
+            name: "loading";
+
+            child: Gtk.Box batch_loading_page {
+              orientation: vertical;
+              spacing: 10;
+              margin-top: 10;
+              margin-bottom: 12;
+              margin-start: 14;
+              margin-end: 14;
+
+              styles [
+                "batch-loading-page",
+              ]
+
+              Gtk.Box batch_loading_nav {
+                spacing: 8;
+                valign: center;
+                margin-bottom: 2;
+
+                Gtk.Button batch_loading_back_button {
+                  icon-name: "go-previous-symbolic";
+                  tooltip-text: _("Voltar aos batches");
+
+                  styles [
+                    "flat",
+                  ]
+                }
+
+                Gtk.Label batch_loading_heading {
+                  label: "";
+                  xalign: 0;
+                  wrap: true;
+                  hexpand: true;
+                  max-width-chars: 56;
+                  ellipsize: end;
+
+                  styles [
+                    "title-3",
+                  ]
+                }
+
+                Gtk.Label batch_loading_source_badge {
+                  label: "";
+                  visible: false;
+                  valign: center;
+
+                  styles [
+                    "batch-source-badge",
+                    "batch-loading-source",
+                  ]
+                }
+              }
+
+              Gtk.Box {
+                vexpand: true;
+                hexpand: true;
+                valign: center;
+                halign: center;
+
+                Gtk.Box batch_loading_card {
+                  orientation: vertical;
+                  width-request: 420;
+
+                  styles [
+                    "card",
+                    "batch-loading-card",
+                  ]
+
+                  Gtk.Box batch_loading_card_inner {
+                    orientation: vertical;
+                    spacing: 12;
+                    margin-top: 24;
+                    margin-bottom: 24;
+                    margin-start: 24;
+                    margin-end: 24;
+                    halign: center;
+
+                    Gtk.Stack batch_loading_icon_stack {
+                      halign: center;
+                      hhomogeneous: true;
+                      vhomogeneous: true;
+
+                      Gtk.StackPage {
+                        name: "spinner";
+
+                        child: Gtk.DrawingArea batch_loading_spinner {
+                          content-width: 38;
+                          content-height: 38;
+                          halign: center;
+                          valign: center;
+
+                          styles [
+                            "accent",
+                            "batch-loading-spinner",
+                          ]
+                        };
+                      }
+
+                      Gtk.StackPage {
+                        name: "error";
+
+                        child: Gtk.Image {
+                          icon-name: "dialog-warning-symbolic";
+                          pixel-size: 38;
+                          halign: center;
+                          valign: center;
+
+                          styles [
+                            "warning",
+                          ]
+                        };
+                      }
+                    }
+
+                    Gtk.Label batch_loading_title {
+                      label: _("Carregando episódios do batch…");
+                      xalign: 0.5;
+                      justify: center;
+                      wrap: true;
+
+                      styles [
+                        "title-3",
+                      ]
+                    }
+
+                    Gtk.Label batch_loading_status {
+                      label: "";
+                      xalign: 0.5;
+                      justify: center;
+                      wrap: true;
+                      max-width-chars: 46;
+
+                      styles [
+                        "dim-label",
+                      ]
+                    }
+
+                    Gtk.ProgressBar batch_loading_progress {
+                      width-request: 280;
+                      halign: center;
+                      pulse-step: 0.14;
+                    }
+
+                    Gtk.Label batch_loading_elapsed {
+                      label: "";
+                      xalign: 0.5;
+                      justify: center;
+                      wrap: true;
+                      max-width-chars: 46;
+
+                      styles [
+                        "dim-label",
+                        "caption",
+                      ]
+                    }
+
+                    Gtk.Box batch_loading_actions {
+                      spacing: 10;
+                      halign: center;
+                      margin-top: 4;
+
+                      Gtk.Button batch_loading_retry_button {
+                        label: _("Tentar novamente");
+                        visible: false;
+
+                        styles [
+                          "suggested-action",
+                          "pill",
+                        ]
+                      }
+
+                      Gtk.Button batch_loading_cancel_button {
+                        label: _("Cancelar");
+
+                        styles [
+                          "pill",
+                        ]
+                      }
+                    }
+                  }
+                }
               }
             };
           }

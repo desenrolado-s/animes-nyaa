@@ -418,15 +418,50 @@ class LastFmTests(unittest.TestCase):
 
 class PlaybackStatusTests(unittest.TestCase):
     def test_status_translations(self):
-        settings.set_language('en')
-        self.assertEqual(tr('Cancelar reprodução'), 'Cancel playback')
-        self.assertEqual(tr('Conectando ao WebTorrent…'), 'Connecting to WebTorrent…')
-        self.assertEqual(tr('Conectando aos peers do torrent…'), 'Connecting to torrent peers…')
-        self.assertEqual(tr('Conectado a 5 peer(s)…'), 'Connected to 5 peer(s)…')
-        self.assertEqual(tr('Reproduzindo no mpv'), 'Playing in mpv')
-        self.assertEqual(tr('Reprodução cancelada.'), 'Playback cancelled.')
-        settings.set_language('pt')
-        self.assertEqual(tr('Cancelar reprodução'), 'Cancelar reprodução')
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            settings.set_language('en')
+            self.assertEqual(tr('Cancelar reprodução'), 'Cancel playback')
+            self.assertEqual(tr('Conectando ao WebTorrent…'), 'Connecting to WebTorrent…')
+            self.assertEqual(tr('Conectando aos peers do torrent…'), 'Connecting to torrent peers…')
+            self.assertEqual(tr('Conectado a 5 peer(s)…'), 'Connected to 5 peer(s)…')
+            self.assertEqual(tr('Reproduzindo no mpv'), 'Playing in mpv')
+            self.assertEqual(tr('Reprodução cancelada.'), 'Playback cancelled.')
+            self.assertEqual(tr('Conectando ao Internet Archive…'), 'Connecting to Internet Archive…')
+            self.assertEqual(tr('Carregando vídeo no mpv… (42%)'), 'Buffering video in mpv… (42%)')
+            self.assertEqual(tr('mpv encerrou com código 2.'), 'mpv exited with code 2.')
+            self.assertEqual(
+                tr('Tempo decorrido: 0:18 · Batches grandes podem demorar um pouco, mas o carregamento continua ativo.'),
+                'Elapsed time: 0:18 · Large batches can take a while, but loading is still active.',
+            )
+            settings.set_language('pt')
+            self.assertEqual(tr('Cancelar reprodução'), 'Cancelar reprodução')
+
+    def test_archive_and_torrent_progress_and_cancellation(self):
+        import threading
+
+        statuses = []
+        metadata = {
+            'metadata': {'title': 'Sample'},
+            'files': [{'name': 'ep01.mkv', 'size': '1000', 'source': 'original'}],
+        }
+        with patch.object(archive, '_fetch_metadata', return_value=metadata):
+            archive.fetch_item('https://archive.org/download/sample-id', on_status=statuses.append)
+        self.assertGreaterEqual(len(statuses), 2)
+
+        cancel_event = threading.Event()
+        cancel_event.set()
+        with self.assertRaises(RuntimeError):
+            torrent.list_video_files('magnet:?xt=urn:btih:abc', cancel_event=cancel_event)
+
+        from anime.ui.results_ui import ResultsUI
+
+        self.assertFalse(ResultsUI._is_mpv_playback_started_msg({'error': 'success', 'request_id': 4, 'data': 0}))
+        self.assertTrue(ResultsUI._is_mpv_playback_started_msg({'error': 'success', 'request_id': 1, 'data': 0.5}))
+        self.assertTrue(ResultsUI._is_mpv_playback_started_msg({'event': 'file-loaded'}))
+        self.assertEqual(
+            ResultsUI._extract_mpv_buffering_pct({'event': 'property-change', 'name': 'cache-buffering-state', 'data': 67}),
+            67,
+        )
 
     def test_session_isolation_ignores_stale_events(self):
         from unittest.mock import MagicMock
