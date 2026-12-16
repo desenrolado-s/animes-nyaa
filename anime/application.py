@@ -47,6 +47,8 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         playback_cancel_button: Gtk.Button
 
         language_dropdown: Gtk.DropDown
+        resume_playback_switch: Gtk.Switch
+        watched_threshold_spin: Gtk.SpinButton
         lastfm_api_key_entry: Gtk.Entry
         lastfm_api_secret_entry: Gtk.PasswordEntry
         lastfm_enabled_switch: Gtk.Switch
@@ -83,6 +85,7 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         self.playback_session_counter = 0
         self.current_playback_session_id = None
         self.cancelled_playback_sessions = set()
+        self._loading_direct_url = None
 
     def _configure_bundled_icon_fallback(self, display):
         bundle = getattr(sys, '_MEIPASS', None)
@@ -223,6 +226,7 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         self.playback_revealer.set_reveal_child(False)
         self.playback_dismiss_timeout = 0
         self.playback_process = None
+        self._loading_direct_url = None
         return False
 
     def cancel_current_playback(self):
@@ -231,6 +235,7 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         if session_id:
             self.cancelled_playback_sessions.add(session_id)
         self.playback_process = None
+        self._loading_direct_url = None
         if proc:
             try:
                 os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
@@ -251,6 +256,7 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         bind_widgets(
             self, builder,
             'language_dropdown',
+            'resume_playback_switch', 'watched_threshold_spin',
             'lastfm_api_key_entry', 'lastfm_api_secret_entry',
             'lastfm_enabled_switch', 'lastfm_status',
             'lastfm_connect_button', 'lastfm_finish_button',
@@ -258,6 +264,11 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
 
         self.language_dropdown.set_selected(0 if settings.language() == 'en' else 1)
         self.language_dropdown.connect('notify::selected', self.language_changed)
+
+        self.resume_playback_switch.set_active(settings.resume_playback())
+        self.resume_playback_switch.connect('notify::active', self.resume_playback_changed)
+        self.watched_threshold_spin.set_value(settings.watched_threshold_percent())
+        self.watched_threshold_spin.connect('value-changed', self.watched_threshold_changed)
 
         temp_row = builder.get_object('temp_dir_row')
         temp_row.set_subtitle(str(settings.temporary_directory()))
@@ -308,6 +319,18 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
             return False
 
         GLib.idle_add(restore_page)
+
+    def resume_playback_changed(self, switch, *_args):
+        try:
+            settings.set_resume_playback(switch.get_active())
+        except OSError as error:
+            self.show_notice(tr(f'Não foi possível salvar a configuração de reprodução: {error}'))
+
+    def watched_threshold_changed(self, spin, *_args):
+        try:
+            settings.set_watched_threshold_percent(int(spin.get_value()))
+        except (OSError, ValueError) as error:
+            self.show_notice(tr(f'Não foi possível salvar a configuração de reprodução: {error}'))
 
     @staticmethod
     def lastfm_status_text(credentials):

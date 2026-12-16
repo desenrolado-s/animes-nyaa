@@ -40,3 +40,22 @@
   color: #ff8c3a;
   border: 1px solid alpha(#f47521, 0.45);
 }
+
+.batch-loading-banner {
+  background-color: alpha(@accent_bg_color, 0.1);
+  border: 1px solid alpha(@accent_bg_color, 0.35);
+}
+
+.batch-loading-page {
+}
+
+.batch-loading-card {
+}
+
+.batch-loading-spinner {
+}
+
+.batch-loading-source {
+  background-color: alpha(currentColor, 0.1);
+  border: 1px solid alpha(currentColor, 0.22);
+}

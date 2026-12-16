@@ -62,6 +62,17 @@ Adw.ActionRow row {
     }
 
     [overlay]
+    Gtk.ProgressBar cover_resume_bar {
+      valign: end;
+      halign: fill;
+      visible: false;
+
+      styles [
+        "episode-cover-resume-bar",
+      ]
+    }
+
+    [overlay]
     Gtk.Box cover_watched_badge {
       halign: end;
       valign: start;

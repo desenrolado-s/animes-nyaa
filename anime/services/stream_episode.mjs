@@ -115,35 +115,58 @@ try {
 
   try { unlinkSync(ipcSocketPath) } catch {}
   console.log('STATUS: Abrindo o reprodutor mpv…')
-  player = spawn(mpvPath, [
+  const mpvArgs = [
     '--really-quiet',
     '--loop=no',
     '--ontop',
     `--input-ipc-server=${ipcSocketPath}`,
-    url,
-  ], { stdio: 'inherit' })
+  ]
+  const startSeconds = Number(process.env.ANIME_NYAA_START_SECONDS || '0')
+  if (Number.isFinite(startSeconds) && startSeconds > 0) {
+    mpvArgs.push(`--start=${startSeconds}`)
+  }
+  mpvArgs.push(url)
+  player = spawn(mpvPath, mpvArgs, { stdio: 'inherit' })
 
   let playingEmitted = false
   let attempts = 0
   let ipcBuffer = ''
+  let lastPos = 0
+  let lastDur = 0
+  let lastPct = 0
+  let lastProgressEmitAt = 0
+
+  const emitProgress = (force = false) => {
+    if (!playingEmitted) return
+    const now = Date.now()
+    if (!force && (now - lastProgressEmitAt) < 2000) return
+    if (lastPos <= 0 && lastPct <= 0) return
+    lastProgressEmitAt = now
+    const effectivePct = lastPct > 0
+      ? Math.min(100, lastPct)
+      : (lastDur > 0 && lastPos <= lastDur + 1 ? Math.min(100, (lastPos / lastDur) * 100) : 0)
+    console.log(`PROGRESS:${lastPos.toFixed(2)}:${lastDur.toFixed(2)}:${effectivePct.toFixed(2)}`)
+  }
+
+  const queryPlaybackState = () => {
+    if (ipcSocket && !ipcSocket.destroyed) {
+      try {
+        ipcSocket.write(JSON.stringify({ command: ['get_property', 'time-pos'], request_id: 1 }) + '\n')
+        ipcSocket.write(JSON.stringify({ command: ['get_property', 'playback-time'], request_id: 2 }) + '\n')
+        if (playingEmitted) {
+          ipcSocket.write(JSON.stringify({ command: ['get_property', 'duration'], request_id: 5 }) + '\n')
+          ipcSocket.write(JSON.stringify({ command: ['get_property', 'percent-pos'], request_id: 6 }) + '\n')
+        }
+      } catch {}
+    }
+  }
 
   const markPlaying = () => {
     if (playingEmitted) return
     playingEmitted = true
     if (pollInterval) clearInterval(pollInterval)
     console.log('STATUS:PLAYING Reproduzindo no mpv')
-    if (ipcSocket && !ipcSocket.destroyed) {
-      ipcSocket.destroy()
-    }
-  }
-
-  const queryPlaybackState = () => {
-    if (ipcSocket && !ipcSocket.destroyed && !playingEmitted) {
-      try {
-        ipcSocket.write(JSON.stringify({ command: ['get_property', 'time-pos'] }) + '\n')
-        ipcSocket.write(JSON.stringify({ command: ['get_property', 'playback-time'] }) + '\n')
-      } catch {}
-    }
+    pollInterval = setInterval(queryPlaybackState, 2000)
   }
 
   const connectIpc = () => {
@@ -153,6 +176,9 @@ try {
       try {
         ipcSocket.write(JSON.stringify({ command: ['observe_property', 1, 'time-pos'] }) + '\n')
         ipcSocket.write(JSON.stringify({ command: ['observe_property', 2, 'playback-time'] }) + '\n')
+        ipcSocket.write(JSON.stringify({ command: ['observe_property', 5, 'duration'] }) + '\n')
+        ipcSocket.write(JSON.stringify({ command: ['observe_property', 6, 'percent-pos'] }) + '\n')
+        ipcSocket.write(JSON.stringify({ command: ['observe_property', 7, 'eof-reached'] }) + '\n')
         queryPlaybackState()
       } catch {}
 
@@ -172,10 +198,32 @@ try {
             const msg = JSON.parse(line)
             if (msg.event === 'playback-restart' || msg.event === 'file-loaded') {
               isMatch = true
-            } else if (msg.event === 'property-change' && (msg.name === 'time-pos' || msg.name === 'playback-time') && typeof msg.data === 'number') {
-              isMatch = true
+            } else if (msg.event === 'property-change') {
+              if ((msg.name === 'time-pos' || msg.name === 'playback-time') && typeof msg.data === 'number') {
+                isMatch = true
+                lastPos = Math.max(0, msg.data)
+                emitProgress(false)
+              } else if (msg.name === 'duration' && typeof msg.data === 'number') {
+                lastDur = Math.max(0, msg.data)
+              } else if (msg.name === 'percent-pos' && typeof msg.data === 'number') {
+                lastPct = Math.max(0, Math.min(100, msg.data))
+              } else if (msg.name === 'eof-reached' && msg.data === true) {
+                emitProgress(true)
+                console.log('STATUS:EOF')
+              }
             } else if (msg.error === 'success' && typeof msg.data === 'number') {
-              isMatch = true
+              if (!msg.request_id || msg.request_id === 1 || msg.request_id === 2) {
+                isMatch = true
+                lastPos = Math.max(0, msg.data)
+                emitProgress(false)
+              } else if (msg.request_id === 5) {
+                lastDur = Math.max(0, msg.data)
+              } else if (msg.request_id === 6) {
+                lastPct = Math.max(0, Math.min(100, msg.data))
+              }
+            } else if (msg.error === 'success' && msg.request_id === 7 && msg.data === true) {
+              emitProgress(true)
+              console.log('STATUS:EOF')
             }
           } catch {}
 
@@ -183,9 +231,8 @@ try {
             isMatch = true
           }
 
-          if (isMatch) {
+          if (isMatch && !playingEmitted) {
             markPlaying()
-            break
           }
         }
       })
@@ -202,7 +249,10 @@ try {
 
   exitCode = await new Promise((resolve, reject) => {
     player.once('error', reject)
-    player.once('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0)))
+    player.once('exit', (code, signal) => {
+      emitProgress(true)
+      resolve(code ?? (signal ? 1 : 0))
+    })
   })
 } catch (error) {
   console.error(error?.stack || String(error))

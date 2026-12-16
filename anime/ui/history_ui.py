@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from ..storage import history
+from ..storage import history, settings, watch_progress
 from .i18n import tr
 from .loader import bind_widgets, load_ui
 
@@ -27,7 +27,7 @@ class HistoryUI:
         clear_button = builder.get_object('clear_history_button')
         clear_button.connect('clicked', lambda *_: self.clear_history())
         self.set_pointer_cursor(clear_button)
-        self._install_smooth_scroll(history_scroll := builder.get_object('history_scroll'))
+        self._install_smooth_scroll(builder.get_object('history_scroll'))
         return builder.get_object('history_page')
 
     def show_history(self: AnimeAppProtocol):
@@ -44,8 +44,25 @@ class HistoryUI:
             episode = item.get('episode_file') or item.get('release') or tr('Release desconhecida')
             released = item.get('release') or ''
             watched = self.history_timestamp(item.get('watched_at', ''))
+            resume_text = ''
+            if settings.resume_playback():
+                resume_info = watch_progress.get_resume_position(
+                    anime_id=item.get('anilist_id'),
+                    episode_number=item.get('episode_number'),
+                    magnet=item.get('magnet'),
+                    file_index=item.get('file_index'),
+                    stream_url=item.get('stream_url'),
+                )
+                if resume_info:
+                    ts = watch_progress.format_timestamp(resume_info['position'])
+                    resume_text = tr(f'Continuar de {ts}')
+                elif item.get('position_seconds'):
+                    pos = float(item['position_seconds'])
+                    dur = float(item.get('duration_seconds') or 0.0)
+                    if pos >= watch_progress.MIN_RESUME_SECONDS and not watch_progress.is_near_end(pos, dur):
+                        resume_text = tr(f'Continuar de {watch_progress.format_timestamp(pos)}')
             details = '   ·   '.join(
-                value for value in (episode, item.get('size', ''), watched) if value
+                value for value in (episode, resume_text, item.get('size', ''), watched) if value
             )
 
             builder = load_ui('history_row')
@@ -55,6 +72,8 @@ class HistoryUI:
             if released and released != episode:
                 row.set_tooltip_text(released)
             play_button = builder.get_object('play_button')
+            if resume_text:
+                play_button.set_label(tr('Continuar'))
             play_button.connect(
                 'clicked', lambda *_args, selected=item: self.play_history_item(selected)
             )

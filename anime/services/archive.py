@@ -7,11 +7,11 @@ from urllib.request import Request, urlopen
 from . import torrent
 
 
-def _fetch_metadata(identifier, timeout=20):
+def _fetch_metadata(identifier, timeout=30):
     url = f'https://archive.org/metadata/{quote(identifier, safe="")}'
     request = Request(url, headers={'User-Agent': 'AnimeNyaa/1.0 (desktop app)'})
     with urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read(8_000_000).decode('utf-8', errors='replace'))
+        return json.loads(response.read(16_000_000).decode('utf-8', errors='replace'))
 
 
 def parse_url(query):
@@ -56,15 +56,19 @@ def _matches_subpath(name, subpath):
     return normalized == subpath or normalized.startswith(f'{subpath}/')
 
 
-def fetch_item(url):
+def fetch_item(url, on_status=None):
     """Fetch an Internet Archive item's video files as a batch entry."""
     canonical = parse_url(url)
     if not canonical:
         raise ValueError('Link do Internet Archive inválido.')
     identifier, subpath = _extract_location(canonical)
+    if on_status:
+        on_status('Consultando metadados no Internet Archive…')
     payload = _fetch_metadata(identifier)
     if not isinstance(payload, dict) or payload.get('error') or not isinstance(payload.get('files'), list):
         raise ValueError('Não foi possível obter os arquivos deste item do Internet Archive.')
+    if on_status:
+        on_status('Lendo lista de arquivos do Internet Archive…')
 
     video_exts = tuple(torrent.VIDEO_EXTENSIONS)
     candidates = []

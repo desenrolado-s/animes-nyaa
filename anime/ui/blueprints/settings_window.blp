@@ -40,6 +40,40 @@ Adw.PreferencesWindow settings_window {
       }
     }
 
+    Adw.PreferencesGroup playback_group {
+      title: _("Reprodução");
+
+      Adw.ActionRow {
+        title: _("Continuar de onde parou");
+        subtitle: _("Retomar episódios automaticamente a partir do último minuto assistido.");
+        activatable-widget: resume_playback_switch;
+
+        [suffix]
+        Gtk.Switch resume_playback_switch {
+          valign: center;
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Marcar como assistido após (%)");
+        subtitle: _("Porcentagem assistida para marcar o episódio automaticamente (0% marca ao abrir).");
+
+        [suffix]
+        Gtk.SpinButton watched_threshold_spin {
+          valign: center;
+          numeric: true;
+
+          adjustment: Gtk.Adjustment {
+            lower: 0;
+            upper: 100;
+            step-increment: 5;
+            page-increment: 10;
+            value: 80;
+          };
+        }
+      }
+    }
+
     Adw.PreferencesGroup downloads_group {
       title: _("Downloads temporários");
       description: _("Escolha onde o WebTorrent armazena os dados enquanto reproduz vídeos.");

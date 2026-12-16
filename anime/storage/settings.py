@@ -7,6 +7,7 @@ import time
 
 
 DEFAULT_TEMP_DIRECTORY = Path('/tmp')
+DEFAULT_WATCHED_THRESHOLD_PERCENT = 80
 
 
 def settings_path():
@@ -94,6 +95,42 @@ def set_language(language_code):
         raise ValueError('Unsupported language')
     value = load()
     value['language'] = language_code
+    _save(value)
+
+
+def resume_playback():
+    """Return whether episodes should resume from the last watched timestamp."""
+    value = load()
+    raw = value.get('resume_playback')
+    return True if raw is None else bool(raw)
+
+
+def set_resume_playback(enabled):
+    """Persist whether episodes should resume from the last watched timestamp."""
+    value = load()
+    value['resume_playback'] = bool(enabled)
+    _save(value)
+
+
+def watched_threshold_percent():
+    """Return the playback percentage (0-100) required to mark an episode watched."""
+    raw = load().get('watched_threshold_percent')
+    if isinstance(raw, bool) or raw is None:
+        return DEFAULT_WATCHED_THRESHOLD_PERCENT
+    try:
+        return max(0, min(100, int(raw)))
+    except (TypeError, ValueError):
+        return DEFAULT_WATCHED_THRESHOLD_PERCENT
+
+
+def set_watched_threshold_percent(percent):
+    """Persist the playback percentage (0-100) required to mark an episode watched."""
+    try:
+        clamped = max(0, min(100, int(percent)))
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Invalid watched threshold percentage') from exc
+    value = load()
+    value['watched_threshold_percent'] = clamped
     _save(value)
 
 

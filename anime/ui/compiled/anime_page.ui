@@ -475,6 +475,80 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                               </object>
                             </child>
                             <child>
+                              <object class="GtkRevealer" id="batch_search_loading_revealer">
+                                <property name="transition-type">5</property>
+                                <property name="transition-duration">180</property>
+                                <property name="reveal-child">false</property>
+                                <property name="child">
+                                  <object class="GtkBox" id="batch_search_loading_card">
+                                    <property name="orientation">0</property>
+                                    <property name="margin-bottom">4</property>
+                                    <style>
+                                      <class name="card"/>
+                                      <class name="batch-loading-banner"/>
+                                    </style>
+                                    <child>
+                                      <object class="GtkBox">
+                                        <property name="orientation">0</property>
+                                        <property name="spacing">12</property>
+                                        <property name="margin-top">10</property>
+                                        <property name="margin-bottom">10</property>
+                                        <property name="margin-start">14</property>
+                                        <property name="margin-end">14</property>
+                                        <property name="hexpand">true</property>
+                                        <child>
+                                          <object class="GtkSpinner" id="batch_search_spinner">
+                                            <property name="width-request">20</property>
+                                            <property name="height-request">20</property>
+                                            <property name="valign">3</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkBox">
+                                            <property name="orientation">1</property>
+                                            <property name="spacing">2</property>
+                                            <property name="hexpand">true</property>
+                                            <property name="valign">3</property>
+                                            <child>
+                                              <object class="GtkLabel" id="batch_search_loading_label">
+                                                <property name="label" translatable="yes">Buscando batches…</property>
+                                                <property name="xalign">0</property>
+                                                <property name="wrap">true</property>
+                                                <style>
+                                                  <class name="heading"/>
+                                                </style>
+                                              </object>
+                                            </child>
+                                            <child>
+                                              <object class="GtkLabel" id="batch_search_loading_detail">
+                                                <property name="label"></property>
+                                                <property name="xalign">0</property>
+                                                <property name="wrap">true</property>
+                                                <property name="visible">false</property>
+                                                <style>
+                                                  <class name="dim-label"/>
+                                                  <class name="caption"/>
+                                                </style>
+                                              </object>
+                                            </child>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkButton" id="batch_search_cancel_button">
+                                            <property name="label" translatable="yes">Cancelar</property>
+                                            <property name="valign">3</property>
+                                            <style>
+                                              <class name="flat"/>
+                                            </style>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+                            <child>
                               <object class="GtkScrolledWindow" id="batch_scroll">
                                 <property name="vexpand">true</property>
                                 <property name="hscrollbar-policy">2</property>
@@ -487,7 +561,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                       <class name="batch-list"/>
                                     </style>
                                     <child type="placeholder">
-                                      <object class="AdwStatusPage">
+                                      <object class="AdwStatusPage" id="batch_empty_status">
                                         <property name="icon-name">folder-videos-symbolic</property>
                                         <property name="title" translatable="yes">Nenhum batch salvo ainda</property>
                                         <property name="description" translatable="yes">Use “Buscar batches” ou cole um link do Nyaa ou Archive.org.</property>
@@ -495,6 +569,201 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                     </child>
                                   </object>
                                 </property>
+                              </object>
+                            </child>
+                          </object>
+                        </property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkStackPage">
+                        <property name="name">loading</property>
+                        <property name="child">
+                          <object class="GtkBox" id="batch_loading_page">
+                            <property name="orientation">1</property>
+                            <property name="spacing">10</property>
+                            <property name="margin-top">10</property>
+                            <property name="margin-bottom">12</property>
+                            <property name="margin-start">14</property>
+                            <property name="margin-end">14</property>
+                            <style>
+                              <class name="batch-loading-page"/>
+                            </style>
+                            <child>
+                              <object class="GtkBox" id="batch_loading_nav">
+                                <property name="spacing">8</property>
+                                <property name="valign">3</property>
+                                <property name="margin-bottom">2</property>
+                                <child>
+                                  <object class="GtkButton" id="batch_loading_back_button">
+                                    <property name="icon-name">go-previous-symbolic</property>
+                                    <property name="tooltip-text" translatable="yes">Voltar aos batches</property>
+                                    <style>
+                                      <class name="flat"/>
+                                    </style>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkLabel" id="batch_loading_heading">
+                                    <property name="label"></property>
+                                    <property name="xalign">0</property>
+                                    <property name="wrap">true</property>
+                                    <property name="hexpand">true</property>
+                                    <property name="max-width-chars">56</property>
+                                    <property name="ellipsize">3</property>
+                                    <style>
+                                      <class name="title-3"/>
+                                    </style>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkLabel" id="batch_loading_source_badge">
+                                    <property name="label"></property>
+                                    <property name="visible">false</property>
+                                    <property name="valign">3</property>
+                                    <style>
+                                      <class name="batch-source-badge"/>
+                                      <class name="batch-loading-source"/>
+                                    </style>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkBox">
+                                <property name="vexpand">true</property>
+                                <property name="hexpand">true</property>
+                                <property name="valign">3</property>
+                                <property name="halign">3</property>
+                                <child>
+                                  <object class="GtkBox" id="batch_loading_card">
+                                    <property name="orientation">1</property>
+                                    <property name="width-request">420</property>
+                                    <style>
+                                      <class name="card"/>
+                                      <class name="batch-loading-card"/>
+                                    </style>
+                                    <child>
+                                      <object class="GtkBox" id="batch_loading_card_inner">
+                                        <property name="orientation">1</property>
+                                        <property name="spacing">12</property>
+                                        <property name="margin-top">24</property>
+                                        <property name="margin-bottom">24</property>
+                                        <property name="margin-start">24</property>
+                                        <property name="margin-end">24</property>
+                                        <property name="halign">3</property>
+                                        <child>
+                                          <object class="GtkStack" id="batch_loading_icon_stack">
+                                            <property name="halign">3</property>
+                                            <property name="hhomogeneous">true</property>
+                                            <property name="vhomogeneous">true</property>
+                                            <child>
+                                              <object class="GtkStackPage">
+                                                <property name="name">spinner</property>
+                                                <property name="child">
+                                                  <object class="GtkDrawingArea" id="batch_loading_spinner">
+                                                    <property name="content-width">38</property>
+                                                    <property name="content-height">38</property>
+                                                    <property name="halign">3</property>
+                                                    <property name="valign">3</property>
+                                                    <style>
+                                                      <class name="accent"/>
+                                                      <class name="batch-loading-spinner"/>
+                                                    </style>
+                                                  </object>
+                                                </property>
+                                              </object>
+                                            </child>
+                                            <child>
+                                              <object class="GtkStackPage">
+                                                <property name="name">error</property>
+                                                <property name="child">
+                                                  <object class="GtkImage">
+                                                    <property name="icon-name">dialog-warning-symbolic</property>
+                                                    <property name="pixel-size">38</property>
+                                                    <property name="halign">3</property>
+                                                    <property name="valign">3</property>
+                                                    <style>
+                                                      <class name="warning"/>
+                                                    </style>
+                                                  </object>
+                                                </property>
+                                              </object>
+                                            </child>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkLabel" id="batch_loading_title">
+                                            <property name="label" translatable="yes">Carregando episódios do batch…</property>
+                                            <property name="xalign">0.5</property>
+                                            <property name="justify">2</property>
+                                            <property name="wrap">true</property>
+                                            <style>
+                                              <class name="title-3"/>
+                                            </style>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkLabel" id="batch_loading_status">
+                                            <property name="label"></property>
+                                            <property name="xalign">0.5</property>
+                                            <property name="justify">2</property>
+                                            <property name="wrap">true</property>
+                                            <property name="max-width-chars">46</property>
+                                            <style>
+                                              <class name="dim-label"/>
+                                            </style>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkProgressBar" id="batch_loading_progress">
+                                            <property name="width-request">280</property>
+                                            <property name="halign">3</property>
+                                            <property name="pulse-step">0.14</property>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkLabel" id="batch_loading_elapsed">
+                                            <property name="label"></property>
+                                            <property name="xalign">0.5</property>
+                                            <property name="justify">2</property>
+                                            <property name="wrap">true</property>
+                                            <property name="max-width-chars">46</property>
+                                            <style>
+                                              <class name="dim-label"/>
+                                              <class name="caption"/>
+                                            </style>
+                                          </object>
+                                        </child>
+                                        <child>
+                                          <object class="GtkBox" id="batch_loading_actions">
+                                            <property name="spacing">10</property>
+                                            <property name="halign">3</property>
+                                            <property name="margin-top">4</property>
+                                            <child>
+                                              <object class="GtkButton" id="batch_loading_retry_button">
+                                                <property name="label" translatable="yes">Tentar novamente</property>
+                                                <property name="visible">false</property>
+                                                <style>
+                                                  <class name="suggested-action"/>
+                                                  <class name="pill"/>
+                                                </style>
+                                              </object>
+                                            </child>
+                                            <child>
+                                              <object class="GtkButton" id="batch_loading_cancel_button">
+                                                <property name="label" translatable="yes">Cancelar</property>
+                                                <style>
+                                                  <class name="pill"/>
+                                                </style>
+                                              </object>
+                                            </child>
+                                          </object>
+                                        </child>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
                               </object>
                             </child>
                           </object>

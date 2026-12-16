@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from anime.services import anilist, archive, episode_titles, kitsu, lastfm, nyaa, torrent
+from anime.services import anilist, archive, episode_titles, kitsu, lastfm, mpv_ipc, nyaa, torrent
 from anime.storage import history, lastfm_progress, settings, watch_progress
 from anime.ui.i18n import tr
 
@@ -418,15 +418,102 @@ class LastFmTests(unittest.TestCase):
 
 class PlaybackStatusTests(unittest.TestCase):
     def test_status_translations(self):
-        settings.set_language('en')
-        self.assertEqual(tr('Cancelar reprodução'), 'Cancel playback')
-        self.assertEqual(tr('Conectando ao WebTorrent…'), 'Connecting to WebTorrent…')
-        self.assertEqual(tr('Conectando aos peers do torrent…'), 'Connecting to torrent peers…')
-        self.assertEqual(tr('Conectado a 5 peer(s)…'), 'Connected to 5 peer(s)…')
-        self.assertEqual(tr('Reproduzindo no mpv'), 'Playing in mpv')
-        self.assertEqual(tr('Reprodução cancelada.'), 'Playback cancelled.')
-        settings.set_language('pt')
-        self.assertEqual(tr('Cancelar reprodução'), 'Cancelar reprodução')
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            settings.set_language('en')
+            self.assertEqual(tr('Cancelar reprodução'), 'Cancel playback')
+            self.assertEqual(tr('Conectando ao WebTorrent…'), 'Connecting to WebTorrent…')
+            self.assertEqual(tr('Conectando aos peers do torrent…'), 'Connecting to torrent peers…')
+            self.assertEqual(tr('Conectado a 5 peer(s)…'), 'Connected to 5 peer(s)…')
+            self.assertEqual(tr('Reproduzindo no mpv'), 'Playing in mpv')
+            self.assertEqual(tr('Reprodução cancelada.'), 'Playback cancelled.')
+            self.assertEqual(tr('Conectando ao Internet Archive…'), 'Connecting to Internet Archive…')
+            self.assertEqual(tr('Carregando vídeo no mpv… (42%)'), 'Buffering video in mpv… (42%)')
+            self.assertEqual(tr('mpv encerrou com código 2.'), 'mpv exited with code 2.')
+            self.assertEqual(
+                tr('Tempo decorrido: 0:18 · Batches grandes podem demorar um pouco, mas o carregamento continua ativo.'),
+                'Elapsed time: 0:18 · Large batches can take a while, but loading is still active.',
+            )
+            settings.set_language('pt')
+            self.assertEqual(tr('Cancelar reprodução'), 'Cancelar reprodução')
+
+    def test_archive_and_torrent_progress_and_cancellation(self):
+        import threading
+
+        statuses = []
+        metadata = {
+            'metadata': {'title': 'Sample'},
+            'files': [{'name': 'ep01.mkv', 'size': '1000', 'source': 'original'}],
+        }
+        with patch.object(archive, '_fetch_metadata', return_value=metadata):
+            archive.fetch_item('https://archive.org/download/sample-id', on_status=statuses.append)
+        self.assertGreaterEqual(len(statuses), 2)
+
+        cancel_event = threading.Event()
+        cancel_event.set()
+        with self.assertRaises(RuntimeError):
+            torrent.list_video_files('magnet:?xt=urn:btih:abc', cancel_event=cancel_event)
+
+        self.assertFalse(mpv_ipc.is_playback_started_msg({'error': 'success', 'request_id': 4, 'data': 0}))
+        self.assertTrue(mpv_ipc.is_playback_started_msg({'error': 'success', 'request_id': 1, 'data': 0.5}))
+        self.assertTrue(mpv_ipc.is_playback_started_msg({'event': 'file-loaded'}))
+        self.assertEqual(
+            mpv_ipc.extract_buffering_pct({'event': 'property-change', 'name': 'cache-buffering-state', 'data': 67}),
+            67,
+        )
+        self.assertEqual(
+            mpv_ipc.extract_progress_update({'event': 'property-change', 'name': 'duration', 'data': 1420.5}),
+            ('duration', 1420.5),
+        )
+        self.assertEqual(
+            mpv_ipc.extract_progress_update({'error': 'success', 'request_id': 6, 'data': 82.0}),
+            ('percent', 82.0),
+        )
+        self.assertTrue(mpv_ipc.is_eof_reached_msg({'event': 'property-change', 'name': 'eof-reached', 'data': True}))
+        self.assertEqual(mpv_ipc.parse_progress_line('PROGRESS:342.50:1420.00:24.12'), (342.5, 1420.0, 24.12))
+
+    def test_resume_positions_and_playback_settings_round_trip(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            self.assertTrue(settings.resume_playback())
+            self.assertEqual(settings.watched_threshold_percent(), 80)
+
+            settings.set_resume_playback(False)
+            settings.set_watched_threshold_percent(85)
+            self.assertFalse(settings.resume_playback())
+            self.assertEqual(settings.watched_threshold_percent(), 85)
+
+            settings.set_watched_threshold_percent(150)
+            self.assertEqual(settings.watched_threshold_percent(), 100)
+
+            # Positions under 5s are ignored
+            self.assertFalse(
+                watch_progress.save_resume_position(
+                    3.0, 1400.0, anime_id=10, episode_number=2, stream_url='https://archive.org/download/a/02.mkv',
+                )
+            )
+            self.assertIsNone(
+                watch_progress.get_resume_position(
+                    anime_id=10, episode_number=2, stream_url='https://archive.org/download/a/02.mkv',
+                )
+            )
+
+            # Meaningful position persists under both exact URL/file and episode keys
+            self.assertTrue(
+                watch_progress.save_resume_position(
+                    420.0, 1400.0, anime_id=10, episode_number=2, stream_url='https://archive.org/download/a/02.mkv',
+                )
+            )
+            by_ep = watch_progress.get_resume_position(anime_id=10, episode_number=2)
+            self.assertIsNotNone(by_ep)
+            self.assertEqual(by_ep['position'], 420.0)
+            self.assertAlmostEqual(by_ep['percent'], 30.0, places=1)
+
+            # Near-end (>=95% or last 15s) clears resume position automatically
+            self.assertFalse(
+                watch_progress.save_resume_position(
+                    1390.0, 1400.0, anime_id=10, episode_number=2, stream_url='https://archive.org/download/a/02.mkv',
+                )
+            )
+            self.assertIsNone(watch_progress.get_resume_position(anime_id=10, episode_number=2))
 
     def test_session_isolation_ignores_stale_events(self):
         from unittest.mock import MagicMock
