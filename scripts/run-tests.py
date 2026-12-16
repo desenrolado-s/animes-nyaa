@@ -15,6 +15,7 @@ from typing import TextIO
 MODULE_LABELS = {
     'test_blueprints': 'Blueprints',
     'test_core': 'Core',
+    'test_mcp': 'MCP',
     'test_myanimelist': 'MyAnimeList',
     'test_ui_layout': 'UI Layout',
 }
@@ -30,6 +31,7 @@ WORD_OVERRIDES = {
     'patch': 'PATCH',
     'url': 'URL',
     'mpv': 'mpv',
+    'mcp': 'MCP',
     'nyaa': 'Nyaa',
     'lastfm': 'Last.fm',
     'myanimelist': 'MyAnimeList',

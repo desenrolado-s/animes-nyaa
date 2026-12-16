@@ -382,9 +382,19 @@ _PT_TO_EN = {
     'Analisando legendas ou pausas do áudio…': 'Inspecting subtitles or audio pauses…',
     'Analisando pausas no áudio para gerar timings…': 'Detecting audio pauses to generate timings…',
     'Prompt copiado sem áudio/timings porque este episódio de torrent ainda não foi baixado — baixe-o na aba “Arquivo e Player” para extrair .wav e falas.': 'Prompt copied without audio/timings because this torrent episode is not downloaded yet — download it in “File and Player” to extract .wav and dialogue.',
+    'Servidor MCP (Controle por IA)': 'MCP Server (AI Control)',
+    'Permite que assistentes de IA busquem animes/batches, traduzam OP/ED e controlem o reprodutor.': 'Allows AI assistants to search anime/batches, translate OP/ED, and control the player.',
+    'Servidor MCP HTTP local': 'Local HTTP MCP server',
+    'Copiar URL': 'Copy URL',
+    'Porta HTTP local': 'Local HTTP port',
+    'Requer reabrir o aplicativo ao alterar.': 'Restart the app after changing the port.',
+    'Comando MCP (stdio)': 'MCP command (stdio)',
+    'Copiar config': 'Copy config',
+    'Configuração MCP stdio copiada para a área de transferência.': 'MCP stdio config copied to clipboard.',
 }
 
 _PT_PATTERNS = (
+    (re.compile(r'URL do MCP copiada: (.+)'), 'MCP URL copied: {}'),
     (re.compile(r'Tempo: (\d+:\d{2}) · Link remoto ainda respondendo… Baixe o episódio para resposta instantânea\.'), 'Elapsed: {} · Remote link still responding… Download episode for instant results.'),
     (re.compile(r'Tempo: (\d+:\d{2}) · Vídeo não baixado — (.+) \(pode levar alguns segundos\)'), 'Elapsed: {} · Not downloaded — {} (may take a few seconds)'),
     (re.compile(r'Tempo: (\d+:\d{2}) · Vídeo não baixado — aguardando servidor remoto…'), 'Elapsed: {} · Not downloaded — waiting for remote server…'),

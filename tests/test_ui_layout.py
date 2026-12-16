@@ -1474,6 +1474,8 @@ class DetailLayoutTests(unittest.TestCase):
                     proc = mock_popen.return_value
                     proc.poll.return_value = None
                     proc.wait.return_value = 0
+                    proc.stdout = None
+                    proc.returncode = 0
                     self.app.play_item(
                         {
                             'title': 'Monster - Chapter 11.mkv',
@@ -1910,6 +1912,8 @@ class DetailLayoutTests(unittest.TestCase):
                 proc = mock_popen.return_value
                 proc.poll.return_value = None
                 proc.wait.return_value = 0
+                proc.stdout = None
+                proc.returncode = 0
                 self.app._loading_direct_url = None
                 self.app.play_item(
                     item,

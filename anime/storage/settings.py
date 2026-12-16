@@ -8,6 +8,7 @@ import time
 
 DEFAULT_TEMP_DIRECTORY = Path('/tmp')
 DEFAULT_WATCHED_THRESHOLD_PERCENT = 80
+DEFAULT_MCP_HTTP_PORT = 47832
 
 
 def settings_path():
@@ -216,6 +217,44 @@ def mal_credentials():
             'redirect_uri': value.get('redirect_uri', ''),
             'access_token': value.get('access_token', ''), 'refresh_token': value.get('refresh_token', ''),
             'expires_at': value.get('expires_at', 0), 'username': value.get('username', '')}
+
+
+def mcp_http_enabled():
+    """Return whether the optional local HTTP MCP server should run alongside the desktop app."""
+    raw = load().get('mcp_http_enabled')
+    return True if raw is None else bool(raw)
+
+
+def set_mcp_http_enabled(enabled):
+    """Persist whether the optional local HTTP MCP server is enabled."""
+    value = load()
+    value['mcp_http_enabled'] = bool(enabled)
+    _save(value)
+
+
+def mcp_http_port():
+    """Return the local loopback port for the optional HTTP MCP server."""
+    raw = load().get('mcp_http_port')
+    if isinstance(raw, bool) or raw is None:
+        return DEFAULT_MCP_HTTP_PORT
+    try:
+        port = int(raw)
+        return port if 1024 <= port <= 65535 else DEFAULT_MCP_HTTP_PORT
+    except (TypeError, ValueError):
+        return DEFAULT_MCP_HTTP_PORT
+
+
+def set_mcp_http_port(port):
+    """Persist the local loopback port (1024-65535) for the optional HTTP MCP server."""
+    try:
+        numeric = int(port)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Invalid MCP HTTP port') from exc
+    if not (1024 <= numeric <= 65535):
+        raise ValueError('MCP HTTP port must be between 1024 and 65535')
+    value = load()
+    value['mcp_http_port'] = numeric
+    _save(value)
 
 
 def set_mal_credentials(**changes):

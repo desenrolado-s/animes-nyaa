@@ -209,6 +209,63 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             </child>
           </object>
         </child>
+        <child>
+          <object class="AdwPreferencesGroup" id="mcp_group">
+            <property name="title" translatable="yes">Servidor MCP (Controle por IA)</property>
+            <property name="description" translatable="yes">Permite que assistentes de IA busquem animes/batches, traduzam OP/ED e controlem o reprodutor.</property>
+            <child>
+              <object class="AdwActionRow" id="mcp_http_row">
+                <property name="title" translatable="yes">Servidor MCP HTTP local</property>
+                <property name="subtitle">http://127.0.0.1:47832/mcp</property>
+                <property name="activatable-widget">mcp_http_switch</property>
+                <child type="suffix">
+                  <object class="GtkButton" id="copy_mcp_http_button">
+                    <property name="label" translatable="yes">Copiar URL</property>
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+                <child type="suffix">
+                  <object class="GtkSwitch" id="mcp_http_switch">
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwActionRow">
+                <property name="title" translatable="yes">Porta HTTP local</property>
+                <property name="subtitle" translatable="yes">Requer reabrir o aplicativo ao alterar.</property>
+                <child type="suffix">
+                  <object class="GtkSpinButton" id="mcp_port_spin">
+                    <property name="valign">3</property>
+                    <property name="numeric">true</property>
+                    <property name="adjustment">
+                      <object class="GtkAdjustment">
+                        <property name="lower">1024</property>
+                        <property name="upper">65535</property>
+                        <property name="step-increment">1</property>
+                        <property name="page-increment">10</property>
+                        <property name="value">47832</property>
+                      </object>
+                    </property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwActionRow" id="mcp_stdio_row">
+                <property name="title" translatable="yes">Comando MCP (stdio)</property>
+                <property name="subtitle">python3 -m anime.mcp_server</property>
+                <child type="suffix">
+                  <object class="GtkButton" id="copy_mcp_stdio_button">
+                    <property name="label" translatable="yes">Copiar config</property>
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+          </object>
+        </child>
       </object>
     </child>
   </object>

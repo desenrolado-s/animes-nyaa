@@ -315,16 +315,13 @@ class ResultsUI:
         anime_titles = [title for title in anime_titles if title]
         if not anime_titles:
             anime_titles = [self.active_query]
+        if mode == 'batch':
+            return nyaa.build_batch_query_sets(
+                [titles.get(key, '') for key in ('english', 'romaji', 'native')],
+                fallback_query=self.active_query,
+            )
         seasons = [nyaa.season_number_from_title(title) for title in anime_titles]
         season = next((value for value in seasons if value is not None), None)
-        if mode == 'batch':
-            season_tag = f'S{season:02d}' if season is not None else 'S01'
-            query_groups = []
-            for title in anime_titles:
-                base = nyaa.strip_season_from_title(title) or title
-                terms = [f'{title} batch', f'{title} complete', f'{title} season', f'{base} {season_tag}']
-                query_groups.append(list(dict.fromkeys(terms)))
-            return query_groups
         search_titles = []
         for title in anime_titles:
             without_season = nyaa.strip_season_from_title(title)
@@ -1590,7 +1587,17 @@ class ResultsUI:
         self.playback_session_counter = session_id
         self.current_playback_session_id = session_id
         self._loading_direct_url = direct_target or None
+        self._active_mpv_ipc_socket = ipc_socket_path
         display_title = file_name or item.get('title', 'Anime')
+        self._active_playback_info = {
+            'title': display_title,
+            'episode_number': episode_number,
+            'anime_id': anime_id,
+            'file_name': file_name,
+            'stream_url': direct_url,
+            'is_local': local_path is not None,
+            'direct_stream': bool(direct_target),
+        }
         if start_seconds > 0:
             resume_ts = watch_progress.format_timestamp(start_seconds)
             if local_path is not None:
@@ -1721,6 +1728,8 @@ class ResultsUI:
             self._handle_playback_progress_sample(progress_context, progress_state, final=True)
             if session_id is None or session_id == getattr(self, 'current_playback_session_id', session_id):
                 self._loading_direct_url = None
+                self._active_mpv_ipc_socket = None
+                self._active_playback_info = None
             cancelled = session_id in getattr(self, 'cancelled_playback_sessions', ())
             if getattr(self, 'cancelled_playback_sessions', None) and session_id in self.cancelled_playback_sessions:
                 self.cancelled_playback_sessions.discard(session_id)

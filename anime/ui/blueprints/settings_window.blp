@@ -186,5 +186,57 @@ Adw.PreferencesWindow settings_window {
         }
       }
     }
+
+    Adw.PreferencesGroup mcp_group {
+      title: _("Servidor MCP (Controle por IA)");
+      description: _("Permite que assistentes de IA busquem animes/batches, traduzam OP/ED e controlem o reprodutor.");
+
+      Adw.ActionRow mcp_http_row {
+        title: _("Servidor MCP HTTP local");
+        subtitle: "http://127.0.0.1:47832/mcp";
+        activatable-widget: mcp_http_switch;
+
+        [suffix]
+        Gtk.Button copy_mcp_http_button {
+          label: _("Copiar URL");
+          valign: center;
+        }
+
+        [suffix]
+        Gtk.Switch mcp_http_switch {
+          valign: center;
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Porta HTTP local");
+        subtitle: _("Requer reabrir o aplicativo ao alterar.");
+
+        [suffix]
+        Gtk.SpinButton mcp_port_spin {
+          valign: center;
+          numeric: true;
+
+          adjustment: Gtk.Adjustment {
+            lower: 1024;
+            upper: 65535;
+            step-increment: 1;
+            page-increment: 10;
+            value: 47832;
+          };
+        }
+      }
+
+      Adw.ActionRow mcp_stdio_row {
+        title: _("Comando MCP (stdio)");
+        subtitle: "python3 -m anime.mcp_server";
+
+        [suffix]
+        Gtk.Button copy_mcp_stdio_button {
+          label: _("Copiar config");
+          valign: center;
+        }
+      }
+    }
   }
 }

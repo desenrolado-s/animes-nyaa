@@ -1,7 +1,9 @@
 """GTK application shell and composition of the UI components."""
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 import signal
 import subprocess
 import sys
@@ -15,7 +17,7 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk
 
-from .services import lastfm
+from .services import anilist, app_control, lastfm, mcp_core, mcp_transport
 from .storage import settings
 from .ui.catalog_ui import CatalogUI
 from .ui.common import CommonUI
@@ -101,6 +103,10 @@ class AnimeApp(
         self.current_playback_session_id = None
         self.cancelled_playback_sessions = set()
         self._loading_direct_url = None
+        self._active_mpv_ipc_socket = None
+        self._active_playback_info = None
+        self._control_socket_server: app_control.ControlSocketServer | None = None
+        self._mcp_http_server: mcp_transport.McpHttpServer | None = None
 
     def _configure_bundled_icon_fallback(self, display):
         bundle = getattr(sys, '_MEIPASS', None)
@@ -205,10 +211,203 @@ class AnimeApp(
         self.window.present()
         if not self.smoke:
             threading.Thread(target=settings.cleanup_temporary_directory, daemon=True).start()
+            self._ensure_mcp_bridges()
         if self.smoke:
             GLib.timeout_add(300, lambda: (self.quit(), False)[1])
         else:
             self.load_catalog(reset=True)
+
+    def do_shutdown(self):
+        self._stop_mcp_bridges()
+        Adw.Application.do_shutdown(self)
+
+    def _ensure_mcp_bridges(self) -> None:
+        if self._control_socket_server is None:
+            try:
+                srv = app_control.ControlSocketServer(self._dispatch_live_control)
+                srv.start()
+                self._control_socket_server = srv
+            except OSError:
+                self._control_socket_server = None
+        if settings.mcp_http_enabled() and self._mcp_http_server is None:
+            self._start_mcp_http_server()
+
+    def _start_mcp_http_server(self) -> None:
+        if self._mcp_http_server is not None:
+            return
+        try:
+            mcp_srv = mcp_core.AnimeMcpServer(live_handler=self._dispatch_live_control)
+            http_srv = mcp_transport.McpHttpServer(mcp_srv, port=settings.mcp_http_port())
+            http_srv.start()
+            self._mcp_http_server = http_srv
+        except OSError:
+            self._mcp_http_server = None
+
+    def _stop_mcp_http_server(self) -> None:
+        if self._mcp_http_server is not None:
+            self._mcp_http_server.stop()
+            self._mcp_http_server = None
+
+    def _stop_mcp_bridges(self) -> None:
+        if self._control_socket_server is not None:
+            self._control_socket_server.stop()
+            self._control_socket_server = None
+        self._stop_mcp_http_server()
+
+    def _dispatch_live_control(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
+        """Run a live app control command safely on the GTK main loop."""
+        box: dict[str, Any] = {}
+        done = threading.Event()
+
+        def on_main() -> bool:
+            try:
+                box['result'] = self._execute_live_control_on_main(action, params)
+            except Exception as exc:
+                box['error'] = exc
+            finally:
+                done.set()
+            return False
+
+        GLib.idle_add(on_main)
+        if not done.wait(timeout=15.0):
+            raise TimeoutError(f'Timeout executando ação {action} na interface GTK.')
+        if 'error' in box:
+            raise box['error']
+        return box.get('result') or {}
+
+    def _execute_live_control_on_main(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
+        if action == 'get_state':
+            anime_obj = getattr(self, 'current_anime', None)
+            anime_summary = (
+                {'id': anime_obj.get('id'), 'title': anilist.display_title(anime_obj)}
+                if isinstance(anime_obj, dict)
+                else None
+            )
+            active_downloads = []
+            if hasattr(self, '_download_manager_lock') and hasattr(self, '_active_downloads_map'):
+                with self._download_manager_lock():
+                    for task in self._active_downloads_map().values():
+                        active_downloads.append({
+                            'hash': task.get('hash'),
+                            'file_name': task.get('file_name'),
+                            'percent': task.get('percent'),
+                            'status': task.get('status'),
+                            'status_text': task.get('status_text'),
+                        })
+            ipc_sock = getattr(self, '_active_mpv_ipc_socket', None)
+            playback_status = None
+            if ipc_sock:
+                try:
+                    playback_status = app_control.query_mpv_status(ipc_sock)
+                except Exception:
+                    playback_status = getattr(self, '_active_playback_info', None)
+            elif getattr(self, '_active_playback_info', None):
+                playback_status = dict(self._active_playback_info)
+            return {
+                'current_anime': anime_summary,
+                'active_page': self.stack.get_visible_child_name() if hasattr(self, 'stack') else None,
+                'active_downloads': active_downloads,
+                'playback': playback_status,
+                'mcp_http_url': self._mcp_http_server.url if self._mcp_http_server else None,
+            }
+
+        if action == 'open_anime':
+            media = params.get('media')
+            if not isinstance(media, dict):
+                raise ValueError('media inválido para open_anime.')
+            self.open_anime(media)
+            tab = params.get('tab')
+            if tab in ('episodes', 'batches') and hasattr(self, 'episode_tab_stack'):
+                self.episode_tab_stack.set_visible_child_name(tab)
+                if tab == 'batches' and hasattr(self, 'search_batches'):
+                    self.search_batches(edited=False)
+            self.window.present()
+            return {'opened_id': media.get('id')}
+
+        if action == 'refresh_ui':
+            if hasattr(self, 'refresh_download_indicators'):
+                self.refresh_download_indicators()
+            refresh_modal = getattr(self, '_active_episode_options_refresh', None)
+            if callable(refresh_modal):
+                refresh_modal()
+            if hasattr(self, 'render_my_list'):
+                self.render_my_list()
+            if hasattr(self, 'render_history'):
+                self.render_history()
+            return {'refreshed': True}
+
+        if action == 'start_download':
+            item = {
+                'title': params.get('file_name') or 'Episódio',
+                'magnet': params.get('magnet'),
+                'stream_url': params.get('stream_url'),
+                'anime_title': params.get('anime_title'),
+                'anilist_id': params.get('anime_id'),
+            }
+            dl_hash = self.start_episode_download(
+                item,
+                use_current_anime=False,
+                file_index=params.get('file_index'),
+                file_name=params.get('file_name'),
+                episode_number=params.get('episode_number'),
+                stream_url=params.get('stream_url'),
+            )
+            return {'status': 'started', 'download_hash': dl_hash}
+
+        if action == 'play_episode':
+            item = {
+                'title': params.get('file_name') or 'Episódio',
+                'magnet': params.get('magnet'),
+                'stream_url': params.get('stream_url'),
+                'anime_title': params.get('anime_title'),
+                'anilist_id': params.get('anime_id'),
+            }
+            if params.get('file_path') and not item['stream_url'] and not item['magnet']:
+                item['stream_url'] = str(Path(params['file_path']).expanduser())
+            self.play_item(
+                item,
+                use_current_anime=False,
+                file_index=params.get('file_index'),
+                file_name=params.get('file_name'),
+                episode_number=params.get('episode_number'),
+                stream_url=params.get('stream_url') or item.get('stream_url'),
+                subtitle_sid=params.get('subtitle_sid'),
+                use_local=bool(params.get('use_local', True)),
+            )
+            return {'playing': True}
+
+        if action == 'player_control':
+            ctrl = str(params.get('action') or 'get_status')
+            value = params.get('value')
+            if ctrl == 'stop':
+                self.cancel_current_playback()
+                return {'stopped': True}
+            ipc_sock = getattr(self, '_active_mpv_ipc_socket', None)
+            if not ipc_sock:
+                raise RuntimeError('Nenhum reprodutor mpv ativo com IPC no momento.')
+            if ctrl == 'get_status':
+                return app_control.query_mpv_status(ipc_sock)
+            if ctrl == 'pause':
+                app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'pause', True])
+            elif ctrl == 'resume':
+                app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'pause', False])
+            elif ctrl == 'toggle_pause':
+                app_control.send_mpv_ipc_command(ipc_sock, ['cycle', 'pause'])
+            elif ctrl == 'seek':
+                app_control.send_mpv_ipc_command(ipc_sock, ['seek', float(value or 0), 'relative'])
+            elif ctrl == 'seek_absolute':
+                app_control.send_mpv_ipc_command(ipc_sock, ['seek', float(value or 0), 'absolute'])
+            elif ctrl == 'set_subtitle_sid':
+                arg = int(value) if value not in (None, 'no', 'auto') else (value or 'auto')
+                app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'sid', arg])
+            elif ctrl == 'set_secondary_sid':
+                arg = int(value) if value not in (None, 'no', 'auto') else (value or 'no')
+                app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'secondary-sid', arg])
+            else:
+                raise ValueError(f'Ação desconhecida para player_control: {ctrl}')
+            return app_control.query_mpv_status(ipc_sock)
+
+        raise ValueError(f'Ação desconhecida: {action}')
 
     def show_playback_status(self, title, status_text, process=None, session_id=None):
         self.playback_process = process
@@ -318,6 +517,51 @@ class AnimeApp(
 
         page = builder.get_object('general_page')
         page.add(self.build_mal_settings())
+
+        mcp_http_row = builder.get_object('mcp_http_row')
+        mcp_http_switch = builder.get_object('mcp_http_switch')
+        mcp_port_spin = builder.get_object('mcp_port_spin')
+        copy_mcp_http_button = builder.get_object('copy_mcp_http_button')
+        copy_mcp_stdio_button = builder.get_object('copy_mcp_stdio_button')
+
+        def _sync_mcp_subtitle() -> None:
+            port = settings.mcp_http_port()
+            mcp_http_row.set_subtitle(f'http://127.0.0.1:{port}/mcp')
+
+        mcp_http_switch.set_active(settings.mcp_http_enabled())
+        mcp_port_spin.set_value(settings.mcp_http_port())
+        _sync_mcp_subtitle()
+
+        def on_mcp_http_toggled(switch, *_args) -> None:
+            enabled = bool(switch.get_active())
+            settings.set_mcp_http_enabled(enabled)
+            if enabled:
+                self._start_mcp_http_server()
+            else:
+                self._stop_mcp_http_server()
+
+        def on_mcp_port_changed(spin, *_args) -> None:
+            try:
+                settings.set_mcp_http_port(int(spin.get_value()))
+            except (OSError, ValueError):
+                return
+            _sync_mcp_subtitle()
+
+        def on_copy_mcp_http(*_args) -> None:
+            url = f'http://127.0.0.1:{settings.mcp_http_port()}/mcp'
+            window.get_clipboard().set(url)
+            self.show_notice(tr(f'URL do MCP copiada: {url}'))
+
+        def on_copy_mcp_stdio(*_args) -> None:
+            cfg = json.dumps({'command': 'python3', 'args': ['-m', 'anime.mcp_server']}, ensure_ascii=False)
+            window.get_clipboard().set(cfg)
+            self.show_notice(tr('Configuração MCP stdio copiada para a área de transferência.'))
+
+        mcp_http_switch.connect('notify::active', on_mcp_http_toggled)
+        mcp_port_spin.connect('value-changed', on_mcp_port_changed)
+        copy_mcp_http_button.connect('clicked', on_copy_mcp_http)
+        copy_mcp_stdio_button.connect('clicked', on_copy_mcp_stdio)
+
         self.settings_window = window
         window.present()
 
@@ -576,6 +820,12 @@ class AnimeApp(
 
 def main(argv=None):
     argv = list(sys.argv if argv is None else argv)
+    if '--mcp-http' in argv[1:]:
+        from .mcp_server import main as mcp_main
+        return mcp_main(['--http', *[a for a in argv[1:] if a != '--mcp-http']])
+    if '--mcp' in argv[1:]:
+        from .mcp_server import main as mcp_main
+        return mcp_main([a for a in argv[1:] if a != '--mcp'])
     Adw.init()
     app = AnimeApp(smoke='--smoke-test' in argv)
     status = app.run([argv[0]])

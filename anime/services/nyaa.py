@@ -301,6 +301,45 @@ def strip_season_from_title(title):
     return re.sub(r'\s*[-:–—]+\s*$', '', cleaned).strip()
 
 
+def build_batch_query_sets(titles, fallback_query=''):
+    """Build prioritized Nyaa batch query variants for an anime's candidate titles."""
+    unique_titles = [str(t).strip() for t in (titles or ()) if str(t or '').strip()]
+    unique_titles = list(dict.fromkeys(unique_titles))
+    if not unique_titles and str(fallback_query or '').strip():
+        unique_titles = [str(fallback_query).strip()]
+    seasons = [season_number_from_title(title) for title in unique_titles]
+    season = next((value for value in seasons if value is not None), None)
+    season_tag = f'S{season:02d}' if season is not None else 'S01'
+    query_groups = []
+    for title in unique_titles:
+        base = strip_season_from_title(title) or title
+        terms = [f'{title} batch', f'{title} complete', f'{title} season', f'{base} {season_tag}']
+        query_groups.append(list(dict.fromkeys(terms)))
+    return query_groups
+
+
+def search_batches_for_queries(query_sets, category='1_0', *, edited=False, limit=50):
+    """Run batch queries sequentially until non-empty matching batch rows are found."""
+    rows = []
+    searched = []
+    for queries in query_sets:
+        seen = set()
+        for search_query in queries:
+            searched.append(search_query)
+            for result in search(search_query, category=category, limit=limit):
+                batch = is_batch_title(result.get('title', ''))
+                if not edited and not batch:
+                    continue
+                result['is_batch'] = True
+                magnet = result.get('magnet')
+                if magnet not in seen:
+                    seen.add(magnet)
+                    rows.append(result)
+        if rows:
+            break
+    return sort_releases_by_trusted(rows), searched
+
+
 _EPISODE_TECH_NOISE_RE = re.compile(
     r'\[[0-9A-Fa-f]{8}\]'
     r'|\b(?:x|h\.?)26[45]\b'

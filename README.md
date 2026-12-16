@@ -72,6 +72,31 @@ Create an API client at https://myanimelist.net/apiconfig and register the same 
 
 Tracking is opt-in per anime: use **Track on MyAnimeList** in the anime overview. Opening an untracked anime never reads or updates its MyAnimeList entry. For tracked anime, opening imports the remote watched count without modifying it. Playback and manually marking watched episodes can advance the remote count, but never reduce it automatically. Use **Edit MyAnimeList** to explicitly change status, progress, score or rewatch fields, including reducing progress when desired. Local marks outside the consecutive sequence are kept locally. If an automatic update fails, it is not retried automatically; retry the action or use the editor. Tokens are stored in the application's settings file with owner-only permissions. Disconnect in Settings to remove them.
 
+## MCP Server (AI Control & OP/ED Subtitling)
+
+Anime Nyaa exposes a built-in Model Context Protocol (MCP) server so AI assistants can search AniList & batches (Nyaa / Internet Archive), inspect/download episodes, extract OP/ED audio and synced `.srt` timings, apply combined OP + ED subtitles without overriding episode dialogue, manage My List / watch progress, and control the open GTK app & `mpv` player live.
+
+### Stdio mode (Claude Desktop, Cursor, Antigravity CLI, etc.)
+
+```json
+{
+  "mcpServers": {
+    "anime-nyaa": {
+      "command": "python3",
+      "args": ["-m", "anime.mcp_server"]
+    }
+  }
+}
+```
+
+Or using the packaged binary / launcher: `./anime-nyaa --mcp`.
+
+### Local HTTP mode
+
+While the desktop app is open (configurable in **Settings → MCP Server**), a loopback HTTP JSON-RPC endpoint is served on:
+
+`http://127.0.0.1:47832/mcp` (health check at `http://127.0.0.1:47832/health`).
+
 ## License
 
 This project is licensed under the [GNU General Public License v3.0](LICENSE).
