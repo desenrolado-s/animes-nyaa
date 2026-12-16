@@ -75,8 +75,27 @@ Adw.PreferencesWindow settings_window {
     }
 
     Adw.PreferencesGroup downloads_group {
-      title: _("Downloads temporários");
-      description: _("Escolha onde o WebTorrent armazena os dados enquanto reproduz vídeos.");
+      title: _("Downloads");
+      description: _("Escolha onde salvar episódios baixados e vídeos temporários.");
+
+      Adw.ActionRow downloads_dir_row {
+        title: _("Pasta dos downloads salvos");
+
+        [suffix]
+        Gtk.Box {
+          orientation: horizontal;
+          spacing: 6;
+          valign: center;
+
+          Gtk.Button choose_downloads_dir_button {
+            label: _("Escolher pasta");
+          }
+
+          Gtk.Button reset_downloads_dir_button {
+            label: _("Usar padrão");
+          }
+        }
+      }
 
       Adw.ActionRow temp_dir_row {
         title: _("Pasta dos vídeos temporários");

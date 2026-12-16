@@ -179,6 +179,14 @@ class AnimeAppProtocol(Protocol):
     batch_watched_badges: dict[int, list[Gtk.Image]]
     batch_episode_cover_widgets: dict[int, tuple[Any, ...]]
     batch_episode_resume_bars: dict[int, Any]
+    batch_download_buttons: dict[int, Gtk.Button]
+    release_download_buttons: list[tuple[dict[str, Any], Gtk.Button]]
+    active_downloads: dict[str, dict[str, Any]]
+    download_revealer: Gtk.Revealer
+    download_title_label: Gtk.Label
+    download_status_label: Gtk.Label
+    download_cancel_button: Gtk.Button
+    episode_options_window: Any
 
     # HistoryUI widgets
     history_count: Gtk.Label
@@ -472,9 +480,71 @@ class AnimeAppProtocol(Protocol):
     def _batch_file_tracks_progress(self, file: dict[str, Any]) -> bool: ...
     def _batch_episode_row_title(self, number: int, file: dict[str, Any]) -> str: ...
     def batch_episodes_above(self, selected: dict[str, Any]) -> list[int]: ...
+    def _batch_file_action_kwargs(self, file: dict[str, Any]) -> dict[str, Any]: ...
+    def open_batch_episode_options(self, file: dict[str, Any]) -> None: ...
+    def trigger_batch_episode_download(self, file: dict[str, Any]) -> None: ...
     def play_batch_episode(self, file: dict[str, Any]) -> None: ...
     @staticmethod
     def _child_environment() -> dict[str, str]: ...
+    def _episode_download_hash(
+        self,
+        item: dict[str, Any],
+        *,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        stream_url: str | None = None,
+    ) -> str: ...
+    def find_downloaded_episode(
+        self,
+        item: dict[str, Any],
+        *,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        stream_url: str | None = None,
+    ) -> Path | None: ...
+    def cancel_active_download(self, dl_hash: str | None = None) -> None: ...
+    def refresh_download_indicators(self) -> bool: ...
+    def _sync_download_button_widget(
+        self,
+        button: Gtk.Button | None,
+        item: dict[str, Any],
+        *,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        stream_url: str | None = None,
+    ) -> None: ...
+    def trigger_row_download(
+        self,
+        item: dict[str, Any],
+        *,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        episode_number: int | None = None,
+        stream_url: str | None = None,
+        track_progress: bool = True,
+    ) -> None: ...
+    def start_episode_download(
+        self,
+        item: dict[str, Any],
+        *,
+        use_current_anime: bool = True,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        episode_number: int | None = None,
+        stream_url: str | None = None,
+        track_progress: bool = True,
+    ) -> str | None: ...
+    def open_episode_options(
+        self,
+        item: dict[str, Any],
+        *,
+        use_current_anime: bool = True,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        episode_number: int | None = None,
+        stream_url: str | None = None,
+        track_progress: bool = True,
+    ) -> None: ...
     def play_item(
         self,
         item: dict[str, Any],
@@ -484,6 +554,9 @@ class AnimeAppProtocol(Protocol):
         episode_number: int | None = None,
         stream_url: str | None = None,
         track_progress: bool = True,
+        subtitle_sid: int | None = None,
+        subtitle_file: str | Path | None = None,
+        use_local: bool = True,
     ) -> None: ...
     def scrobble_episode_themes(
         self,
@@ -519,6 +592,8 @@ class AnimeAppProtocol(Protocol):
         direct_stream: bool = False,
         ipc_socket_path: str | None = None,
         progress_context: dict[str, Any] | None = None,
+        *,
+        overlay_sub_file: str | None = None,
     ) -> None: ...
     def open_page(self) -> None: ...
 

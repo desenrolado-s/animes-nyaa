@@ -35,6 +35,24 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
       </object>
     </child>
     <child type="suffix">
+      <object class="GtkButton" id="options_button">
+        <property name="icon-name">view-more-symbolic</property>
+        <property name="tooltip-text" translatable="yes">Opções do episódio</property>
+        <style>
+          <class name="flat"/>
+        </style>
+      </object>
+    </child>
+    <child type="suffix">
+      <object class="GtkButton" id="download_button">
+        <property name="icon-name">folder-download-symbolic</property>
+        <property name="tooltip-text" translatable="yes">Baixar episódio</property>
+        <style>
+          <class name="flat"/>
+        </style>
+      </object>
+    </child>
+    <child type="suffix">
       <object class="GtkButton" id="play_button">
         <property name="icon-name">media-playback-start-symbolic</property>
         <property name="tooltip-text" translatable="yes">Reproduzir esta release</property>

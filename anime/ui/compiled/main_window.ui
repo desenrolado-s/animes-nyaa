@@ -303,87 +303,174 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                   </object>
                 </child>
                 <child type="overlay">
-                  <object class="GtkRevealer" id="playback_revealer">
-                    <property name="transition-type">4</property>
-                    <property name="transition-duration">200</property>
+                  <object class="GtkBox" id="bottom_overlays">
+                    <property name="orientation">1</property>
+                    <property name="spacing">8</property>
                     <property name="halign">3</property>
                     <property name="valign">2</property>
                     <property name="margin-bottom">24</property>
                     <property name="margin-start">16</property>
                     <property name="margin-end">16</property>
-                    <property name="child">
-                      <object class="GtkBox" id="playback_card">
-                        <property name="orientation">0</property>
-                        <property name="width-request">520</property>
-                        <style>
-                          <class name="card"/>
-                          <class name="playback-card"/>
-                        </style>
-                        <child>
-                          <object class="GtkBox" id="playback_content">
+                    <child>
+                      <object class="GtkRevealer" id="download_revealer">
+                        <property name="transition-type">4</property>
+                        <property name="transition-duration">200</property>
+                        <property name="halign">3</property>
+                        <property name="child">
+                          <object class="GtkBox" id="download_card">
                             <property name="orientation">0</property>
-                            <property name="spacing">14</property>
-                            <property name="margin-top">12</property>
-                            <property name="margin-bottom">12</property>
-                            <property name="margin-start">16</property>
-                            <property name="margin-end">16</property>
+                            <property name="width-request">520</property>
                             <style>
-                              <class name="playback-content"/>
+                              <class name="card"/>
+                              <class name="playback-card"/>
+                              <class name="download-card"/>
                             </style>
                             <child>
-                              <object class="GtkSpinner" id="playback_spinner">
-                                <property name="width-request">24</property>
-                                <property name="height-request">24</property>
-                                <property name="valign">3</property>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkBox" id="info_box">
-                                <property name="orientation">1</property>
-                                <property name="spacing">3</property>
-                                <property name="hexpand">true</property>
-                                <property name="valign">3</property>
-                                <child>
-                                  <object class="GtkLabel" id="playback_title_label">
-                                    <property name="label"></property>
-                                    <property name="xalign">0</property>
-                                    <property name="wrap">true</property>
-                                    <property name="lines">1</property>
-                                    <property name="ellipsize">3</property>
-                                    <style>
-                                      <class name="heading"/>
-                                    </style>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkLabel" id="playback_status_label">
-                                    <property name="label"></property>
-                                    <property name="xalign">0</property>
-                                    <property name="wrap">true</property>
-                                    <property name="lines">1</property>
-                                    <property name="ellipsize">3</property>
-                                    <style>
-                                      <class name="dim-label"/>
-                                    </style>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkButton" id="playback_cancel_button">
-                                <property name="icon-name">process-stop-symbolic</property>
-                                <property name="tooltip-text" translatable="yes">Cancelar reprodução</property>
-                                <property name="valign">3</property>
+                              <object class="GtkBox" id="download_content">
+                                <property name="orientation">0</property>
+                                <property name="spacing">14</property>
+                                <property name="margin-top">12</property>
+                                <property name="margin-bottom">12</property>
+                                <property name="margin-start">16</property>
+                                <property name="margin-end">16</property>
                                 <style>
-                                  <class name="flat"/>
-                                  <class name="playback-cancel-button"/>
+                                  <class name="playback-content"/>
                                 </style>
+                                <child>
+                                  <object class="GtkImage">
+                                    <property name="icon-name">folder-download-symbolic</property>
+                                    <property name="valign">3</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkBox" id="download_info_box">
+                                    <property name="orientation">1</property>
+                                    <property name="spacing">3</property>
+                                    <property name="hexpand">true</property>
+                                    <property name="valign">3</property>
+                                    <child>
+                                      <object class="GtkLabel" id="download_title_label">
+                                        <property name="label"></property>
+                                        <property name="xalign">0</property>
+                                        <property name="wrap">true</property>
+                                        <property name="lines">1</property>
+                                        <property name="ellipsize">3</property>
+                                        <style>
+                                          <class name="heading"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkLabel" id="download_status_label">
+                                        <property name="label"></property>
+                                        <property name="xalign">0</property>
+                                        <property name="wrap">true</property>
+                                        <property name="lines">1</property>
+                                        <property name="ellipsize">3</property>
+                                        <style>
+                                          <class name="dim-label"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkButton" id="download_cancel_button">
+                                    <property name="icon-name">process-stop-symbolic</property>
+                                    <property name="tooltip-text" translatable="yes">Cancelar download</property>
+                                    <property name="valign">3</property>
+                                    <style>
+                                      <class name="flat"/>
+                                      <class name="playback-cancel-button"/>
+                                    </style>
+                                  </object>
+                                </child>
                               </object>
                             </child>
                           </object>
-                        </child>
+                        </property>
                       </object>
-                    </property>
+                    </child>
+                    <child>
+                      <object class="GtkRevealer" id="playback_revealer">
+                        <property name="transition-type">4</property>
+                        <property name="transition-duration">200</property>
+                        <property name="halign">3</property>
+                        <property name="child">
+                          <object class="GtkBox" id="playback_card">
+                            <property name="orientation">0</property>
+                            <property name="width-request">520</property>
+                            <style>
+                              <class name="card"/>
+                              <class name="playback-card"/>
+                            </style>
+                            <child>
+                              <object class="GtkBox" id="playback_content">
+                                <property name="orientation">0</property>
+                                <property name="spacing">14</property>
+                                <property name="margin-top">12</property>
+                                <property name="margin-bottom">12</property>
+                                <property name="margin-start">16</property>
+                                <property name="margin-end">16</property>
+                                <style>
+                                  <class name="playback-content"/>
+                                </style>
+                                <child>
+                                  <object class="GtkSpinner" id="playback_spinner">
+                                    <property name="width-request">24</property>
+                                    <property name="height-request">24</property>
+                                    <property name="valign">3</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkBox" id="info_box">
+                                    <property name="orientation">1</property>
+                                    <property name="spacing">3</property>
+                                    <property name="hexpand">true</property>
+                                    <property name="valign">3</property>
+                                    <child>
+                                      <object class="GtkLabel" id="playback_title_label">
+                                        <property name="label"></property>
+                                        <property name="xalign">0</property>
+                                        <property name="wrap">true</property>
+                                        <property name="lines">1</property>
+                                        <property name="ellipsize">3</property>
+                                        <style>
+                                          <class name="heading"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkLabel" id="playback_status_label">
+                                        <property name="label"></property>
+                                        <property name="xalign">0</property>
+                                        <property name="wrap">true</property>
+                                        <property name="lines">1</property>
+                                        <property name="ellipsize">3</property>
+                                        <style>
+                                          <class name="dim-label"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkButton" id="playback_cancel_button">
+                                    <property name="icon-name">process-stop-symbolic</property>
+                                    <property name="tooltip-text" translatable="yes">Cancelar reprodução</property>
+                                    <property name="valign">3</property>
+                                    <style>
+                                      <class name="flat"/>
+                                      <class name="playback-cancel-button"/>
+                                    </style>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </property>
+                      </object>
+                    </child>
                   </object>
                 </child>
               </object>

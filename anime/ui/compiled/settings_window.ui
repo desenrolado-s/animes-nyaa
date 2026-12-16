@@ -85,8 +85,30 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         </child>
         <child>
           <object class="AdwPreferencesGroup" id="downloads_group">
-            <property name="title" translatable="yes">Downloads temporários</property>
-            <property name="description" translatable="yes">Escolha onde o WebTorrent armazena os dados enquanto reproduz vídeos.</property>
+            <property name="title" translatable="yes">Downloads</property>
+            <property name="description" translatable="yes">Escolha onde salvar episódios baixados e vídeos temporários.</property>
+            <child>
+              <object class="AdwActionRow" id="downloads_dir_row">
+                <property name="title" translatable="yes">Pasta dos downloads salvos</property>
+                <child type="suffix">
+                  <object class="GtkBox">
+                    <property name="orientation">0</property>
+                    <property name="spacing">6</property>
+                    <property name="valign">3</property>
+                    <child>
+                      <object class="GtkButton" id="choose_downloads_dir_button">
+                        <property name="label" translatable="yes">Escolher pasta</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkButton" id="reset_downloads_dir_button">
+                        <property name="label" translatable="yes">Usar padrão</property>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
             <child>
               <object class="AdwActionRow" id="temp_dir_row">
                 <property name="title" translatable="yes">Pasta dos vídeos temporários</property>

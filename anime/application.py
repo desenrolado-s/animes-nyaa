@@ -20,6 +20,7 @@ from .storage import settings
 from .ui.catalog_ui import CatalogUI
 from .ui.common import CommonUI
 from .ui.detail_ui import DetailUI
+from .ui.episode_options_ui import EpisodeOptionsUI
 from .ui.history_ui import HistoryUI
 from .ui.i18n import tr
 from .ui.library_ui import LibraryUI
@@ -28,7 +29,17 @@ from .ui.mal_ui import MalUI
 from .ui.results_ui import ResultsUI
 
 
-class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, HistoryUI, LibraryUI, MalUI):
+class AnimeApp(
+    Adw.Application,
+    CommonUI,
+    CatalogUI,
+    DetailUI,
+    EpisodeOptionsUI,
+    ResultsUI,
+    HistoryUI,
+    LibraryUI,
+    MalUI,
+):
     if TYPE_CHECKING:
         window: Adw.ApplicationWindow
         query: Gtk.SearchEntry
@@ -45,6 +56,10 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         playback_title_label: Gtk.Label
         playback_status_label: Gtk.Label
         playback_cancel_button: Gtk.Button
+        download_revealer: Gtk.Revealer
+        download_title_label: Gtk.Label
+        download_status_label: Gtk.Label
+        download_cancel_button: Gtk.Button
 
         language_dropdown: Gtk.DropDown
         resume_playback_switch: Gtk.Switch
@@ -154,6 +169,8 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
             'playback_revealer', 'playback_spinner',
             'playback_title_label', 'playback_status_label',
             'playback_cancel_button',
+            'download_revealer', 'download_title_label',
+            'download_status_label', 'download_cancel_button',
         )
         self.window.set_application(self)
 
@@ -179,6 +196,7 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
 
         builder.get_object('notification_dismiss_button').connect('clicked', lambda *_: self.dismiss_notification())
         self.playback_cancel_button.connect('clicked', lambda *_: self.cancel_current_playback())
+        self.download_cancel_button.connect('clicked', lambda *_: self.cancel_active_download())
 
         self.playback_process = None
         self.playback_dismiss_timeout = 0
@@ -269,6 +287,15 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
         self.resume_playback_switch.connect('notify::active', self.resume_playback_changed)
         self.watched_threshold_spin.set_value(settings.watched_threshold_percent())
         self.watched_threshold_spin.connect('value-changed', self.watched_threshold_changed)
+
+        downloads_row = builder.get_object('downloads_dir_row')
+        downloads_row.set_subtitle(str(settings.downloads_directory()))
+        builder.get_object('choose_downloads_dir_button').connect(
+            'clicked', lambda *_: self.choose_downloads_directory(window, downloads_row)
+        )
+        builder.get_object('reset_downloads_dir_button').connect(
+            'clicked', lambda *_: self.reset_downloads_directory(downloads_row)
+        )
 
         temp_row = builder.get_object('temp_dir_row')
         temp_row.set_subtitle(str(settings.temporary_directory()))
@@ -463,6 +490,38 @@ class AnimeApp(Adw.Application, CommonUI, CatalogUI, DetailUI, ResultsUI, Histor
             threading.Thread(target=settings.cleanup_temporary_directory, daemon=True).start()
         except OSError as error:
             self.show_notice(tr(f'Não foi possível restaurar /tmp: {error}'))
+
+    def choose_downloads_directory(self, parent, row):
+        chooser = Gtk.FileChooserNative.new(
+            tr('Escolher pasta para downloads salvos'), parent,
+            Gtk.FileChooserAction.SELECT_FOLDER, tr('Selecionar'), tr('Cancelar'),
+        )
+        current = settings.downloads_directory()
+        if current.is_dir():
+            chooser.set_current_folder(Gio.File.new_for_path(str(current)))
+        chooser.connect('response', self.downloads_directory_selected, row)
+        self.folder_chooser = chooser
+        chooser.show()
+
+    def downloads_directory_selected(self, chooser, response, row):
+        if response == Gtk.ResponseType.ACCEPT:
+            selected = chooser.get_file()
+            path = selected.get_path() if selected else None
+            if path:
+                try:
+                    settings.set_downloads_directory(path)
+                    row.set_subtitle(str(settings.downloads_directory()))
+                except OSError as error:
+                    self.show_notice(tr(f'Não foi possível salvar a pasta: {error}'))
+        chooser.destroy()
+        self.folder_chooser = None
+
+    def reset_downloads_directory(self, row):
+        try:
+            settings.set_downloads_directory(None)
+            row.set_subtitle(str(settings.downloads_directory()))
+        except OSError as error:
+            self.show_notice(tr(f'Não foi possível restaurar a pasta padrão: {error}'))
 
     def toggle_sidebar(self, button):
         if button.get_active():

@@ -4,24 +4,28 @@ pub mod mpv_ipc;
 
 use std::collections::HashSet;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::Command as TokioCommand;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::timeout;
 
-use crate::cli::{Command, StreamArgs, format_size, is_safe_playback_dir, select_largest_file};
+use crate::cli::{
+    Command, DownloadArgs, StreamArgs, format_size, is_safe_playback_dir, select_largest_file,
+};
 use crate::http_stream::StreamServer;
 use crate::mpv_ipc::{make_ipc_socket_path, watch_playback};
 
 pub async fn run(command: Command) -> Result<i32> {
     match command {
         Command::Stream(args) => run_stream(args).await,
+        Command::Download(args) => run_download(args).await,
         Command::List { magnet } => {
             run_list(&magnet).await?;
             Ok(0)
@@ -51,6 +55,24 @@ fn emit_eof() {
     let mut stdout = std::io::stdout().lock();
     let _ = writeln!(stdout, "STATUS:EOF");
     let _ = stdout.flush();
+}
+
+fn emit_download_progress(pct: f64, copied: u64, total: u64) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(stdout, "DOWNLOAD:{pct:.2}:{copied}:{total}");
+    let _ = stdout.flush();
+}
+
+fn emit_download_done(dest: &Path) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(stdout, "DOWNLOAD_DONE:{}", dest.display());
+    let _ = stdout.flush();
+}
+
+fn part_path_for(dest: &Path) -> PathBuf {
+    let mut os = dest.as_os_str().to_os_string();
+    os.push(".part");
+    PathBuf::from(os)
 }
 
 fn ephemeral_session_options() -> SessionOptions {
@@ -221,6 +243,39 @@ async fn stream_with_session(
     {
         mpv_cmd.arg(format!("--start={start_secs}"));
     }
+    if let Ok(raw) = std::env::var("ANIME_NYAA_SUBTITLE_SID")
+        && let Ok(sid) = raw.trim().parse::<u64>()
+        && sid > 0
+    {
+        mpv_cmd.arg(format!("--sid={sid}"));
+    }
+    if let Ok(raw) = std::env::var("ANIME_NYAA_SUBTITLE_FILE")
+        && !raw.trim().is_empty()
+    {
+        mpv_cmd.arg(format!("--sub-file={}", raw.trim()));
+    }
+    let sec_pos = std::env::var("ANIME_NYAA_SECONDARY_SUB_POS")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "100".to_string());
+    let sec_override = std::env::var("ANIME_NYAA_SECONDARY_ASS_OVERRIDE")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "no".to_string());
+    if let Ok(raw) = std::env::var("ANIME_NYAA_SECONDARY_SID") {
+        let trimmed = raw.trim();
+        if trimmed.eq_ignore_ascii_case("auto") {
+            mpv_cmd.arg("--secondary-sid=auto");
+            mpv_cmd.arg(format!("--secondary-sub-pos={sec_pos}"));
+            mpv_cmd.arg(format!("--secondary-sub-ass-override={sec_override}"));
+        } else if let Ok(sec_sid) = trimmed.parse::<u64>() && sec_sid > 0 {
+            mpv_cmd.arg(format!("--secondary-sid={sec_sid}"));
+            mpv_cmd.arg(format!("--secondary-sub-pos={sec_pos}"));
+            mpv_cmd.arg(format!("--secondary-sub-ass-override={sec_override}"));
+        }
+    }
     let mut mpv_child = mpv_cmd
         .arg(&stream_url)
         .stdin(Stdio::null())
@@ -271,4 +326,182 @@ async fn cleanup_output_dir(output_dir: &Path) {
     if is_safe_playback_dir(output_dir) {
         let _ = tokio::fs::remove_dir_all(output_dir).await;
     }
+}
+
+async fn run_download(args: DownloadArgs) -> Result<i32> {
+    tokio::fs::create_dir_all(&args.temp_dir)
+        .await
+        .with_context(|| format!("failed to create temp directory {}", args.temp_dir.display()))?;
+
+    let pid_file = args.temp_dir.join("session.pid");
+    let _ = tokio::fs::write(&pid_file, std::process::id().to_string()).await;
+
+    if let Some(parent) = args.dest_path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        tokio::fs::create_dir_all(parent)
+            .await
+            .with_context(|| format!("failed to create download directory {}", parent.display()))?;
+    }
+
+    emit_status("Conectando aos peers do torrent…");
+
+    let session = Session::new_with_opts(args.temp_dir.clone(), ephemeral_session_options())
+        .await
+        .context("failed to initialize BitTorrent session")?;
+
+    let part_path = part_path_for(&args.dest_path);
+    let outcome = download_with_session(Arc::clone(&session), &args, &part_path).await;
+    if outcome.as_ref().is_ok_and(|code| *code == 0) {
+        emit_download_done(&args.dest_path);
+    } else {
+        let _ = tokio::fs::remove_file(&part_path).await;
+    }
+
+    session.stop().await;
+    cleanup_output_dir(&args.temp_dir).await;
+    outcome
+}
+
+async fn download_with_session(
+    session: Arc<Session>,
+    args: &DownloadArgs,
+    part_path: &Path,
+) -> Result<i32> {
+    let explicit_only_files = args.file_index.map(|idx| vec![idx]);
+    let response = session
+        .add_torrent(
+            AddTorrent::from_url(args.magnet.as_str()),
+            Some(AddTorrentOptions {
+                overwrite: true,
+                paused: explicit_only_files.is_none(),
+                only_files: explicit_only_files.clone(),
+                ..Default::default()
+            }),
+        )
+        .await
+        .context("failed to add magnet torrent")?;
+
+    let handle = match response {
+        AddTorrentResponse::Added(_, handle) | AddTorrentResponse::AlreadyManaged(_, handle) => {
+            handle
+        }
+        AddTorrentResponse::ListOnly(_) => {
+            bail!("unexpected list-only response while starting download");
+        }
+    };
+
+    let file_lengths: Vec<u64> = handle
+        .with_metadata(|meta| {
+            meta.file_infos
+                .iter()
+                .map(|file_info| file_info.len)
+                .collect()
+        })
+        .context("failed to read torrent file metadata")?;
+
+    let selected_index = match args.file_index {
+        Some(idx) => idx,
+        None => select_largest_file(&file_lengths)
+            .context("torrent contains no files to download")?,
+    };
+    let Some(&file_len) = file_lengths.get(selected_index) else {
+        bail!("Não existe arquivo no índice {selected_index} deste torrent.");
+    };
+
+    emit_status("Metadados carregados. Preparando download…");
+
+    handle
+        .wait_until_initialized()
+        .await
+        .context("failed while initializing torrent")?;
+
+    if explicit_only_files.is_none() {
+        let only_files = HashSet::from([selected_index]);
+        session
+            .update_only_files(&handle, &only_files)
+            .await
+            .context("failed to select target episode file")?;
+        session
+            .unpause(&handle)
+            .await
+            .context("failed to start torrent download")?;
+    }
+
+    let mut reader = handle
+        .stream(selected_index)
+        .context("failed to open torrent file stream")?;
+    let mut output = tokio::fs::File::create(part_path)
+        .await
+        .with_context(|| format!("failed to create partial download {}", part_path.display()))?;
+
+    let mut sigint = signal(SignalKind::interrupt()).context("failed to bind SIGINT")?;
+    let mut sigterm = signal(SignalKind::terminate()).context("failed to bind SIGTERM")?;
+    let mut sighup = signal(SignalKind::hangup()).context("failed to bind SIGHUP")?;
+
+    let mut buf = vec![0u8; 64 * 1024];
+    let mut copied: u64 = 0;
+    let mut last_emit = Instant::now()
+        .checked_sub(Duration::from_secs(1))
+        .unwrap_or_else(Instant::now);
+
+    emit_download_progress(0.0, 0, file_len);
+    emit_status(&format!("Baixando episódio… 0% (0 B / {})", format_size(file_len)));
+
+    loop {
+        tokio::select! {
+            read_res = reader.read(&mut buf) => {
+                let n = read_res.context("failed reading torrent stream during download")?;
+                if n == 0 {
+                    break;
+                }
+                output
+                    .write_all(&buf[..n])
+                    .await
+                    .context("failed writing downloaded episode chunk")?;
+                copied += u64::try_from(n).unwrap_or(0);
+                if last_emit.elapsed() >= Duration::from_millis(500) || copied >= file_len {
+                    last_emit = Instant::now();
+                    let pct = if file_len > 0 {
+                        ((copied as f64 / file_len as f64) * 100.0).clamp(0.0, 100.0)
+                    } else {
+                        0.0
+                    };
+                    emit_download_progress(pct, copied, file_len);
+                    emit_status(&format!(
+                        "Baixando episódio… {pct:.0}% ({} / {})",
+                        format_size(copied),
+                        format_size(file_len)
+                    ));
+                }
+            }
+            _ = sigint.recv() => {
+                return Ok(1);
+            }
+            _ = sigterm.recv() => {
+                return Ok(1);
+            }
+            _ = sighup.recv() => {
+                return Ok(1);
+            }
+        }
+    }
+
+    if file_len > 0 && copied != file_len {
+        bail!("incomplete torrent download ({copied} of {file_len} bytes)");
+    }
+
+    output.flush().await.context("failed flushing downloaded file")?;
+    output.sync_all().await.context("failed syncing downloaded file")?;
+    drop(output);
+
+    tokio::fs::rename(part_path, &args.dest_path)
+        .await
+        .with_context(|| {
+            format!(
+                "failed moving downloaded file into {}",
+                args.dest_path.display()
+            )
+        })?;
+    Ok(0)
 }

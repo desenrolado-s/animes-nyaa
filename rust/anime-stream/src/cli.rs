@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Stream(StreamArgs),
+    Download(DownloadArgs),
     List { magnet: String },
 }
 
@@ -14,6 +15,14 @@ pub struct StreamArgs {
     pub file_index: Option<usize>,
     pub output_dir: PathBuf,
     pub mpv_path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DownloadArgs {
+    pub magnet: String,
+    pub file_index: Option<usize>,
+    pub temp_dir: PathBuf,
+    pub dest_path: PathBuf,
 }
 
 pub fn parse_args<I, S>(args: I) -> Result<Command>
@@ -31,9 +40,25 @@ where
 
     match subcommand {
         "stream" => parse_stream_args(&items[1..]),
+        "download" => parse_download_args(&items[1..]),
         "list" => parse_list_args(&items[1..]),
         "--help" | "-h" | "help" => bail!(usage()),
         other => bail!("unknown subcommand '{other}'\n{}", usage()),
+    }
+}
+
+fn parse_index(raw: &str) -> Result<Option<usize>> {
+    let raw_index: i64 = raw
+        .parse()
+        .with_context(|| format!("invalid file index '{raw}'"))?;
+    if raw_index == -1 {
+        Ok(None)
+    } else if raw_index >= 0 {
+        Ok(Some(
+            usize::try_from(raw_index).context("file index out of range")?,
+        ))
+    } else {
+        bail!("file index must be -1 or >= 0, got {raw_index}");
     }
 }
 
@@ -47,16 +72,7 @@ fn parse_stream_args(args: &[String]) -> Result<Command> {
         bail!("magnet link must not be empty");
     }
 
-    let raw_index: i64 = args[1]
-        .parse()
-        .with_context(|| format!("invalid file index '{}'", args[1]))?;
-    let file_index = if raw_index == -1 {
-        None
-    } else if raw_index >= 0 {
-        Some(usize::try_from(raw_index).context("file index out of range")?)
-    } else {
-        bail!("file index must be -1 or >= 0, got {raw_index}");
-    };
+    let file_index = parse_index(&args[1])?;
 
     if args[2].trim().is_empty() {
         bail!("output directory must not be empty");
@@ -73,6 +89,33 @@ fn parse_stream_args(args: &[String]) -> Result<Command> {
     }))
 }
 
+fn parse_download_args(args: &[String]) -> Result<Command> {
+    if args.len() != 4 {
+        bail!("usage: anime-stream download <magnet> <index|-1> <temp_dir> <dest_path>");
+    }
+
+    let magnet = args[0].trim();
+    if magnet.is_empty() {
+        bail!("magnet link must not be empty");
+    }
+
+    let file_index = parse_index(&args[1])?;
+
+    if args[2].trim().is_empty() {
+        bail!("temporary directory must not be empty");
+    }
+    if args[3].trim().is_empty() {
+        bail!("destination path must not be empty");
+    }
+
+    Ok(Command::Download(DownloadArgs {
+        magnet: magnet.to_owned(),
+        file_index,
+        temp_dir: PathBuf::from(&args[2]),
+        dest_path: PathBuf::from(&args[3]),
+    }))
+}
+
 fn parse_list_args(args: &[String]) -> Result<Command> {
     if args.len() != 1 || args[0].trim().is_empty() {
         bail!("usage: anime-stream list <magnet>");
@@ -84,7 +127,7 @@ fn parse_list_args(args: &[String]) -> Result<Command> {
 
 #[must_use]
 pub const fn usage() -> &'static str {
-    "Usage:\n  anime-stream stream <magnet> <index|-1> <output_dir> <mpv>\n  anime-stream list <magnet>"
+    "Usage:\n  anime-stream stream <magnet> <index|-1> <output_dir> <mpv>\n  anime-stream download <magnet> <index|-1> <temp_dir> <dest_path>\n  anime-stream list <magnet>"
 }
 
 #[must_use]
@@ -150,6 +193,27 @@ mod tests {
                 file_index: Some(3),
                 output_dir: PathBuf::from("/tmp/anime-nyaa-2"),
                 mpv_path: PathBuf::from("/usr/bin/mpv"),
+            })
+        );
+    }
+
+    #[test]
+    fn parses_download_command() {
+        let cmd = parse_args([
+            "download",
+            "magnet:?xt=urn:btih:abc",
+            "5",
+            "/tmp/anime-nyaa-dl-1",
+            "/home/user/Downloads/AnimeNyaa/ep05.mkv",
+        ])
+        .expect("valid download args");
+        assert_eq!(
+            cmd,
+            Command::Download(DownloadArgs {
+                magnet: "magnet:?xt=urn:btih:abc".to_owned(),
+                file_index: Some(5),
+                temp_dir: PathBuf::from("/tmp/anime-nyaa-dl-1"),
+                dest_path: PathBuf::from("/home/user/Downloads/AnimeNyaa/ep05.mkv"),
             })
         );
     }

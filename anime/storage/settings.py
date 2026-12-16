@@ -40,9 +40,34 @@ def _is_process_alive(pid):
         return False
 
 
+def default_downloads_directory():
+    """Return the default persistent downloads directory under the user's home."""
+    return Path.home() / 'Downloads' / 'AnimeNyaa'
+
+
+def downloads_directory():
+    """Return the selected persistent episode download directory."""
+    value = load()
+    directory = value.get('downloads_directory')
+    if directory:
+        return Path(directory).expanduser()
+    return default_downloads_directory()
+
+
+def set_downloads_directory(directory):
+    """Persist a downloads directory path, or clear it to use the default."""
+    value = load()
+    value['downloads_directory'] = str(Path(directory).expanduser().resolve()) if directory else None
+    _save(value)
+
+
 def cleanup_temporary_directory(active_directories=None, min_age_seconds=300):
     """Remove verified orphan anime-nyaa-* temporary directories from storage folders."""
     active = {str(Path(p).resolve()) for p in (active_directories or ())}
+    try:
+        protected_downloads = downloads_directory().resolve()
+    except OSError:
+        protected_downloads = None
     target_dirs = {DEFAULT_TEMP_DIRECTORY, temporary_directory()}
     now = time.time()
     for parent in target_dirs:
@@ -51,8 +76,15 @@ def cleanup_temporary_directory(active_directories=None, min_age_seconds=300):
                 continue
             for item in parent.glob('anime-nyaa-*'):
                 try:
-                    resolved = str(item.resolve())
+                    resolved_path = item.resolve()
+                    resolved = str(resolved_path)
                     if resolved in active:
+                        continue
+                    if protected_downloads is not None and (
+                        resolved_path == protected_downloads
+                        or protected_downloads in resolved_path.parents
+                        or resolved_path in protected_downloads.parents
+                    ):
                         continue
                     if not item.is_dir():
                         if item.is_file():

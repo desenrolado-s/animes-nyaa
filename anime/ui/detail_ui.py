@@ -615,6 +615,16 @@ class DetailUI:
             )
             box.insert_child_after(clear_btn, above_watched_btn)
 
+        if file is not None and hasattr(self, 'open_batch_episode_options'):
+            box = popover.get_child()
+            options_btn = Gtk.Button(label=tr('Opções do episódio…'))
+            options_btn.add_css_class('flat')
+            options_btn.connect(
+                'clicked',
+                lambda *_args, selected=file, pop=popover: (pop.popdown(), self.open_batch_episode_options(selected)),
+            )
+            box.insert_child_after(options_btn, above_watched_btn)
+
         above_unwatched_btn = builder.get_object('mark_above_unwatched_button')
         above_unwatched_btn.set_sensitive(bool(above))
         above_unwatched_btn.connect('clicked', self._change_episode_progress, popover, above, False)

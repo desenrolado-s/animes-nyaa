@@ -283,85 +283,168 @@ Adw.ApplicationWindow window {
         }
 
         [overlay]
-        Gtk.Revealer playback_revealer {
-          transition-type: slide_up;
-          transition-duration: 200;
+        Gtk.Box bottom_overlays {
+          orientation: vertical;
+          spacing: 8;
           halign: center;
           valign: end;
           margin-bottom: 24;
           margin-start: 16;
           margin-end: 16;
 
-          child: Gtk.Box playback_card {
-            orientation: horizontal;
-            width-request: 520;
+          Gtk.Revealer download_revealer {
+            transition-type: slide_up;
+            transition-duration: 200;
+            halign: center;
 
-            styles [
-              "card",
-              "playback-card",
-            ]
-
-            Gtk.Box playback_content {
+            child: Gtk.Box download_card {
               orientation: horizontal;
-              spacing: 14;
-              margin-top: 12;
-              margin-bottom: 12;
-              margin-start: 16;
-              margin-end: 16;
+              width-request: 520;
 
               styles [
-                "playback-content",
+                "card",
+                "playback-card",
+                "download-card",
               ]
 
-              Gtk.Spinner playback_spinner {
-                width-request: 24;
-                height-request: 24;
-                valign: center;
-              }
-
-              Gtk.Box info_box {
-                orientation: vertical;
-                spacing: 3;
-                hexpand: true;
-                valign: center;
-
-                Gtk.Label playback_title_label {
-                  label: "";
-                  xalign: 0;
-                  wrap: true;
-                  lines: 1;
-                  ellipsize: end;
-
-                  styles [
-                    "heading",
-                  ]
-                }
-
-                Gtk.Label playback_status_label {
-                  label: "";
-                  xalign: 0;
-                  wrap: true;
-                  lines: 1;
-                  ellipsize: end;
-
-                  styles [
-                    "dim-label",
-                  ]
-                }
-              }
-
-              Gtk.Button playback_cancel_button {
-                icon-name: "process-stop-symbolic";
-                tooltip-text: _("Cancelar reprodução");
-                valign: center;
+              Gtk.Box download_content {
+                orientation: horizontal;
+                spacing: 14;
+                margin-top: 12;
+                margin-bottom: 12;
+                margin-start: 16;
+                margin-end: 16;
 
                 styles [
-                  "flat",
-                  "playback-cancel-button",
+                  "playback-content",
                 ]
+
+                Gtk.Image {
+                  icon-name: "folder-download-symbolic";
+                  valign: center;
+                }
+
+                Gtk.Box download_info_box {
+                  orientation: vertical;
+                  spacing: 3;
+                  hexpand: true;
+                  valign: center;
+
+                  Gtk.Label download_title_label {
+                    label: "";
+                    xalign: 0;
+                    wrap: true;
+                    lines: 1;
+                    ellipsize: end;
+
+                    styles [
+                      "heading",
+                    ]
+                  }
+
+                  Gtk.Label download_status_label {
+                    label: "";
+                    xalign: 0;
+                    wrap: true;
+                    lines: 1;
+                    ellipsize: end;
+
+                    styles [
+                      "dim-label",
+                    ]
+                  }
+                }
+
+                Gtk.Button download_cancel_button {
+                  icon-name: "process-stop-symbolic";
+                  tooltip-text: _("Cancelar download");
+                  valign: center;
+
+                  styles [
+                    "flat",
+                    "playback-cancel-button",
+                  ]
+                }
               }
-            }
-          };
+            };
+          }
+
+          Gtk.Revealer playback_revealer {
+            transition-type: slide_up;
+            transition-duration: 200;
+            halign: center;
+
+            child: Gtk.Box playback_card {
+              orientation: horizontal;
+              width-request: 520;
+
+              styles [
+                "card",
+                "playback-card",
+              ]
+
+              Gtk.Box playback_content {
+                orientation: horizontal;
+                spacing: 14;
+                margin-top: 12;
+                margin-bottom: 12;
+                margin-start: 16;
+                margin-end: 16;
+
+                styles [
+                  "playback-content",
+                ]
+
+                Gtk.Spinner playback_spinner {
+                  width-request: 24;
+                  height-request: 24;
+                  valign: center;
+                }
+
+                Gtk.Box info_box {
+                  orientation: vertical;
+                  spacing: 3;
+                  hexpand: true;
+                  valign: center;
+
+                  Gtk.Label playback_title_label {
+                    label: "";
+                    xalign: 0;
+                    wrap: true;
+                    lines: 1;
+                    ellipsize: end;
+
+                    styles [
+                      "heading",
+                    ]
+                  }
+
+                  Gtk.Label playback_status_label {
+                    label: "";
+                    xalign: 0;
+                    wrap: true;
+                    lines: 1;
+                    ellipsize: end;
+
+                    styles [
+                      "dim-label",
+                    ]
+                  }
+                }
+
+                Gtk.Button playback_cancel_button {
+                  icon-name: "process-stop-symbolic";
+                  tooltip-text: _("Cancelar reprodução");
+                  valign: center;
+
+                  styles [
+                    "flat",
+                    "playback-cancel-button",
+                  ]
+                }
+              }
+            };
+          }
         }
       }
     };

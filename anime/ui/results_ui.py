@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from gi.repository import GLib
 
-from ..services import anilist, archive, lastfm, mal_sync, mpv_ipc, nyaa, torrent
+from ..services import anilist, archive, downloader, lastfm, mal_sync, media_probe, mpv_ipc, nyaa, torrent
 from ..storage import history, lastfm_progress, library, settings, watch_progress
 from .common import CATEGORY_CODES
 from .i18n import tr
@@ -61,6 +61,8 @@ class ResultsUI:
         batch_target_arc: str | None
         batch_watched_badges: dict[int, list[Gtk.Image]]
         batch_episode_cover_widgets: dict[int, tuple[Any, ...]]
+        batch_download_buttons: dict[int, Gtk.Button]
+        release_download_buttons: list[tuple[dict[str, Any], Gtk.Button]]
 
     def build_results_page(self: AnimeAppProtocol):
         builder = load_ui('results_page')
@@ -105,6 +107,7 @@ class ResultsUI:
                              episode=getattr(self, 'active_episode', None), edited=True)
 
     def clear_release_rows(self: AnimeAppProtocol):
+        self.release_download_buttons = []
         self.clear_list(self.release_list)
 
     def clear_batch_rows(self: AnimeAppProtocol):
@@ -485,6 +488,8 @@ class ResultsUI:
         if searched is not None:
             self.update_search_trace(tr('Consultas: ') + '  ·  '.join(searched))
         self.results_count.set_text(tr(f'{len(rows)} releases encontradas'))
+        if not hasattr(self, 'release_download_buttons'):
+            self.release_download_buttons = []
         for item in rows:
             title = item['title'] or tr('Release sem título')
             meta = f"{item['size']}   ·   {item['downloads']} downloads"
@@ -498,6 +503,18 @@ class ResultsUI:
                 source_icon.set_tooltip_text(tr('Fonte recomendada (grupo confiável)'))
             builder.get_object('seeders_label').set_label(f"↑ {item['seeders']}")
             builder.get_object('leechers_label').set_label(f"↓ {item['leechers']}")
+            options_button = builder.get_object('options_button')
+            options_button.connect('clicked', lambda *_args, selected=item: self.open_episode_options(selected))
+            download_button = builder.get_object('download_button')
+            download_button.connect('clicked', lambda *_args, selected=item: self.trigger_row_download(selected))
+            self._sync_download_button_widget(
+                download_button,
+                item,
+                file_index=item.get('file_index'),
+                file_name=item.get('file_name') or item.get('title'),
+                stream_url=item.get('stream_url'),
+            )
+            self.release_download_buttons.append((item, download_button))
             play_button = builder.get_object('play_button')
             play_button.connect('clicked', lambda *_args, selected=item: self.play_item(selected))
             self.release_list.append(row)
@@ -673,6 +690,7 @@ class ResultsUI:
         self.batch_watched_badges = {}
         self.batch_episode_cover_widgets = {}
         self.batch_episode_resume_bars = {}
+        self.batch_download_buttons = {}
         self.batch_episode_meta = {}
         self.batch_episode_arcs = {}
         self.batch_has_multiple_seasons = False
@@ -749,6 +767,7 @@ class ResultsUI:
         self.batch_watched_badges = {}
         self.batch_episode_cover_widgets = {}
         self.batch_episode_resume_bars = {}
+        self.batch_download_buttons = {}
         self.batch_files_rendered = 0
         self.batch_episode_count.set_text(tr(f'{len(self.batch_filtered_files)} episódios'))
         self.load_more_batch_episodes()
@@ -957,6 +976,21 @@ class ResultsUI:
             else:
                 cover_frame.set_visible(False)
                 watched_badge.set_visible(False)
+            options_button = builder.get_object('options_button')
+            options_button.connect('clicked', lambda *_args, selected=file: self.open_batch_episode_options(selected))
+            download_button = builder.get_object('download_button')
+            download_button.connect('clicked', lambda *_args, selected=file: self.trigger_batch_episode_download(selected))
+            if not hasattr(self, 'batch_download_buttons'):
+                self.batch_download_buttons = {}
+            self.batch_download_buttons[id(row)] = download_button
+            if getattr(self, 'selected_batch', None):
+                self._sync_download_button_widget(
+                    download_button,
+                    self.selected_batch,
+                    file_index=file.get('index'),
+                    file_name=file.get('name'),
+                    stream_url=file.get('url'),
+                )
             play_button = builder.get_object('play_button')
             play_button.set_tooltip_text(tr(f'Assistir episódio {number:02d}'))
             play_button.connect('clicked', lambda *_args, selected=file: self.play_batch_episode(selected))
@@ -975,18 +1009,28 @@ class ResultsUI:
                 numbers.append(number)
         return numbers
 
+    def _batch_file_action_kwargs(self: AnimeAppProtocol, file: dict[str, Any]) -> dict[str, Any]:
+        info = self._batch_file_info(file)
+        tracks_progress = self._batch_file_tracks_progress(file)
+        return {
+            'file_index': file['index'],
+            'file_name': file['name'],
+            'episode_number': info.episode if tracks_progress else None,
+            'stream_url': file.get('url'),
+            'track_progress': tracks_progress,
+        }
+
+    def open_batch_episode_options(self: AnimeAppProtocol, file: dict[str, Any]) -> None:
+        if getattr(self, 'selected_batch', None):
+            self.open_episode_options(self.selected_batch, **self._batch_file_action_kwargs(file))
+
+    def trigger_batch_episode_download(self: AnimeAppProtocol, file: dict[str, Any]) -> None:
+        if getattr(self, 'selected_batch', None):
+            self.trigger_row_download(self.selected_batch, **self._batch_file_action_kwargs(file))
+
     def play_batch_episode(self: AnimeAppProtocol, file):
         if getattr(self, 'selected_batch', None):
-            info = self._batch_file_info(file)
-            tracks_progress = self._batch_file_tracks_progress(file)
-            self.play_item(
-                self.selected_batch,
-                file_index=file['index'],
-                file_name=file['name'],
-                episode_number=info.episode if tracks_progress else None,
-                stream_url=file.get('url'),
-                track_progress=tracks_progress,
-            )
+            self.play_item(self.selected_batch, **self._batch_file_action_kwargs(file))
 
     @staticmethod
     def _child_environment():
@@ -1151,12 +1195,15 @@ class ResultsUI:
         session_id: int | None,
         progress_context: dict[str, Any] | None = None,
         progress_state: dict[str, Any] | None = None,
+        overlay_sub_file: str | None = None,
     ) -> None:
         started_at = time.monotonic()
         sock: socket.socket | None = None
         last_status_at = 0.0
         last_pct: int | None = None
         playing_emitted = False
+        overlay_resolved = not bool(overlay_sub_file)
+        overlay_queried = False
         if progress_state is None:
             progress_state = {'position': 0.0, 'duration': 0.0, 'percent': 0.0, 'watched_committed': False, 'last_saved_at': 0.0, 'eof': False}
 
@@ -1169,6 +1216,16 @@ class ResultsUI:
                 return True
             return session_id in getattr(self, 'cancelled_playback_sessions', ())
 
+        def maybe_query_overlay_tracks() -> None:
+            nonlocal overlay_queried
+            if overlay_resolved or overlay_queried or sock is None:
+                return
+            overlay_queried = True
+            try:
+                sock.sendall(b'{"command":["get_property","track-list"],"request_id":901}\n')
+            except OSError:
+                pass
+
         def mark_playing() -> None:
             nonlocal playing_emitted
             if playing_emitted:
@@ -1177,6 +1234,7 @@ class ResultsUI:
             if getattr(self, '_loading_direct_url', None):
                 self._loading_direct_url = None
             emit_status(tr('Reproduzindo no mpv'), True)
+            maybe_query_overlay_tracks()
 
         try:
             attempt = 0
@@ -1251,6 +1309,23 @@ class ResultsUI:
                             continue
                         if not isinstance(msg, dict):
                             continue
+                        if not overlay_resolved and msg.get('request_id') == 901 and msg.get('error') == 'success':
+                            track_list = msg.get('data')
+                            if isinstance(track_list, list) and track_list and overlay_sub_file:
+                                pair = mpv_ipc.pick_ipc_overlay_tracks(track_list, overlay_sub_file)
+                                overlay_resolved = True
+                                if pair is not None:
+                                    emb_id, ext_id = pair
+                                    cmds = (
+                                        json.dumps({'command': ['set_property', 'sid', emb_id]}) + '\n'
+                                        + json.dumps({'command': ['set_property', 'secondary-sid', ext_id]}) + '\n'
+                                        + json.dumps({'command': ['set_property', 'secondary-sub-pos', 100]}) + '\n'
+                                        + json.dumps({'command': ['set_property', 'secondary-sub-ass-override', 'no']}) + '\n'
+                                    ).encode('utf-8')
+                                    try:
+                                        sock.sendall(cmds)
+                                    except OSError:
+                                        pass
                         if not playing_emitted and self._is_mpv_playback_started_msg(msg):
                             mark_playing()
                             sock.settimeout(1.0)
@@ -1299,9 +1374,48 @@ class ResultsUI:
                 pass
 
     def play_item(self: AnimeAppProtocol, item, use_current_anime=True, file_index=None, file_name=None,
-                  episode_number=None, stream_url=None, track_progress=True):
+                  episode_number=None, stream_url=None, track_progress=True, subtitle_sid=None,
+                  subtitle_file=None, use_local=True):
         direct_url = stream_url or item.get('stream_url')
-        if direct_url and getattr(self, '_loading_direct_url', None) == direct_url:
+        local_path = (
+            self.find_downloaded_episode(
+                item, file_index=file_index, file_name=file_name, stream_url=direct_url,
+            )
+            if use_local and hasattr(self, 'find_downloaded_episode')
+            else None
+        )
+        resolved_sub_file = subtitle_file
+        custom_record: tuple[Path, dict[str, Any]] | None = downloader.find_custom_subtitle_record(
+            magnet=item.get('magnet'),
+            file_index=file_index,
+            file_name=file_name,
+            stream_url=direct_url,
+        )
+        if resolved_sub_file is None and subtitle_sid is None:
+            if hasattr(self, 'find_custom_subtitle_file'):
+                resolved_sub_file = self.find_custom_subtitle_file(
+                    item, file_index=file_index, file_name=file_name, stream_url=direct_url,
+                )
+            if resolved_sub_file is None and custom_record is not None:
+                resolved_sub_file = custom_record[0]
+        sub_file_arg = str(resolved_sub_file) if resolved_sub_file and Path(resolved_sub_file).is_file() else None
+        is_overlay_sub = bool(sub_file_arg and downloader.is_segment_custom_subtitle(sub_file_arg))
+        effective_sid = subtitle_sid
+        if is_overlay_sub and effective_sid is None:
+            if custom_record and custom_record[1].get('subtitle_sid') is not None:
+                try:
+                    effective_sid = int(custom_record[1]['subtitle_sid'])
+                except (TypeError, ValueError):
+                    effective_sid = None
+            if effective_sid is None and local_path is not None:
+                try:
+                    probe_data = media_probe.probe_media(local_path, timeout=10)
+                    effective_sid = media_probe.pick_default_subtitle_sid(probe_data.get('subtitle_tracks'))
+                except Exception:
+                    effective_sid = None
+        overlay_sub_for_ipc = sub_file_arg if (is_overlay_sub and effective_sid is None) else None
+        direct_target = str(local_path) if local_path is not None else direct_url
+        if direct_target and getattr(self, '_loading_direct_url', None) == direct_target:
             active_proc = getattr(self, 'playback_process', None)
             poll_fn = getattr(active_proc, 'poll', None)
             if callable(poll_fn) and poll_fn() is None:
@@ -1314,7 +1428,7 @@ class ResultsUI:
         streamer = None
         webtorrent = None
         node = None
-        if not direct_url:
+        if not direct_target:
             streamer = torrent.find_streamer_executable()
             if not streamer:
                 webtorrent = shutil.which('webtorrent')
@@ -1350,7 +1464,7 @@ class ResultsUI:
         ipc_socket_path = None
         try:
             child_environment = self._child_environment()
-            if direct_url:
+            if direct_target:
                 ipc_socket_path = self._make_mpv_ipc_socket_path()
                 command = [
                     mpv,
@@ -1359,16 +1473,60 @@ class ResultsUI:
                     '--no-ytdl',
                     '--loop=no',
                     '--ontop',
-                    '--user-agent=AnimeNyaa/1.0 (desktop app)',
-                    '--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=5',
-                    f'--input-ipc-server={ipc_socket_path}',
                 ]
+                if local_path is None:
+                    command.extend([
+                        '--user-agent=AnimeNyaa/1.0 (desktop app)',
+                        '--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=5',
+                    ])
+                command.append(f'--input-ipc-server={ipc_socket_path}')
                 if start_seconds > 0:
                     command.append(f'--start={start_seconds}')
-                command.append(direct_url)
+                if sub_file_arg and is_overlay_sub:
+                    if effective_sid is not None and int(effective_sid) > 0:
+                        command.extend([
+                            f'--sid={int(effective_sid)}',
+                            f'--sub-file={sub_file_arg}',
+                            '--secondary-sid=auto',
+                            '--secondary-sub-pos=100',
+                            '--secondary-sub-ass-override=no',
+                        ])
+                    else:
+                        command.extend([
+                            f'--sub-file={sub_file_arg}',
+                            '--secondary-sub-pos=100',
+                            '--secondary-sub-ass-override=no',
+                        ])
+                elif sub_file_arg:
+                    command.append(f'--sub-file={sub_file_arg}')
+                    if subtitle_sid is not None and int(subtitle_sid) > 0:
+                        command.extend([
+                            f'--secondary-sid={int(subtitle_sid)}',
+                            '--secondary-sub-pos=100',
+                            '--secondary-sub-ass-override=no',
+                        ])
+                elif subtitle_sid is not None and int(subtitle_sid) > 0:
+                    command.append(f'--sid={int(subtitle_sid)}')
+                command.append(direct_target)
             else:
                 if start_seconds > 0:
                     child_environment['ANIME_NYAA_START_SECONDS'] = str(start_seconds)
+                if sub_file_arg and is_overlay_sub:
+                    child_environment['ANIME_NYAA_SUBTITLE_FILE'] = sub_file_arg
+                    child_environment['ANIME_NYAA_SECONDARY_SUB_POS'] = '100'
+                    child_environment['ANIME_NYAA_SECONDARY_ASS_OVERRIDE'] = 'no'
+                    if effective_sid is not None and int(effective_sid) > 0:
+                        child_environment['ANIME_NYAA_SUBTITLE_SID'] = str(int(effective_sid))
+                        child_environment['ANIME_NYAA_SECONDARY_SID'] = 'auto'
+                    else:
+                        child_environment['ANIME_NYAA_OVERLAY_MODE'] = '1'
+                elif sub_file_arg:
+                    child_environment['ANIME_NYAA_SUBTITLE_FILE'] = sub_file_arg
+                    if subtitle_sid is not None and int(subtitle_sid) > 0:
+                        child_environment['ANIME_NYAA_SECONDARY_SID'] = str(int(subtitle_sid))
+                        child_environment['ANIME_NYAA_SECONDARY_ASS_OVERRIDE'] = 'no'
+                elif subtitle_sid is not None and int(subtitle_sid) > 0:
+                    child_environment['ANIME_NYAA_SUBTITLE_SID'] = str(int(subtitle_sid))
                 temporary_directory = settings.temporary_directory()
                 temporary_directory.mkdir(parents=True, exist_ok=True)
                 playback_directory = Path(tempfile.mkdtemp(prefix='anime-nyaa-', dir=temporary_directory))
@@ -1431,11 +1589,13 @@ class ResultsUI:
         session_id = getattr(self, 'playback_session_counter', 0) + 1
         self.playback_session_counter = session_id
         self.current_playback_session_id = session_id
-        self._loading_direct_url = direct_url or None
+        self._loading_direct_url = direct_target or None
         display_title = file_name or item.get('title', 'Anime')
         if start_seconds > 0:
             resume_ts = watch_progress.format_timestamp(start_seconds)
-            if direct_url:
+            if local_path is not None:
+                initial_status = tr(f'Abrindo arquivo local no mpv (retomando em {resume_ts})…')
+            elif direct_url:
                 is_archive = bool(archive.parse_url(direct_url))
                 initial_status = (
                     tr(f'Conectando ao Internet Archive (retomando em {resume_ts})…')
@@ -1444,6 +1604,8 @@ class ResultsUI:
                 )
             else:
                 initial_status = tr(f'Conectando ao WebTorrent (retomando em {resume_ts})…')
+        elif local_path is not None:
+            initial_status = tr('Abrindo arquivo local no mpv…')
         elif direct_url:
             is_archive = bool(archive.parse_url(direct_url))
             initial_status = (
@@ -1462,10 +1624,11 @@ class ResultsUI:
                 file_name or item['title'],
                 playback_directory,
                 session_id,
-                bool(direct_url),
+                bool(direct_target),
                 ipc_socket_path,
                 progress_context,
             ),
+            kwargs={'overlay_sub_file': overlay_sub_for_ipc},
             daemon=True,
         ).start()
 
@@ -1497,6 +1660,8 @@ class ResultsUI:
         direct_stream=False,
         ipc_socket_path=None,
         progress_context: dict[str, Any] | None = None,
+        *,
+        overlay_sub_file: str | None = None,
     ):
         output_lines = []
         done_event = threading.Event()
@@ -1550,6 +1715,7 @@ class ResultsUI:
                     session_id,
                     progress_context=progress_context,
                     progress_state=progress_state,
+                    overlay_sub_file=overlay_sub_file,
                 )
             done_event.wait()
             self._handle_playback_progress_sample(progress_context, progress_state, final=True)

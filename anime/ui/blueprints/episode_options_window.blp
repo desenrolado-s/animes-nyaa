@@ -1,0 +1,544 @@
+using Gtk 4.0;
+using Adw 1;
+
+Adw.Window episode_options_window {
+  modal: true;
+  title: _("Opções do episódio");
+  default-width: 720;
+  default-height: 700;
+
+  styles [
+    "episode-options-window",
+  ]
+
+  content: Adw.ToolbarView {
+    [top]
+    Adw.HeaderBar {
+      title-widget: Adw.ViewSwitcher options_switcher {
+        stack: options_stack;
+        policy: wide;
+      };
+    }
+
+    content: Adw.ViewStack options_stack {
+      vexpand: true;
+
+      Adw.ViewStackPage {
+        name: "download";
+        title: _("Arquivo e Player");
+        icon-name: "folder-download-symbolic";
+
+        child: Gtk.ScrolledWindow {
+          vexpand: true;
+          hscrollbar-policy: never;
+
+          child: Adw.Clamp {
+            maximum-size: 680;
+            margin-top: 16;
+            margin-bottom: 16;
+            margin-start: 18;
+            margin-end: 18;
+
+            child: Gtk.Box {
+              orientation: vertical;
+              spacing: 16;
+
+              Adw.PreferencesGroup file_group {
+                title: _("Arquivo e Download");
+
+                Adw.ActionRow source_row {
+                  title: _("Episódio");
+                  subtitle: "";
+                }
+
+                Adw.ActionRow download_state_row {
+                  title: _("Armazenamento offline");
+                  subtitle: _("Não baixado");
+
+                  [suffix]
+                  Gtk.Box {
+                    orientation: horizontal;
+                    spacing: 8;
+                    valign: center;
+
+                    Gtk.Button download_button {
+                      label: _("Baixar episódio");
+
+                      styles [
+                        "suggested-action",
+                      ]
+                    }
+
+                    Gtk.Button delete_download_button {
+                      icon-name: "user-trash-symbolic";
+                      tooltip-text: _("Remover arquivo baixado");
+                      visible: false;
+
+                      styles [
+                        "flat",
+                        "destructive-action",
+                      ]
+                    }
+                  }
+                }
+              }
+
+              Gtk.Box download_progress_box {
+                orientation: vertical;
+                spacing: 6;
+                visible: false;
+
+                Gtk.ProgressBar download_progress_bar {
+                  show-text: true;
+                }
+
+                Gtk.Label download_progress_label {
+                  xalign: 0;
+                  wrap: true;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+              }
+
+              Adw.PreferencesGroup custom_sub_group {
+                title: _("Legenda personalizada (mpv)");
+
+                Adw.ActionRow custom_sub_row {
+                  title: _("Legenda editada no mpv");
+                  subtitle: _("Nenhuma legenda editada vinculada a este episódio");
+
+                  [suffix]
+                  Gtk.Button clear_custom_sub_button {
+                    icon-name: "user-trash-symbolic";
+                    tooltip-text: _("Remover legenda vinculada ao mpv");
+                    visible: false;
+                    valign: center;
+
+                    styles [
+                      "flat",
+                      "destructive-action",
+                    ]
+                  }
+                }
+              }
+
+              Adw.PreferencesGroup subtitles_group {
+                title: _("Legendas embutidas (Multi-Subs)");
+                description: _("Escolha a faixa de legenda do arquivo para o reprodutor.");
+              }
+            };
+          };
+        };
+      }
+
+      Adw.ViewStackPage {
+        name: "chapters";
+        title: _("OP / ED e Capítulos");
+        icon-name: "view-list-symbolic";
+
+        child: Gtk.ScrolledWindow {
+          vexpand: true;
+          hscrollbar-policy: never;
+
+          child: Adw.Clamp {
+            maximum-size: 680;
+            margin-top: 16;
+            margin-bottom: 16;
+            margin-start: 18;
+            margin-end: 18;
+
+            child: Gtk.Box {
+              orientation: vertical;
+              spacing: 16;
+
+              Adw.PreferencesGroup opening_tools_group {
+                title: _("Selecionar Opening e Ending");
+                description: _("Escolha o capítulo certo ou ajuste os tempos manualmente caso a detecção erre.");
+
+                Adw.ComboRow op_chapter_combo {
+                  title: _("Capítulo da Opening (OP)");
+                  subtitle: _("Usado quando Opening estiver selecionada no editor.");
+
+                  model: Gtk.StringList op_chapter_model {
+                    strings [
+                      _("Manual / Nenhum"),
+                    ]
+                  };
+                }
+
+                Adw.ActionRow op_timing_row {
+                  title: _("Horário da Opening");
+                  subtitle: _("Formato MM:SS ou HH:MM:SS");
+
+                  [suffix]
+                  Gtk.Box {
+                    orientation: horizontal;
+                    spacing: 6;
+                    valign: center;
+
+                    Gtk.Entry op_start_entry {
+                      width-chars: 9;
+                      placeholder-text: "01:30";
+                      tooltip-text: _("Início da Opening");
+                    }
+
+                    Gtk.Label {
+                      label: "→";
+                    }
+
+                    Gtk.Entry op_end_entry {
+                      width-chars: 9;
+                      placeholder-text: "03:00";
+                      tooltip-text: _("Fim da Opening");
+                    }
+                  }
+                }
+
+                Adw.ComboRow ed_chapter_combo {
+                  title: _("Capítulo da Ending (ED)");
+                  subtitle: _("Usado quando Ending estiver selecionada no editor.");
+
+                  model: Gtk.StringList ed_chapter_model {
+                    strings [
+                      _("Manual / Nenhum"),
+                    ]
+                  };
+                }
+
+                Adw.ActionRow ed_timing_row {
+                  title: _("Horário da Ending");
+                  subtitle: _("Formato MM:SS ou HH:MM:SS");
+
+                  [suffix]
+                  Gtk.Box {
+                    orientation: horizontal;
+                    spacing: 6;
+                    valign: center;
+
+                    Gtk.Entry ed_start_entry {
+                      width-chars: 9;
+                      placeholder-text: "21:30";
+                      tooltip-text: _("Início da Ending");
+                    }
+
+                    Gtk.Label {
+                      label: "→";
+                    }
+
+                    Gtk.Entry ed_end_entry {
+                      width-chars: 9;
+                      placeholder-text: "23:00";
+                      tooltip-text: _("Fim da Ending");
+                    }
+                  }
+                }
+              }
+
+              Adw.PreferencesGroup chapters_group {
+                title: _("Capítulos detectados");
+                description: _("Use os botões OP/ED ou os seletores acima.");
+              }
+            };
+          };
+        };
+      }
+
+      Adw.ViewStackPage {
+        name: "editor";
+        title: _("Legendar c/ IA");
+        icon-name: "document-edit-symbolic";
+
+        child: Adw.Clamp {
+          maximum-size: 680;
+          margin-top: 14;
+          margin-bottom: 12;
+          margin-start: 18;
+          margin-end: 18;
+
+          child: Gtk.Box {
+            orientation: vertical;
+            spacing: 10;
+
+            Gtk.Box target_bar {
+              orientation: horizontal;
+              spacing: 10;
+
+              Gtk.Box {
+                orientation: horizontal;
+
+                styles [
+                  "linked",
+                ]
+
+                Gtk.ToggleButton target_op_btn {
+                  label: _("Opening (OP)");
+                  active: true;
+                }
+
+                Gtk.ToggleButton target_ed_btn {
+                  label: _("Ending (ED)");
+                  group: target_op_btn;
+                }
+
+                Gtk.ToggleButton target_ep_btn {
+                  label: _("Episódio");
+                  group: target_op_btn;
+                }
+              }
+
+              Gtk.Label target_window_label {
+                hexpand: true;
+                xalign: 1;
+                ellipsize: end;
+                label: "";
+
+                styles [
+                  "dim-label",
+                  "caption",
+                ]
+              }
+            }
+
+            Gtk.Box subtitle_track_box {
+              orientation: horizontal;
+              spacing: 8;
+
+              Gtk.Label {
+                label: _("Faixa fonte");
+
+                styles [
+                  "dim-label",
+                ]
+              }
+
+              Gtk.DropDown subtitle_track_dropdown {
+                hexpand: true;
+                sensitive: false;
+
+                model: Gtk.StringList subtitle_track_model {
+                  strings [
+                    _("Automática (primeira com falas)"),
+                  ]
+                };
+              }
+
+              Gtk.Button preview_subtitles_button {
+                label: _("Ver falas");
+              }
+
+              Gtk.Button edit_subtitles_button {
+                label: _("Carregar faixa");
+                tooltip-text: _("Carrega esta faixa no editor abaixo usando o trecho selecionado");
+                sensitive: false;
+              }
+            }
+
+            Gtk.Frame subtitle_preview_frame {
+              visible: false;
+
+              child: Gtk.ScrolledWindow {
+                min-content-height: 110;
+                max-content-height: 160;
+
+                child: Gtk.TextView subtitle_preview_text {
+                  editable: false;
+                  cursor-visible: false;
+                  wrap-mode: word_char;
+                  left-margin: 10;
+                  right-margin: 10;
+                  top-margin: 8;
+                  bottom-margin: 8;
+                };
+              };
+            }
+
+            Gtk.Box opening_action_controls {
+              orientation: horizontal;
+              spacing: 8;
+
+              Gtk.Button extract_op_audio_button {
+                label: _("Extrair áudio (.wav)");
+                hexpand: true;
+              }
+
+              Gtk.Button extract_op_timing_button {
+                label: _("Gerar timing");
+                hexpand: true;
+              }
+
+              Gtk.Button copy_ai_prompt_button {
+                label: _("Prompt p/ IA");
+                tooltip-text: _("Copia o prompt com timing, música e áudio (se necessário) para mandar à IA");
+                hexpand: true;
+              }
+            }
+
+            Gtk.Box op_loading_box {
+              orientation: vertical;
+              spacing: 6;
+              visible: false;
+              margin-top: 2;
+
+              styles [
+                "card",
+              ]
+
+              Gtk.Box {
+                orientation: vertical;
+                spacing: 6;
+                margin-top: 10;
+                margin-bottom: 10;
+                margin-start: 12;
+                margin-end: 12;
+
+                Gtk.Box {
+                  orientation: horizontal;
+                  spacing: 10;
+
+                  Gtk.Spinner op_loading_spinner {
+                    valign: center;
+                  }
+
+                  Gtk.Box {
+                    orientation: vertical;
+                    spacing: 2;
+                    hexpand: true;
+
+                    Gtk.Label op_loading_stage_label {
+                      xalign: 0;
+                      wrap: true;
+                      label: "";
+
+                      styles [
+                        "heading",
+                      ]
+                    }
+
+                    Gtk.Label op_loading_detail_label {
+                      xalign: 0;
+                      wrap: true;
+                      label: "";
+
+                      styles [
+                        "dim-label",
+                        "caption",
+                      ]
+                    }
+                  }
+                }
+
+                Gtk.ProgressBar op_loading_progress {
+                  pulse-step: 0.14;
+                  hexpand: true;
+                }
+              }
+            }
+
+            Gtk.Label op_timing_info_label {
+              xalign: 0;
+              wrap: true;
+              selectable: true;
+              visible: false;
+
+              styles [
+                "dim-label",
+                "caption",
+              ]
+            }
+
+            Gtk.Frame op_timing_frame {
+              vexpand: true;
+
+              child: Gtk.ScrolledWindow {
+                min-content-height: 200;
+                vexpand: true;
+
+                child: Gtk.TextView op_timing_text {
+                  editable: true;
+                  cursor-visible: true;
+                  monospace: true;
+                  wrap-mode: word_char;
+                  left-margin: 10;
+                  right-margin: 10;
+                  top-margin: 8;
+                  bottom-margin: 8;
+                };
+              };
+            }
+
+            Gtk.Box op_output_actions {
+              orientation: horizontal;
+              spacing: 8;
+
+              Gtk.Button paste_ai_srt_button {
+                label: _("Colar da IA");
+                tooltip-text: _("Cola a resposta da IA removendo ```srt``` automaticamente");
+              }
+
+              Gtk.Button copy_op_timing_button {
+                label: _("Copiar .srt");
+              }
+
+              Gtk.Button save_op_srt_button {
+                label: _("Salvar .srt");
+              }
+
+              Gtk.Button copy_op_audio_button {
+                label: _("Copiar .wav");
+                tooltip-text: _("Copia o arquivo de áudio extraído para colar em apps/IA");
+                visible: false;
+              }
+
+              Gtk.Button open_op_folder_button {
+                label: _("Abrir pasta");
+                visible: false;
+              }
+
+              Gtk.Button use_custom_sub_button {
+                label: _("Aplicar OP no mpv");
+                hexpand: true;
+
+                styles [
+                  "suggested-action",
+                ]
+              }
+            }
+          };
+        };
+      }
+    };
+
+    [bottom]
+    Gtk.Box footer_actions {
+      orientation: horizontal;
+      spacing: 12;
+      margin-top: 10;
+      margin-bottom: 12;
+      margin-start: 18;
+      margin-end: 18;
+
+      Gtk.Label footer_status_label {
+        hexpand: true;
+        xalign: 0;
+        ellipsize: end;
+        label: "";
+
+        styles [
+          "dim-label",
+          "caption",
+        ]
+      }
+
+      Gtk.Button play_now_button {
+        label: _("Assistir");
+
+        styles [
+          "suggested-action",
+        ]
+      }
+    }
+  };
+}
