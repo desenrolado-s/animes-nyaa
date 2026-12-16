@@ -15,7 +15,7 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, GLib, Gtk
 
 from ..services import anilist, archive, episode_titles, mal_sync, nyaa
-from ..storage import library, watch_progress
+from ..storage import library, settings, watch_progress
 from .common import IMAGE_POOL, draw_vector_spinner
 from .i18n import tr
 from .loader import bind_widgets, load_ui
@@ -235,6 +235,7 @@ class DetailUI:
         self.episode_rendered_count = 0
         self.episode_rows = []
         self.episode_cover_widgets = {}
+        self.episode_resume_bars = {}
         self.batch_episode_files = []
         self.batch_episode_meta = {}
         self.batch_episode_arcs = {}
@@ -321,12 +322,35 @@ class DetailUI:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    @staticmethod
+    def _format_resume_badge(resume_info: dict[str, Any] | None) -> str:
+        if not resume_info:
+            return ''
+        ts = watch_progress.format_timestamp(resume_info.get('position', 0))
+        pct = float(resume_info.get('percent') or 0.0)
+        if float(resume_info.get('duration') or 0.0) > 0 and pct > 0:
+            return tr(f'Continuar de {ts} ({int(round(pct))}%)')
+        return tr(f'Continuar de {ts}')
+
+    def _episode_resume_info(self: AnimeAppProtocol, number: int) -> dict[str, Any] | None:
+        if not settings.resume_playback():
+            return None
+        anime_id = (self.current_anime or {}).get('id')
+        return watch_progress.get_resume_position(anime_id=anime_id, episode_number=number)
+
+    def _episode_resume_fraction(self: AnimeAppProtocol, number: int) -> float:
+        return self.resume_progress_fraction(self._episode_resume_info(number))
+
     def _episode_tab_title_and_subtitle(self: AnimeAppProtocol, number: int) -> tuple[str, str]:
         title = self.current_episode_titles.get(number)
         airdate = self.format_episode_airdate(getattr(self, 'current_episode_dates', {}).get(number, ''))
+        resume_text = self._format_resume_badge(self._episode_resume_info(number))
         if title:
-            return f'{number}. {title}', airdate
-        return tr(f'Episódio {number:02d}'), (airdate if airdate else tr('Pesquisar releases no Nyaa'))
+            parts = [part for part in (resume_text, airdate) if part]
+            return f'{number}. {title}', '  ·  '.join(parts)
+        fallback = airdate if airdate else tr('Pesquisar releases no Nyaa')
+        subtitle = f'{resume_text}  ·  {airdate}' if (resume_text and airdate) else (resume_text or fallback)
+        return tr(f'Episódio {number:02d}'), subtitle
 
     def finish_episode_titles(self: AnimeAppProtocol, media_id, titles, mal_id=None, covers=None):
         if not self.current_anime or self.current_anime.get('id') != media_id:
@@ -342,6 +366,7 @@ class DetailUI:
         )
         watched = getattr(self, 'watched_episodes', set())
         cover_widgets = getattr(self, 'episode_cover_widgets', {})
+        resume_bars = getattr(self, 'episode_resume_bars', {})
         for number, row in self.episode_rows:
             row_title, row_subtitle = self._episode_tab_title_and_subtitle(number)
             row.set_title(row_title)
@@ -353,10 +378,13 @@ class DetailUI:
                     number_badge=num_badge,
                     cover_watched_badge=cw_badge,
                     cover_watched_bar=cw_bar,
+                    cover_resume_bar=resume_bars.get(id(row)),
                     suffix_watched_badge=sw_badge,
                     is_watched=number in watched,
+                    resume_fraction=self._episode_resume_fraction(number),
                 )
         batch_covers = getattr(self, 'batch_episode_cover_widgets', {})
+        batch_resume_bars = getattr(self, 'batch_episode_resume_bars', {})
         for number, _filename, row, file in getattr(self, 'batch_episode_rows', []):
             if self._batch_file_tracks_progress(file):
                 row.set_title(self._batch_episode_row_title(number, file))
@@ -368,8 +396,10 @@ class DetailUI:
                         number_badge=num_badge,
                         cover_watched_badge=cw_badge,
                         cover_watched_bar=cw_bar,
+                        cover_resume_bar=batch_resume_bars.get(id(row)),
                         suffix_watched_badge=sw_badge,
                         is_watched=number in watched,
+                        resume_fraction=self._batch_episode_resume_fraction(number, file),
                     )
         if getattr(self, 'episode_filter_query', ''):
             self.filter_episodes()
@@ -432,6 +462,7 @@ class DetailUI:
         self.episode_rows = []
         self.episode_watched_badges = {}
         self.episode_cover_widgets = {}
+        self.episode_resume_bars = {}
         self.episode_count = count
         self.watched_episodes = watch_progress.watched_episodes(
             (self.current_anime or {}).get('id')
@@ -496,19 +527,26 @@ class DetailUI:
             cover_picture = builder.get_object('cover_picture')
             cover_watched_badge = builder.get_object('cover_watched_badge')
             cover_watched_bar = builder.get_object('cover_watched_bar')
+            cover_resume_bar = builder.get_object('cover_resume_bar')
             watched_badge = builder.get_object('watched_badge')
             if not hasattr(self, 'episode_cover_widgets'):
                 self.episode_cover_widgets = {}
+            if not hasattr(self, 'episode_resume_bars'):
+                self.episode_resume_bars = {}
             self.episode_cover_widgets[id(row)] = (
                 cover_frame, cover_picture, number_badge, cover_watched_badge, cover_watched_bar, watched_badge,
             )
+            if cover_resume_bar is not None:
+                self.episode_resume_bars[id(row)] = cover_resume_bar
             self._load_episode_cover(
                 cover_frame, cover_picture, number,
                 number_badge=number_badge,
                 cover_watched_badge=cover_watched_badge,
                 cover_watched_bar=cover_watched_bar,
+                cover_resume_bar=cover_resume_bar,
                 suffix_watched_badge=watched_badge,
                 is_watched=number in watched,
+                resume_fraction=self._episode_resume_fraction(number),
             )
             search_button = builder.get_object('search_button')
             search_button.set_tooltip_text(tr(f'Pesquisar episódio {number:02d}'))
@@ -523,14 +561,14 @@ class DetailUI:
         self.episode_rendered_count = end
         return False
 
-    def add_episode_context_menu(self: AnimeAppProtocol, row, number, above_numbers):
+    def add_episode_context_menu(self: AnimeAppProtocol, row, number, above_numbers, file=None):
         gesture = Gtk.GestureClick.new()
         gesture.set_button(3)
-        gesture.connect('pressed', self._show_episode_context_menu, row, number, above_numbers)
+        gesture.connect('pressed', self._show_episode_context_menu, row, number, above_numbers, file)
         row.add_controller(gesture)
 
     def _show_episode_context_menu(
-        self: AnimeAppProtocol, gesture, _presses, x, y, row, number, above_numbers
+        self: AnimeAppProtocol, gesture, _presses, x, y, row, number, above_numbers, file=None
     ):
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
         builder = load_ui('episode_context_menu')
@@ -555,12 +593,47 @@ class DetailUI:
         above_watched_btn.set_sensitive(bool(above))
         above_watched_btn.connect('clicked', self._change_episode_progress, popover, above, True)
 
+        anime_id = (self.current_anime or {}).get('id')
+        batch_magnet = (getattr(self, 'selected_batch', None) or {}).get('magnet') if file else None
+        resume_info = watch_progress.get_resume_position(
+            anime_id=anime_id,
+            episode_number=number,
+            magnet=batch_magnet,
+            file_index=file.get('index') if isinstance(file, dict) else None,
+            stream_url=file.get('url') if isinstance(file, dict) else None,
+        )
+        if resume_info is not None:
+            box = popover.get_child()
+            clear_btn = Gtk.Button(label=tr('Reiniciar do início (limpar ponto de parada)'))
+            clear_btn.add_css_class('flat')
+            clear_btn.connect(
+                'clicked',
+                self._clear_episode_resume_position,
+                popover,
+                number,
+                file,
+            )
+            box.insert_child_after(clear_btn, above_watched_btn)
+
         above_unwatched_btn = builder.get_object('mark_above_unwatched_button')
         above_unwatched_btn.set_sensitive(bool(above))
         above_unwatched_btn.connect('clicked', self._change_episode_progress, popover, above, False)
 
         popover.connect('closed', lambda menu: menu.unparent())
         popover.popup()
+
+    def _clear_episode_resume_position(self: AnimeAppProtocol, _button, popover, number, file=None):
+        anime_id = (self.current_anime or {}).get('id')
+        batch = getattr(self, 'selected_batch', None) or {}
+        watch_progress.clear_resume_position(
+            anime_id=anime_id,
+            episode_number=number,
+            magnet=batch.get('magnet') if file else None,
+            file_index=file.get('index') if isinstance(file, dict) else None,
+            stream_url=file.get('url') if isinstance(file, dict) else None,
+        )
+        self.refresh_watched_episodes()
+        popover.popdown()
 
     def _change_episode_progress(self: AnimeAppProtocol, _button, popover, numbers, watched):
         anime_id = (self.current_anime or {}).get('id')
@@ -575,7 +648,10 @@ class DetailUI:
         watched = watch_progress.watched_episodes(anime_id)
         self.watched_episodes = watched
         ep_covers = getattr(self, 'episode_cover_widgets', {})
+        ep_resume_bars = getattr(self, 'episode_resume_bars', {})
         for number, row in getattr(self, 'episode_rows', []):
+            _title, subtitle = self._episode_tab_title_and_subtitle(number)
+            row.set_subtitle(subtitle)
             if id(row) in ep_covers:
                 frame, _pic, num_badge, cw_badge, cw_bar, sw_badge = ep_covers[id(row)]
                 self._sync_episode_cover_chrome(
@@ -583,14 +659,18 @@ class DetailUI:
                     number_badge=num_badge,
                     cover_watched_badge=cw_badge,
                     cover_watched_bar=cw_bar,
+                    cover_resume_bar=ep_resume_bars.get(id(row)),
                     suffix_watched_badge=sw_badge,
                     is_watched=number in watched,
+                    resume_fraction=self._episode_resume_fraction(number),
                 )
         for number, badge in getattr(self, 'episode_watched_badges', {}).items():
             if not any(id(r) in ep_covers and ep_covers[id(r)][0].get_visible() for n, r in getattr(self, 'episode_rows', []) if n == number):
                 badge.set_visible(number in watched)
         batch_covers = getattr(self, 'batch_episode_cover_widgets', {})
+        batch_resume_bars = getattr(self, 'batch_episode_resume_bars', {})
         for number, _fn, row, file in getattr(self, 'batch_episode_rows', []):
+            row.set_subtitle(self._batch_episode_row_subtitle(number, file))
             if id(row) in batch_covers and self._batch_file_tracks_progress(file):
                 frame, _pic, num_badge, cw_badge, cw_bar, sw_badge = batch_covers[id(row)]
                 self._sync_episode_cover_chrome(
@@ -598,8 +678,10 @@ class DetailUI:
                     number_badge=num_badge,
                     cover_watched_badge=cw_badge,
                     cover_watched_bar=cw_bar,
+                    cover_resume_bar=batch_resume_bars.get(id(row)),
                     suffix_watched_badge=sw_badge,
                     is_watched=number in watched,
+                    resume_fraction=self._batch_episode_resume_fraction(number, file),
                 )
         for number, badges in getattr(self, 'batch_watched_badges', {}).items():
             for badge in badges:
@@ -633,6 +715,7 @@ class DetailUI:
         self.episode_rows = []
         self.episode_watched_badges = {}
         self.episode_cover_widgets = {}
+        self.episode_resume_bars = {}
         self.episode_rendered_count = 0
         self.load_more_episodes()
 

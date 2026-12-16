@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -8,7 +8,8 @@ use tokio::time::{interval, sleep};
 
 const MAX_CONNECT_ATTEMPTS: usize = 100;
 const RETRY_DELAY: Duration = Duration::from_millis(50);
-const POLL_INTERVAL: Duration = Duration::from_millis(200);
+const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(200);
+const PROGRESS_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 // NOTE: Keep socket path compact under temp_dir to stay within Linux's 108-byte sun_path limit.
 #[must_use]
@@ -43,6 +44,9 @@ pub fn is_playback_started_line(line: &str) -> bool {
             }
         }
         if msg.get("error").and_then(Value::as_str) == Some("success")
+            && msg.get("request_id")
+                .and_then(Value::as_i64)
+                .is_none_or(|id| matches!(id, 0 | 1 | 2))
             && msg.get("data").is_some_and(Value::is_number)
         {
             return true;
@@ -50,6 +54,43 @@ pub fn is_playback_started_line(line: &str) -> bool {
     }
 
     trimmed.contains("\"playback-restart\"") || trimmed.contains("\"file-loaded\"")
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum IpcProgressEvent {
+    Position(f64),
+    Duration(f64),
+    Percent(f64),
+    Eof,
+}
+
+#[must_use]
+pub fn parse_progress_event(line: &str) -> Option<IpcProgressEvent> {
+    let trimmed = line.trim();
+    let msg = serde_json::from_str::<Value>(trimmed).ok()?;
+    if msg.get("event").and_then(Value::as_str) == Some("property-change") {
+        let name = msg.get("name").and_then(Value::as_str)?;
+        let data = msg.get("data")?;
+        return match name {
+            "time-pos" | "playback-time" => data.as_f64().map(|v| IpcProgressEvent::Position(v.max(0.0))),
+            "duration" => data.as_f64().map(|v| IpcProgressEvent::Duration(v.max(0.0))),
+            "percent-pos" => data.as_f64().map(|v| IpcProgressEvent::Percent(v.clamp(0.0, 100.0))),
+            "eof-reached" if data.as_bool() == Some(true) => Some(IpcProgressEvent::Eof),
+            _ => None,
+        };
+    }
+    if msg.get("error").and_then(Value::as_str) == Some("success") {
+        let request_id = msg.get("request_id").and_then(Value::as_i64)?;
+        let data = msg.get("data")?;
+        return match request_id {
+            1 | 2 => data.as_f64().map(|v| IpcProgressEvent::Position(v.max(0.0))),
+            5 => data.as_f64().map(|v| IpcProgressEvent::Duration(v.max(0.0))),
+            6 => data.as_f64().map(|v| IpcProgressEvent::Percent(v.clamp(0.0, 100.0))),
+            7 if data.as_bool() == Some(true) => Some(IpcProgressEvent::Eof),
+            _ => None,
+        };
+    }
+    None
 }
 
 pub async fn watch_until_playing<F>(socket_path: &Path, mut on_playing: F)
@@ -64,18 +105,18 @@ where
     let observe_cmds = concat!(
         "{\"command\":[\"observe_property\",1,\"time-pos\"]}\n",
         "{\"command\":[\"observe_property\",2,\"playback-time\"]}\n",
-        "{\"command\":[\"get_property\",\"time-pos\"]}\n",
-        "{\"command\":[\"get_property\",\"playback-time\"]}\n",
+        "{\"command\":[\"get_property\",\"time-pos\"],\"request_id\":1}\n",
+        "{\"command\":[\"get_property\",\"playback-time\"],\"request_id\":2}\n",
     );
     if write_half.write_all(observe_cmds.as_bytes()).await.is_err() {
         return;
     }
 
     let mut lines = BufReader::new(read_half).lines();
-    let mut ticker = interval(POLL_INTERVAL);
+    let mut ticker = interval(STARTUP_POLL_INTERVAL);
     let poll_cmds = concat!(
-        "{\"command\":[\"get_property\",\"time-pos\"]}\n",
-        "{\"command\":[\"get_property\",\"playback-time\"]}\n",
+        "{\"command\":[\"get_property\",\"time-pos\"],\"request_id\":1}\n",
+        "{\"command\":[\"get_property\",\"playback-time\"],\"request_id\":2}\n",
     );
 
     loop {
@@ -92,6 +133,121 @@ where
             }
             _ = ticker.tick() => {
                 if write_half.write_all(poll_cmds.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+fn effective_percent(pos: f64, dur: f64, pct: f64) -> f64 {
+    if pct > 0.0 {
+        pct.clamp(0.0, 100.0)
+    } else if dur > 0.0 && pos <= dur + 1.0 {
+        (pos / dur * 100.0).clamp(0.0, 100.0)
+    } else {
+        0.0
+    }
+}
+
+pub async fn watch_playback<FPlay, FProg, FEof>(
+    socket_path: &Path,
+    mut on_playing: FPlay,
+    mut on_progress: FProg,
+    mut on_eof: FEof,
+) where
+    FPlay: FnMut(),
+    FProg: FnMut(f64, f64, f64),
+    FEof: FnMut(),
+{
+    let Some(stream) = connect_with_retry(socket_path).await else {
+        return;
+    };
+
+    let (read_half, mut write_half) = stream.into_split();
+    let observe_cmds = concat!(
+        "{\"command\":[\"observe_property\",1,\"time-pos\"]}\n",
+        "{\"command\":[\"observe_property\",2,\"playback-time\"]}\n",
+        "{\"command\":[\"observe_property\",5,\"duration\"]}\n",
+        "{\"command\":[\"observe_property\",6,\"percent-pos\"]}\n",
+        "{\"command\":[\"observe_property\",7,\"eof-reached\"]}\n",
+        "{\"command\":[\"get_property\",\"time-pos\"],\"request_id\":1}\n",
+        "{\"command\":[\"get_property\",\"playback-time\"],\"request_id\":2}\n",
+        "{\"command\":[\"get_property\",\"duration\"],\"request_id\":5}\n",
+        "{\"command\":[\"get_property\",\"percent-pos\"],\"request_id\":6}\n",
+    );
+    if write_half.write_all(observe_cmds.as_bytes()).await.is_err() {
+        return;
+    }
+
+    let mut lines = BufReader::new(read_half).lines();
+    let mut startup_ticker = interval(STARTUP_POLL_INTERVAL);
+    let mut progress_ticker = interval(PROGRESS_POLL_INTERVAL);
+    let startup_poll_cmds = concat!(
+        "{\"command\":[\"get_property\",\"time-pos\"],\"request_id\":1}\n",
+        "{\"command\":[\"get_property\",\"playback-time\"],\"request_id\":2}\n",
+    );
+    let progress_poll_cmds = concat!(
+        "{\"command\":[\"get_property\",\"time-pos\"],\"request_id\":1}\n",
+        "{\"command\":[\"get_property\",\"duration\"],\"request_id\":5}\n",
+        "{\"command\":[\"get_property\",\"percent-pos\"],\"request_id\":6}\n",
+    );
+
+    let mut playing_emitted = false;
+    let mut last_pos = 0.0_f64;
+    let mut last_dur = 0.0_f64;
+    let mut last_pct = 0.0_f64;
+    let mut last_emit = Instant::now()
+        .checked_sub(PROGRESS_POLL_INTERVAL)
+        .unwrap_or_else(Instant::now);
+
+    loop {
+        tokio::select! {
+            line_result = lines.next_line() => {
+                match line_result {
+                    Ok(Some(line)) => {
+                        if !playing_emitted && is_playback_started_line(&line) {
+                            playing_emitted = true;
+                            on_playing();
+                        }
+                        match parse_progress_event(&line) {
+                            Some(IpcProgressEvent::Position(pos)) => {
+                                last_pos = pos;
+                                if playing_emitted
+                                    && last_emit.elapsed() >= PROGRESS_POLL_INTERVAL
+                                    && (last_pos > 0.0 || last_pct > 0.0)
+                                {
+                                    last_emit = Instant::now();
+                                    on_progress(last_pos, last_dur, effective_percent(last_pos, last_dur, last_pct));
+                                }
+                            }
+                            Some(IpcProgressEvent::Duration(dur)) => last_dur = dur,
+                            Some(IpcProgressEvent::Percent(pct)) => last_pct = pct,
+                            Some(IpcProgressEvent::Eof) => {
+                                let pct = effective_percent(last_pos, last_dur, last_pct);
+                                if playing_emitted && (last_pos > 0.0 || pct > 0.0) {
+                                    on_progress(last_pos, last_dur, pct);
+                                }
+                                on_eof();
+                            }
+                            None => {}
+                        }
+                    }
+                    Ok(None) | Err(_) => {
+                        if playing_emitted && (last_pos > 0.0 || last_pct > 0.0) {
+                            on_progress(last_pos, last_dur, effective_percent(last_pos, last_dur, last_pct));
+                        }
+                        return;
+                    }
+                }
+            }
+            _ = startup_ticker.tick(), if !playing_emitted => {
+                if write_half.write_all(startup_poll_cmds.as_bytes()).await.is_err() {
+                    return;
+                }
+            }
+            _ = progress_ticker.tick(), if playing_emitted => {
+                if write_half.write_all(progress_poll_cmds.as_bytes()).await.is_err() {
                     return;
                 }
             }
@@ -152,5 +308,28 @@ mod tests {
         server.await.expect("server join");
         let _ = std::fs::remove_file(&sock_path);
         assert!(fired);
+    }
+
+    #[test]
+    fn parses_mpv_progress_and_eof_events() {
+        assert_eq!(
+            parse_progress_event(r#"{"event":"property-change","id":1,"name":"time-pos","data":125.5}"#),
+            Some(IpcProgressEvent::Position(125.5))
+        );
+        assert_eq!(
+            parse_progress_event(r#"{"data":1440.0,"request_id":5,"error":"success"}"#),
+            Some(IpcProgressEvent::Duration(1440.0))
+        );
+        assert_eq!(
+            parse_progress_event(r#"{"event":"property-change","id":6,"name":"percent-pos","data":82.4}"#),
+            Some(IpcProgressEvent::Percent(82.4))
+        );
+        assert_eq!(
+            parse_progress_event(r#"{"event":"property-change","id":7,"name":"eof-reached","data":true}"#),
+            Some(IpcProgressEvent::Eof)
+        );
+        assert!(!is_playback_started_line(
+            r#"{"data":1440.0,"request_id":5,"error":"success"}"#
+        ));
     }
 }

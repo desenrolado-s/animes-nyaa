@@ -62,6 +62,31 @@ def clear():
     _write([])
 
 
+def update_position(item, file_index=None, stream_url=None, position=None, duration=None):
+    """Update or clear the saved playback position on the matching history entry."""
+    rows = load()
+    magnet = item.get('magnet') if isinstance(item, dict) else None
+    target_url = stream_url or (item.get('stream_url') if isinstance(item, dict) else None)
+    changed = False
+    for row in rows:
+        same_url = bool(target_url and row.get('stream_url') == target_url)
+        same_torrent = bool(magnet and row.get('magnet') == magnet and row.get('file_index') == file_index)
+        if same_url or same_torrent:
+            if position is None or position <= 0:
+                changed = ('position_seconds' in row or 'duration_seconds' in row) or changed
+                row.pop('position_seconds', None)
+                row.pop('duration_seconds', None)
+            else:
+                row['position_seconds'] = round(float(position), 2)
+                if duration and duration > 0:
+                    row['duration_seconds'] = round(float(duration), 2)
+                changed = True
+            break
+    if changed:
+        _write(rows)
+    return changed
+
+
 def _write(rows):
     path = history_path()
     path.parent.mkdir(parents=True, exist_ok=True)

@@ -17,7 +17,7 @@ use tokio::time::timeout;
 
 use crate::cli::{Command, StreamArgs, format_size, is_safe_playback_dir, select_largest_file};
 use crate::http_stream::StreamServer;
-use crate::mpv_ipc::{make_ipc_socket_path, watch_until_playing};
+use crate::mpv_ipc::{make_ipc_socket_path, watch_playback};
 
 pub async fn run(command: Command) -> Result<i32> {
     match command {
@@ -38,6 +38,18 @@ fn emit_status(message: &str) {
 fn emit_playing() {
     let mut stdout = std::io::stdout().lock();
     let _ = writeln!(stdout, "STATUS:PLAYING Reproduzindo no mpv");
+    let _ = stdout.flush();
+}
+
+fn emit_progress(pos: f64, dur: f64, pct: f64) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(stdout, "PROGRESS:{pos:.2}:{dur:.2}:{pct:.2}");
+    let _ = stdout.flush();
+}
+
+fn emit_eof() {
+    let mut stdout = std::io::stdout().lock();
+    let _ = writeln!(stdout, "STATUS:EOF");
     let _ = stdout.flush();
 }
 
@@ -196,11 +208,20 @@ async fn stream_with_session(
 
     emit_status("Abrindo o reprodutor mpv…");
 
-    let mut mpv_child = TokioCommand::new(&args.mpv_path)
+    let mut mpv_cmd = TokioCommand::new(&args.mpv_path);
+    mpv_cmd
         .arg("--really-quiet")
         .arg("--loop=no")
         .arg("--ontop")
-        .arg(format!("--input-ipc-server={}", ipc_socket.display()))
+        .arg(format!("--input-ipc-server={}", ipc_socket.display()));
+    if let Ok(raw) = std::env::var("ANIME_NYAA_START_SECONDS")
+        && let Ok(start_secs) = raw.trim().parse::<f64>()
+        && start_secs.is_finite()
+        && start_secs > 0.0
+    {
+        mpv_cmd.arg(format!("--start={start_secs}"));
+    }
+    let mut mpv_child = mpv_cmd
         .arg(&stream_url)
         .stdin(Stdio::null())
         .stdout(Stdio::inherit())
@@ -210,7 +231,7 @@ async fn stream_with_session(
 
     let ipc_path_owned = ipc_socket.to_path_buf();
     let ipc_task = tokio::spawn(async move {
-        watch_until_playing(&ipc_path_owned, emit_playing).await;
+        watch_playback(&ipc_path_owned, emit_playing, emit_progress, emit_eof).await;
     });
 
     let mut sigint = signal(SignalKind::interrupt()).context("failed to bind SIGINT")?;

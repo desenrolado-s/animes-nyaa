@@ -460,6 +460,60 @@ class PlaybackStatusTests(unittest.TestCase):
             mpv_ipc.extract_buffering_pct({'event': 'property-change', 'name': 'cache-buffering-state', 'data': 67}),
             67,
         )
+        self.assertEqual(
+            mpv_ipc.extract_progress_update({'event': 'property-change', 'name': 'duration', 'data': 1420.5}),
+            ('duration', 1420.5),
+        )
+        self.assertEqual(
+            mpv_ipc.extract_progress_update({'error': 'success', 'request_id': 6, 'data': 82.0}),
+            ('percent', 82.0),
+        )
+        self.assertTrue(mpv_ipc.is_eof_reached_msg({'event': 'property-change', 'name': 'eof-reached', 'data': True}))
+        self.assertEqual(mpv_ipc.parse_progress_line('PROGRESS:342.50:1420.00:24.12'), (342.5, 1420.0, 24.12))
+
+    def test_resume_positions_and_playback_settings_round_trip(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            self.assertTrue(settings.resume_playback())
+            self.assertEqual(settings.watched_threshold_percent(), 80)
+
+            settings.set_resume_playback(False)
+            settings.set_watched_threshold_percent(85)
+            self.assertFalse(settings.resume_playback())
+            self.assertEqual(settings.watched_threshold_percent(), 85)
+
+            settings.set_watched_threshold_percent(150)
+            self.assertEqual(settings.watched_threshold_percent(), 100)
+
+            # Positions under 5s are ignored
+            self.assertFalse(
+                watch_progress.save_resume_position(
+                    3.0, 1400.0, anime_id=10, episode_number=2, stream_url='https://archive.org/download/a/02.mkv',
+                )
+            )
+            self.assertIsNone(
+                watch_progress.get_resume_position(
+                    anime_id=10, episode_number=2, stream_url='https://archive.org/download/a/02.mkv',
+                )
+            )
+
+            # Meaningful position persists under both exact URL/file and episode keys
+            self.assertTrue(
+                watch_progress.save_resume_position(
+                    420.0, 1400.0, anime_id=10, episode_number=2, stream_url='https://archive.org/download/a/02.mkv',
+                )
+            )
+            by_ep = watch_progress.get_resume_position(anime_id=10, episode_number=2)
+            self.assertIsNotNone(by_ep)
+            self.assertEqual(by_ep['position'], 420.0)
+            self.assertAlmostEqual(by_ep['percent'], 30.0, places=1)
+
+            # Near-end (>=95% or last 15s) clears resume position automatically
+            self.assertFalse(
+                watch_progress.save_resume_position(
+                    1390.0, 1400.0, anime_id=10, episode_number=2, stream_url='https://archive.org/download/a/02.mkv',
+                )
+            )
+            self.assertIsNone(watch_progress.get_resume_position(anime_id=10, episode_number=2))
 
     def test_session_isolation_ignores_stale_events(self):
         from unittest.mock import MagicMock

@@ -623,7 +623,7 @@ class DetailLayoutTests(unittest.TestCase):
         )
 
     def test_multi_season_batch_sorts_by_season_and_scopes_mal_sync(self):
-        from anime.storage import history, watch_progress
+        from anime.storage import history, settings, watch_progress
         from anime.ui import results_ui
 
         files = [
@@ -643,6 +643,7 @@ class DetailLayoutTests(unittest.TestCase):
                 patch.object(results_ui.torrent, 'find_streamer_executable', return_value='/usr/bin/anime-stream'), \
                 patch.object(results_ui.subprocess, 'Popen', return_value=proc), \
                 patch.object(self.app, 'queue_mal_sync') as mal_queue_mock:
+            settings.set_watched_threshold_percent(0)
             self.app.current_anime = {
                 'id': 16498,
                 'title': {'english': 'Attack on Titan', 'romaji': 'Shingeki no Kyojin'},
@@ -693,7 +694,7 @@ class DetailLayoutTests(unittest.TestCase):
             self.assertEqual(mal_queue_mock.call_args.kwargs['push_through'], 1)
 
     def test_continuous_seasons_and_multi_arc_batches(self):
-        from anime.storage import watch_progress
+        from anime.storage import settings, watch_progress
         from anime.ui import results_ui
 
         self.app.current_anime = {
@@ -718,6 +719,7 @@ class DetailLayoutTests(unittest.TestCase):
                 patch.object(results_ui.torrent, 'find_streamer_executable', return_value='/usr/bin/anime-stream'), \
                 patch.object(results_ui.subprocess, 'Popen', return_value=proc), \
                 patch.object(self.app, 'queue_mal_sync') as mal_queue_mock:
+            settings.set_watched_threshold_percent(0)
             self.app.selected_batch = batch_item
             self.app.finish_batch_episodes(one_piece_files, None, batch_item)
             self.assertFalse(self.app.batch_has_multiple_seasons)
@@ -1105,6 +1107,171 @@ class DetailLayoutTests(unittest.TestCase):
             while self.app.playback_status_label.get_text() != tr('Reprodução concluída') and time.monotonic() < deadline:
                 GLib.MainContext.default().iteration(False)
                 time.sleep(0.01)
+
+    def test_playback_settings_watched_threshold_and_resume_flow(self):
+        import io
+        from anime.storage import history, settings, watch_progress
+        from anime.ui import results_ui
+        from anime.ui.i18n import tr
+
+        ia_url = 'https://archive.org/download/monster-ptbr/ep02.mkv'
+        batch_item = {
+            'title': 'Monster Archive',
+            'magnet': 'https://archive.org/download/monster-ptbr',
+            'source_type': 'archive',
+        }
+
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)), \
+                patch.object(self.app, 'queue_mal_sync') as mal_queue_mock:
+            # 1. Settings UI updates resume_playback and watched_threshold_percent
+            self.app.show_settings()
+            self.app.resume_playback_switch.set_active(False)
+            self.app.watched_threshold_spin.set_value(75)
+            self.assertFalse(settings.resume_playback())
+            self.assertEqual(settings.watched_threshold_percent(), 75)
+            self.app.resume_playback_switch.set_active(True)
+            self.app.watched_threshold_spin.set_value(80)
+            self.app.settings_window.close()
+
+            # 2. Torrent stream at 50% saves resume point WITHOUT marking watched
+            class FakeStdoutProc:
+                def __init__(self, lines):
+                    self.pid = 777
+                    self.stdout = io.StringIO(lines)
+                    self.returncode = 0
+
+                def wait(self):
+                    return 0
+
+            proc_50 = FakeStdoutProc(
+                'STATUS:PLAYING Reproduzindo no mpv\n'
+                'PROGRESS:700.00:1400.00:50.00\n'
+            )
+            with patch.object(results_ui.shutil, 'which', side_effect=lambda name: '/usr/bin/mpv' if name == 'mpv' else None), \
+                    patch.object(results_ui.torrent, 'find_streamer_executable', return_value='/usr/bin/anime-stream'), \
+                    patch.object(results_ui.subprocess, 'Popen', return_value=proc_50) as popen_mock:
+                self.app.play_item(
+                    {'title': 'Black Clover Batch', 'magnet': 'magnet:?xt=urn:btih:bc'},
+                    file_index=0,
+                    file_name='Black Clover - 02.mkv',
+                    episode_number=2,
+                )
+                deadline = time.monotonic() + 2
+                while watch_progress.get_resume_position(anime_id=100, episode_number=2) is None and time.monotonic() < deadline:
+                    while GLib.MainContext.default().pending():
+                        GLib.MainContext.default().iteration(False)
+                    time.sleep(0.01)
+
+            self.assertEqual(watch_progress.watched_episodes(100), set())
+            mal_queue_mock.assert_not_called()
+            saved = watch_progress.get_resume_position(anime_id=100, episode_number=2)
+            self.assertIsNotNone(saved)
+            self.assertEqual(saved['position'], 700.0)
+
+            # UI rows show resume timestamp & thumbnail progress bar
+            self.app.populate_episodes(4)
+            row2 = self.app.episode_rows[1][1]
+            self.assertIn('11:40', row2.get_subtitle())
+            frame2, _pic2, _nb2, _cwb2, cbar2, _swb2 = self.app.episode_cover_widgets[id(row2)]
+            resume_bar2 = self.app.episode_resume_bars[id(row2)]
+            frame2.set_visible(True)
+            self.app.refresh_watched_episodes()
+            self.assertTrue(resume_bar2.get_visible())
+            self.assertAlmostEqual(resume_bar2.get_fraction(), 0.5, places=2)
+            self.assertFalse(cbar2.get_visible())
+
+            # History row also shows resume button label
+            self.app.refresh_history_page()
+            hist_row = self.app.history_list.get_row_at_index(0)
+            self.assertIn('11:40', hist_row.get_subtitle())
+            self.assertEqual(history.load()[0]['position_seconds'], 700.0)
+
+            # 3. Resuming direct URL passes --start=700.0 to mpv; reaching >=80% marks watched; EOF clears resume
+            proc_direct = FakeStdoutProc('')
+            with patch.object(results_ui.shutil, 'which', side_effect=lambda name: '/usr/bin/mpv' if name == 'mpv' else None), \
+                    patch.object(results_ui.subprocess, 'Popen', return_value=proc_direct) as popen_mock:
+                self.app.play_item(
+                    batch_item,
+                    file_index=1,
+                    file_name='Monster - 02.mkv',
+                    episode_number=2,
+                    stream_url=ia_url,
+                )
+                cmd = popen_mock.call_args.args[0]
+                self.assertIn('--start=700.0', cmd)
+                self.assertIn(tr('Conectando ao Internet Archive (retomando em 11:40)…'), self.app.playback_status_label.get_text())
+
+            # Torrent stream crossing 85% marks watched + queues MAL sync + clears resume on EOF
+            proc_85 = FakeStdoutProc(
+                'STATUS:PLAYING Reproduzindo no mpv\n'
+                'PROGRESS:1190.00:1400.00:85.00\n'
+                'STATUS:EOF\n'
+            )
+            with patch.object(results_ui.shutil, 'which', side_effect=lambda name: '/usr/bin/mpv' if name == 'mpv' else None), \
+                    patch.object(results_ui.torrent, 'find_streamer_executable', return_value='/usr/bin/anime-stream'), \
+                    patch.object(results_ui.subprocess, 'Popen', return_value=proc_85) as popen_mock:
+                self.app.play_item(
+                    {'title': 'Black Clover Batch', 'magnet': 'magnet:?xt=urn:btih:bc'},
+                    file_index=0,
+                    file_name='Black Clover - 02.mkv',
+                    episode_number=2,
+                )
+                self.assertEqual(popen_mock.call_args.kwargs['env']['ANIME_NYAA_START_SECONDS'], '700.0')
+                deadline = time.monotonic() + 2
+                while 2 not in watch_progress.watched_episodes(100) and time.monotonic() < deadline:
+                    while GLib.MainContext.default().pending():
+                        GLib.MainContext.default().iteration(False)
+                    time.sleep(0.01)
+                while watch_progress.get_resume_position(anime_id=100, episode_number=2) is not None and time.monotonic() < deadline:
+                    while GLib.MainContext.default().pending():
+                        GLib.MainContext.default().iteration(False)
+                    time.sleep(0.01)
+
+            self.assertEqual(watch_progress.watched_episodes(100), {2})
+            mal_queue_mock.assert_called_once()
+            self.assertIsNone(watch_progress.get_resume_position(anime_id=100, episode_number=2))
+            self.app.refresh_watched_episodes()
+            self.assertFalse(resume_bar2.get_visible())
+            self.assertTrue(cbar2.get_visible())
+
+            # 4. Transient startup/seek progress spike before settling at 5% must NOT mark watched
+            proc_spike = FakeStdoutProc(
+                'STATUS:PLAYING Reproduzindo no mpv\n'
+                'PROGRESS:32.00:35.00:91.00\n'
+                'PROGRESS:71.00:1420.00:5.00\n'
+            )
+            with patch.object(results_ui.shutil, 'which', side_effect=lambda name: '/usr/bin/mpv' if name == 'mpv' else None), \
+                    patch.object(results_ui.torrent, 'find_streamer_executable', return_value='/usr/bin/anime-stream'), \
+                    patch.object(results_ui.subprocess, 'Popen', return_value=proc_spike):
+                self.app.play_item(
+                    {'title': 'Black Clover Batch', 'magnet': 'magnet:?xt=urn:btih:bc'},
+                    file_index=2,
+                    file_name='Black Clover - 03.mkv',
+                    episode_number=3,
+                )
+                deadline = time.monotonic() + 2
+                while time.monotonic() < deadline:
+                    saved_ep3 = watch_progress.get_resume_position(anime_id=100, episode_number=3)
+                    if saved_ep3 and saved_ep3['position'] == 71.0:
+                        break
+                    while GLib.MainContext.default().pending():
+                        GLib.MainContext.default().iteration(False)
+                    time.sleep(0.01)
+
+            self.assertEqual(watch_progress.watched_episodes(100), {2})
+            saved_ep3 = watch_progress.get_resume_position(anime_id=100, episode_number=3)
+            self.assertIsNotNone(saved_ep3)
+            self.assertEqual(saved_ep3['position'], 71.0)
+            row3 = self.app.episode_rows[2][1]
+            frame3, _pic3, _nb3, cwb3, cbar3, _swb3 = self.app.episode_cover_widgets[id(row3)]
+            resume_bar3 = self.app.episode_resume_bars[id(row3)]
+            frame3.set_visible(True)
+            self.app.refresh_watched_episodes()
+            self.assertFalse(cwb3.get_visible())
+            self.assertFalse(cbar3.get_visible())
+            self.assertTrue(resume_bar3.get_visible())
+            self.assertAlmostEqual(resume_bar3.get_fraction(), 0.05, places=2)
 
 
 

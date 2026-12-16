@@ -46,3 +46,53 @@ def extract_buffering_pct(msg: dict[str, Any]) -> int | None:
         if isinstance(data, (int, float)) and not isinstance(data, bool):
             return max(0, min(100, int(data)))
     return None
+
+
+def extract_progress_update(msg: dict[str, Any]) -> tuple[str, float] | None:
+    """Extract a ('position'|'duration'|'percent', value) update from an mpv IPC message."""
+    event = msg.get('event')
+    data = msg.get('data')
+    if event == 'property-change':
+        name = msg.get('name')
+        if isinstance(data, (int, float)) and not isinstance(data, bool):
+            if name in ('time-pos', 'playback-time'):
+                return 'position', max(0.0, float(data))
+            if name == 'duration':
+                return 'duration', max(0.0, float(data))
+            if name == 'percent-pos':
+                return 'percent', max(0.0, min(100.0, float(data)))
+        return None
+    if msg.get('error') == 'success' and isinstance(data, (int, float)) and not isinstance(data, bool):
+        request_id = msg.get('request_id')
+        if request_id in (1, 2):
+            return 'position', max(0.0, float(data))
+        if request_id == 5:
+            return 'duration', max(0.0, float(data))
+        if request_id == 6:
+            return 'percent', max(0.0, min(100.0, float(data)))
+    return None
+
+
+def is_eof_reached_msg(msg: dict[str, Any]) -> bool:
+    """Return True when mpv reports that playback reached end-of-file."""
+    if msg.get('event') == 'property-change' and msg.get('name') == 'eof-reached':
+        return msg.get('data') is True
+    if msg.get('error') == 'success' and msg.get('request_id') == 7:
+        return msg.get('data') is True
+    return False
+
+
+def parse_progress_line(line: str) -> tuple[float, float, float] | None:
+    """Parse a 'PROGRESS:<pos>:<dur>:<pct>' stdout line from a torrent streamer."""
+    if not line.startswith('PROGRESS:'):
+        return None
+    parts = line[len('PROGRESS:'):].strip().split(':')
+    if len(parts) != 3:
+        return None
+    try:
+        pos = max(0.0, float(parts[0]))
+        dur = max(0.0, float(parts[1]))
+        pct = max(0.0, min(100.0, float(parts[2])))
+    except ValueError:
+        return None
+    return pos, dur, pct

@@ -59,6 +59,8 @@ class AnimeAppProtocol(Protocol):
 
     # Settings widgets
     language_dropdown: Gtk.DropDown
+    resume_playback_switch: Gtk.Switch
+    watched_threshold_spin: Gtk.SpinButton
     lastfm_api_key_entry: Gtk.Entry
     lastfm_api_secret_entry: Gtk.PasswordEntry
     lastfm_enabled_switch: Gtk.Switch
@@ -137,6 +139,7 @@ class AnimeAppProtocol(Protocol):
     episode_rows: list[tuple[int, Adw.ActionRow]]
     episode_watched_badges: dict[int, Gtk.Image]
     episode_cover_widgets: dict[int, tuple[Any, ...]]
+    episode_resume_bars: dict[int, Any]
     watched_episodes: set[int]
     _scroll_loader_pending: set[int]
     _updating_batch_query: bool
@@ -175,6 +178,7 @@ class AnimeAppProtocol(Protocol):
     batch_load_request: int
     batch_watched_badges: dict[int, list[Gtk.Image]]
     batch_episode_cover_widgets: dict[int, tuple[Any, ...]]
+    batch_episode_resume_bars: dict[int, Any]
 
     # HistoryUI widgets
     history_count: Gtk.Label
@@ -211,14 +215,18 @@ class AnimeAppProtocol(Protocol):
     @staticmethod
     def format_episode_airdate(iso_date: str) -> str: ...
     @staticmethod
+    def resume_progress_fraction(resume_info: dict[str, Any] | None) -> float: ...
+    @staticmethod
     def _sync_episode_cover_chrome(
         cover_frame: Gtk.Widget,
         *,
         number_badge: Gtk.Widget | None = None,
         cover_watched_badge: Gtk.Widget | None = None,
         cover_watched_bar: Gtk.Widget | None = None,
+        cover_resume_bar: Gtk.Widget | None = None,
         suffix_watched_badge: Gtk.Widget | None = None,
         is_watched: bool = False,
+        resume_fraction: float = 0.0,
     ) -> None: ...
     def _load_episode_cover(
         self,
@@ -229,8 +237,10 @@ class AnimeAppProtocol(Protocol):
         number_badge: Gtk.Widget | None = None,
         cover_watched_badge: Gtk.Widget | None = None,
         cover_watched_bar: Gtk.Widget | None = None,
+        cover_resume_bar: Gtk.Widget | None = None,
         suffix_watched_badge: Gtk.Widget | None = None,
         is_watched: bool = False,
+        resume_fraction: float = 0.0,
     ) -> None: ...
     def _set_episode_cover(
         self,
@@ -243,6 +253,8 @@ class AnimeAppProtocol(Protocol):
         cover_watched_bar: Gtk.Widget | None = None,
         suffix_watched_badge: Gtk.Widget | None = None,
         episode_number: int | None = None,
+        cover_resume_bar: Gtk.Widget | None = None,
+        resume_fraction: float = 0.0,
     ) -> bool: ...
 
     # AnimeApp playback status methods
@@ -300,7 +312,11 @@ class AnimeAppProtocol(Protocol):
         covers: dict[int, str] | None = None,
     ) -> bool: ...
     def episode_row_title(self, number: int) -> str: ...
+    def _episode_resume_info(self, number: int) -> dict[str, Any] | None: ...
+    def _episode_resume_fraction(self, number: int) -> float: ...
     def _episode_tab_title_and_subtitle(self, number: int) -> tuple[str, str]: ...
+    def _batch_episode_resume_info(self, number: int, file: dict[str, Any]) -> dict[str, Any] | None: ...
+    def _batch_episode_resume_fraction(self, number: int, file: dict[str, Any]) -> float: ...
     def _batch_episode_row_subtitle(self, number: int, file: dict[str, Any]) -> str: ...
     @staticmethod
     def anime_meta_text(media: dict[str, Any], count: int) -> str: ...
@@ -334,6 +350,7 @@ class AnimeAppProtocol(Protocol):
         row: Adw.ActionRow,
         number: int,
         above_numbers: Callable[[], Iterable[int]],
+        file: dict[str, Any] | None = None,
     ) -> None: ...
     def _show_episode_context_menu(
         self,
@@ -344,7 +361,17 @@ class AnimeAppProtocol(Protocol):
         row: Adw.ActionRow,
         number: int,
         above_numbers: Callable[[], Iterable[int]],
+        file: dict[str, Any] | None = None,
     ) -> None: ...
+    def _clear_episode_resume_position(
+        self,
+        _button: Gtk.Button,
+        popover: Gtk.Popover,
+        number: int,
+        file: dict[str, Any] | None = None,
+    ) -> None: ...
+    @staticmethod
+    def _format_resume_badge(resume_info: dict[str, Any] | None) -> str: ...
     def _change_episode_progress(
         self,
         _button: Gtk.Button,
@@ -466,6 +493,23 @@ class AnimeAppProtocol(Protocol):
         credentials: dict[str, Any],
         timestamp: int,
     ) -> None: ...
+    @staticmethod
+    def _effective_progress_percent(pos: float, dur: float, pct: float) -> float: ...
+    def _complete_episode_watch(
+        self,
+        item: dict[str, Any],
+        anime: dict[str, Any] | None,
+        anime_id: Any,
+        episode_number: int | None,
+    ) -> bool: ...
+    def _refresh_playback_progress_ui(self) -> bool: ...
+    def _handle_playback_progress_sample(
+        self,
+        progress_context: dict[str, Any] | None,
+        progress_state: dict[str, Any],
+        *,
+        final: bool = False,
+    ) -> None: ...
     def monitor_playback(
         self,
         process: subprocess.Popen[str],
@@ -474,6 +518,7 @@ class AnimeAppProtocol(Protocol):
         session_id: int | None = None,
         direct_stream: bool = False,
         ipc_socket_path: str | None = None,
+        progress_context: dict[str, Any] | None = None,
     ) -> None: ...
     def open_page(self) -> None: ...
 

@@ -200,9 +200,22 @@ _PT_TO_EN = {
     'Carregando stream no mpv…': 'Loading stream in mpv…',
     'Este episódio já está carregando no mpv…': 'This episode is already loading in mpv…',
     'Tempo decorrido: 0:00': 'Elapsed time: 0:00',
+    'Reprodução': 'Playback',
+    'Continuar de onde parou': 'Resume playback',
+    'Retomar episódios automaticamente a partir do último minuto assistido.': 'Automatically resume episodes from the last watched timestamp.',
+    'Marcar como assistido após (%)': 'Mark as watched after (%)',
+    'Porcentagem assistida para marcar o episódio automaticamente (0% marca ao abrir).': 'Watched percentage required to mark an episode automatically (0% marks on open).',
+    'Reiniciar do início (limpar ponto de parada)': 'Restart from beginning (clear resume point)',
+    'Continuar': 'Resume',
 }
 
 _PT_PATTERNS = (
+    (re.compile(r'Não foi possível salvar a configuração de reprodução: (.+)'), 'Could not save playback setting: {}'),
+    (re.compile(r'Continuar de (\d+:\d{2}(?::\d{2})?) \((\d+)%\)'), 'Resume from {} ({}%)'),
+    (re.compile(r'Continuar de (\d+:\d{2}(?::\d{2})?)'), 'Resume from {}'),
+    (re.compile(r'Conectando ao Internet Archive \(retomando em (\d+:\d{2}(?::\d{2})?)\)…'), 'Connecting to Internet Archive (resuming at {})…'),
+    (re.compile(r'Abrindo no mpv \(retomando em (\d+:\d{2}(?::\d{2})?)\)…'), 'Opening in mpv (resuming at {})…'),
+    (re.compile(r'Conectando ao WebTorrent \(retomando em (\d+:\d{2}(?::\d{2})?)\)…'), 'Connecting to WebTorrent (resuming at {})…'),
     (re.compile(r'Conectado a (\d+) peer\(s\)…'), 'Connected to {} peer(s)…'),
     (re.compile(r'Falha ao consultar AniList: (.+)'), 'AniList lookup failed: {}'),
     (re.compile(r'Falha ao consultar Internet Archive: (.+)'), 'Internet Archive lookup failed: {}'),

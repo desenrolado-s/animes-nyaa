@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from gi.repository import GLib
 
 from ..services import anilist, archive, lastfm, mal_sync, mpv_ipc, nyaa, torrent
-from ..storage import history, lastfm_progress, library, settings
+from ..storage import history, lastfm_progress, library, settings, watch_progress
 from .common import CATEGORY_CODES
 from .i18n import tr
 from .loader import bind_widgets, load_ui
@@ -672,6 +672,7 @@ class ResultsUI:
         self.batch_episode_rows = []
         self.batch_watched_badges = {}
         self.batch_episode_cover_widgets = {}
+        self.batch_episode_resume_bars = {}
         self.batch_episode_meta = {}
         self.batch_episode_arcs = {}
         self.batch_has_multiple_seasons = False
@@ -747,6 +748,7 @@ class ResultsUI:
         self.batch_episode_rows = []
         self.batch_watched_badges = {}
         self.batch_episode_cover_widgets = {}
+        self.batch_episode_resume_bars = {}
         self.batch_files_rendered = 0
         self.batch_episode_count.set_text(tr(f'{len(self.batch_filtered_files)} episódios'))
         self.load_more_batch_episodes()
@@ -861,16 +863,40 @@ class ResultsUI:
         title = self.current_episode_titles.get(number)
         return f'{number}. {title}' if title else tr(f'Episódio {number:02d}')
 
+    def _batch_episode_resume_info(self: AnimeAppProtocol, number: int, file: dict[str, Any]) -> dict[str, Any] | None:
+        if not settings.resume_playback():
+            return None
+        tracks_progress = self._batch_file_tracks_progress(file)
+        anime_id = (self.current_anime or {}).get('id') if tracks_progress else None
+        batch = getattr(self, 'selected_batch', None) or {}
+        return watch_progress.get_resume_position(
+            anime_id=anime_id,
+            episode_number=number if tracks_progress else None,
+            magnet=batch.get('magnet'),
+            file_index=file.get('index'),
+            stream_url=file.get('url'),
+        )
+
+    def _batch_episode_resume_fraction(self: AnimeAppProtocol, number: int, file: dict[str, Any]) -> float:
+        return self.resume_progress_fraction(self._batch_episode_resume_info(number, file))
+
     def _batch_episode_row_subtitle(self: AnimeAppProtocol, number: int, file: dict[str, Any]) -> str:
         airdate = ''
-        if self._batch_file_tracks_progress(file):
+        tracks_progress = self._batch_file_tracks_progress(file)
+        if tracks_progress:
             airdate = self.format_episode_airdate(
                 getattr(self, 'current_episode_dates', {}).get(number, ''),
             )
+        resume_text = ''
+        resume_info = self._batch_episode_resume_info(number, file)
+        if resume_info and hasattr(self, '_format_resume_badge'):
+            resume_text = self._format_resume_badge(resume_info)
         basename = Path(file['name']).name
         if airdate:
-            return f"{airdate}  ·  {file['size']}  ·  {basename}"
-        return f"{file['name']}  ·  {file['size']}"
+            parts = [part for part in (resume_text, airdate, file['size'], basename) if part]
+            return '  ·  '.join(parts)
+        parts = [part for part in (resume_text, file['name'], file['size']) if part]
+        return '  ·  '.join(parts)
 
     def load_more_batch_episodes(self: AnimeAppProtocol):
         start = getattr(self, 'batch_files_rendered', 0)
@@ -899,24 +925,35 @@ class ResultsUI:
             cover_picture = builder.get_object('cover_picture')
             cover_watched_badge = builder.get_object('cover_watched_badge')
             cover_watched_bar = builder.get_object('cover_watched_bar')
+            cover_resume_bar = builder.get_object('cover_resume_bar')
             watched_badge = builder.get_object('watched_badge')
             if not hasattr(self, 'batch_episode_cover_widgets'):
                 self.batch_episode_cover_widgets = {}
+            if not hasattr(self, 'batch_episode_resume_bars'):
+                self.batch_episode_resume_bars = {}
             if tracks_progress:
                 self.batch_episode_cover_widgets[id(row)] = (
                     cover_frame, cover_picture, number_badge, cover_watched_badge, cover_watched_bar, watched_badge,
                 )
+                if cover_resume_bar is not None:
+                    self.batch_episode_resume_bars[id(row)] = cover_resume_bar
                 self._load_episode_cover(
                     cover_frame, cover_picture, number,
                     number_badge=number_badge,
                     cover_watched_badge=cover_watched_badge,
                     cover_watched_bar=cover_watched_bar,
+                    cover_resume_bar=cover_resume_bar,
                     suffix_watched_badge=watched_badge,
                     is_watched=number in watched,
+                    resume_fraction=self._batch_episode_resume_fraction(number, file),
                 )
                 self.batch_watched_badges.setdefault(number, []).append(watched_badge)
-                self.add_episode_context_menu(row, number,
-                                              lambda selected=file: self.batch_episodes_above(selected))
+                self.add_episode_context_menu(
+                    row,
+                    number,
+                    lambda selected=file: self.batch_episodes_above(selected),
+                    file=file,
+                )
             else:
                 cover_frame.set_visible(False)
                 watched_badge.set_visible(False)
@@ -976,16 +1013,152 @@ class ResultsUI:
     def _extract_mpv_buffering_pct(msg: dict[str, Any]) -> int | None:
         return mpv_ipc.extract_buffering_pct(msg)
 
+    def _complete_episode_watch(
+        self: AnimeAppProtocol,
+        item: dict[str, Any],
+        anime: dict[str, Any] | None,
+        anime_id: Any,
+        episode_number: int | None,
+    ) -> bool:
+        try:
+            if mal_sync.change(anime_id, [episode_number], True):
+                self.queue_mal_sync(anime or {'id': anime_id}, push_through=episode_number)
+        except Exception as exc:
+            self.show_notice(tr(f'A reprodução iniciou, mas não foi possível salvar o progresso: {exc}'))
+        if anime_id and (self.current_anime or {}).get('id') == anime_id:
+            self.refresh_watched_episodes()
+        credentials = settings.lastfm_credentials()
+        if (credentials['enabled'] and credentials['session_key']
+                and lastfm_progress.claim(anime_id, episode_number)):
+            anime_title = (anime or {}).get('display_title') or item.get('title', 'Anime')
+            threading.Thread(
+                target=self.scrobble_episode_themes,
+                args=(anime_id, episode_number, anime_title, credentials, int(time.time())),
+                daemon=True,
+            ).start()
+        return False
+
+    def _refresh_playback_progress_ui(self: AnimeAppProtocol) -> bool:
+        if getattr(self, 'current_anime', None):
+            self.refresh_watched_episodes()
+        if hasattr(self, 'stack') and self.stack.get_visible_child_name() == 'history':
+            self.refresh_history_page()
+        return False
+
+    @staticmethod
+    def _effective_progress_percent(pos: float, dur: float, pct: float) -> float:
+        if pct > 0.0:
+            return min(100.0, max(0.0, pct))
+        if dur > 0.0 and pos <= dur + 1.0:
+            return min(100.0, max(0.0, pos / dur * 100.0))
+        return 0.0
+
+    def _handle_playback_progress_sample(
+        self: AnimeAppProtocol,
+        progress_context: dict[str, Any] | None,
+        progress_state: dict[str, Any],
+        *,
+        final: bool = False,
+    ) -> None:
+        if not progress_context:
+            return
+        pos = float(progress_state.get('position') or 0.0)
+        dur = float(progress_state.get('duration') or 0.0)
+        pct = float(progress_state.get('percent') or 0.0)
+        effective_pct = self._effective_progress_percent(pos, dur, pct)
+        now = time.monotonic()
+
+        if (progress_context.get('track_progress')
+                and not progress_state.get('watched_committed')):
+            threshold = int(progress_context.get('threshold') or 0)
+            if threshold > 0 and dur > 0.0 and effective_pct >= threshold:
+                if final or progress_state.get('eof'):
+                    progress_state['watched_committed'] = True
+                    GLib.idle_add(
+                        self._complete_episode_watch,
+                        progress_context['item'],
+                        progress_context['anime'],
+                        progress_context['anime_id'],
+                        progress_context['episode_number'],
+                    )
+                else:
+                    since = progress_state.get('threshold_since')
+                    if since is None:
+                        progress_state['threshold_since'] = now
+                    elif (now - float(since)) >= 2.0:
+                        progress_state['watched_committed'] = True
+                        GLib.idle_add(
+                            self._complete_episode_watch,
+                            progress_context['item'],
+                            progress_context['anime'],
+                            progress_context['anime_id'],
+                            progress_context['episode_number'],
+                        )
+            else:
+                progress_state['threshold_since'] = None
+        if not final and (now - float(progress_state.get('last_saved_at') or 0.0)) < 3.0:
+            return
+
+        item = progress_context['item']
+        anime_id = progress_context['anime_id'] if progress_context.get('track_progress') else None
+        episode_number = progress_context['episode_number'] if progress_context.get('track_progress') else None
+        file_index = progress_context.get('file_index')
+        direct_url = progress_context.get('direct_url')
+
+        if progress_state.get('eof') or (pos >= watch_progress.MIN_RESUME_SECONDS and watch_progress.is_near_end(pos, dur, effective_pct)):
+            progress_state['last_saved_at'] = now
+            watch_progress.clear_resume_position(
+                anime_id=anime_id,
+                episode_number=episode_number,
+                magnet=item.get('magnet'),
+                file_index=file_index,
+                stream_url=direct_url,
+            )
+            try:
+                history.update_position(item, file_index=file_index, stream_url=direct_url, position=None)
+            except Exception:
+                pass
+        elif pos >= watch_progress.MIN_RESUME_SECONDS:
+            progress_state['last_saved_at'] = now
+            watch_progress.save_resume_position(
+                pos,
+                dur,
+                effective_pct,
+                anime_id=anime_id,
+                episode_number=episode_number,
+                magnet=item.get('magnet'),
+                file_index=file_index,
+                stream_url=direct_url,
+            )
+            try:
+                history.update_position(
+                    item,
+                    file_index=file_index,
+                    stream_url=direct_url,
+                    position=pos,
+                    duration=dur,
+                )
+            except Exception:
+                pass
+
+        if final:
+            GLib.idle_add(self._refresh_playback_progress_ui)
+
     def _watch_direct_mpv_ipc(
         self: AnimeAppProtocol,
         ipc_socket_path: str,
         done_event: threading.Event,
         session_id: int | None,
+        progress_context: dict[str, Any] | None = None,
+        progress_state: dict[str, Any] | None = None,
     ) -> None:
         started_at = time.monotonic()
         sock: socket.socket | None = None
         last_status_at = 0.0
         last_pct: int | None = None
+        playing_emitted = False
+        if progress_state is None:
+            progress_state = {'position': 0.0, 'duration': 0.0, 'percent': 0.0, 'watched_committed': False, 'last_saved_at': 0.0, 'eof': False}
 
         def emit_status(text: str, is_playing: bool = False) -> None:
             if hasattr(self, 'update_playback_status'):
@@ -995,6 +1168,15 @@ class ResultsUI:
             if session_id is not None and session_id != getattr(self, 'current_playback_session_id', session_id):
                 return True
             return session_id in getattr(self, 'cancelled_playback_sessions', ())
+
+        def mark_playing() -> None:
+            nonlocal playing_emitted
+            if playing_emitted:
+                return
+            playing_emitted = True
+            if getattr(self, '_loading_direct_url', None):
+                self._loading_direct_url = None
+            emit_status(tr('Reproduzindo no mpv'), True)
 
         try:
             attempt = 0
@@ -1025,21 +1207,31 @@ class ResultsUI:
                 '{"command":["observe_property",2,"playback-time"]}\n'
                 '{"command":["observe_property",3,"paused-for-cache"]}\n'
                 '{"command":["observe_property",4,"cache-buffering-state"]}\n'
+                '{"command":["observe_property",5,"duration"]}\n'
+                '{"command":["observe_property",6,"percent-pos"]}\n'
+                '{"command":["observe_property",7,"eof-reached"]}\n'
+                '{"command":["get_property","time-pos"],"request_id":1}\n'
+                '{"command":["get_property","playback-time"],"request_id":2}\n'
+                '{"command":["get_property","cache-buffering-state"],"request_id":4}\n'
+                '{"command":["get_property","duration"],"request_id":5}\n'
+                '{"command":["get_property","percent-pos"],"request_id":6}\n'
+            ).encode('utf-8')
+            startup_poll_cmds = (
                 '{"command":["get_property","time-pos"],"request_id":1}\n'
                 '{"command":["get_property","playback-time"],"request_id":2}\n'
                 '{"command":["get_property","cache-buffering-state"],"request_id":4}\n'
             ).encode('utf-8')
-            poll_cmds = (
+            playback_poll_cmds = (
                 '{"command":["get_property","time-pos"],"request_id":1}\n'
-                '{"command":["get_property","playback-time"],"request_id":2}\n'
-                '{"command":["get_property","cache-buffering-state"],"request_id":4}\n'
+                '{"command":["get_property","duration"],"request_id":5}\n'
+                '{"command":["get_property","percent-pos"],"request_id":6}\n'
             ).encode('utf-8')
 
             sock.settimeout(0.25)
             sock.sendall(init_cmds)
             buf = ''
             last_poll_at = time.monotonic()
-            while not done_event.is_set() and not is_cancelled_or_stale():
+            while not done_event.is_set() and (playing_emitted or not is_cancelled_or_stale()):
                 try:
                     chunk = sock.recv(4096)
                     if not chunk:
@@ -1053,35 +1245,42 @@ class ResultsUI:
                         try:
                             msg = json.loads(line)
                         except ValueError:
-                            if '"playback-restart"' in line or '"file-loaded"' in line:
-                                if getattr(self, '_loading_direct_url', None):
-                                    self._loading_direct_url = None
-                                emit_status(tr('Reproduzindo no mpv'), True)
-                                return
+                            if not playing_emitted and ('"playback-restart"' in line or '"file-loaded"' in line):
+                                mark_playing()
+                                sock.settimeout(1.0)
                             continue
                         if not isinstance(msg, dict):
                             continue
-                        if self._is_mpv_playback_started_msg(msg):
-                            if getattr(self, '_loading_direct_url', None):
-                                self._loading_direct_url = None
-                            emit_status(tr('Reproduzindo no mpv'), True)
-                            return
-                        pct = self._extract_mpv_buffering_pct(msg)
-                        if pct is not None:
-                            last_pct = pct
+                        if not playing_emitted and self._is_mpv_playback_started_msg(msg):
+                            mark_playing()
+                            sock.settimeout(1.0)
+                        if not playing_emitted:
+                            pct = self._extract_mpv_buffering_pct(msg)
+                            if pct is not None:
+                                last_pct = pct
+                            continue
+                        if mpv_ipc.is_eof_reached_msg(msg):
+                            progress_state['eof'] = True
+                            self._handle_playback_progress_sample(progress_context, progress_state)
+                        update = mpv_ipc.extract_progress_update(msg)
+                        if update is not None:
+                            field, val = update
+                            progress_state[field] = val
+                            self._handle_playback_progress_sample(progress_context, progress_state)
                 except socket.timeout:
                     pass
                 except OSError:
                     break
 
                 now = time.monotonic()
-                if (now - last_poll_at) >= 0.4:
+                poll_interval = 2.0 if playing_emitted else 0.4
+                if (now - last_poll_at) >= poll_interval:
                     last_poll_at = now
                     try:
-                        sock.sendall(poll_cmds)
+                        sock.sendall(playback_poll_cmds if playing_emitted else startup_poll_cmds)
                     except OSError:
                         break
-                if (now - last_status_at) >= 0.7:
+                if not playing_emitted and (now - last_status_at) >= 0.7:
                     last_status_at = now
                     elapsed = int(now - started_at)
                     if last_pct is not None:
@@ -1123,6 +1322,30 @@ class ResultsUI:
                 if not webtorrent or not node:
                     self.show_notice('Componente de streaming (anime-stream) não foi encontrado. Reinstale o aplicativo.')
                     return
+        if track_progress:
+            if episode_number is None:
+                episode_number = item.get('episode_number')
+            if episode_number is None and file_name:
+                episode_number = torrent.episode_number(file_name)
+            if episode_number is None and use_current_anime:
+                episode_number = getattr(self, 'active_episode', None)
+        else:
+            episode_number = None
+        anime = self.current_anime if use_current_anime else None
+        anime_id = (anime or {}).get('id') or item.get('anilist_id')
+
+        start_seconds = 0.0
+        if settings.resume_playback():
+            resume_info = watch_progress.get_resume_position(
+                anime_id=anime_id if track_progress else None,
+                episode_number=episode_number if track_progress else None,
+                magnet=item.get('magnet'),
+                file_index=file_index,
+                stream_url=direct_url,
+            )
+            if resume_info:
+                start_seconds = round(float(resume_info['position']), 1)
+
         playback_directory = None
         ipc_socket_path = None
         try:
@@ -1139,9 +1362,13 @@ class ResultsUI:
                     '--user-agent=AnimeNyaa/1.0 (desktop app)',
                     '--stream-lavf-o=reconnect=1,reconnect_streamed=1,reconnect_delay_max=5',
                     f'--input-ipc-server={ipc_socket_path}',
-                    direct_url,
                 ]
+                if start_seconds > 0:
+                    command.append(f'--start={start_seconds}')
+                command.append(direct_url)
             else:
+                if start_seconds > 0:
+                    child_environment['ANIME_NYAA_START_SECONDS'] = str(start_seconds)
                 temporary_directory = settings.temporary_directory()
                 temporary_directory.mkdir(parents=True, exist_ok=True)
                 playback_directory = Path(tempfile.mkdtemp(prefix='anime-nyaa-', dir=temporary_directory))
@@ -1179,45 +1406,45 @@ class ResultsUI:
                 shutil.rmtree(playback_directory, ignore_errors=True)
             self.show_notice(tr(f'Não foi possível iniciar a reprodução: {exc}'))
             return
-        if track_progress:
-            if episode_number is None:
-                episode_number = item.get('episode_number')
-            if episode_number is None and file_name:
-                episode_number = torrent.episode_number(file_name)
-            if episode_number is None and use_current_anime:
-                episode_number = getattr(self, 'active_episode', None)
-        else:
-            episode_number = None
-        anime = self.current_anime if use_current_anime else None
-        anime_id = (anime or {}).get('id') or item.get('anilist_id')
-        if track_progress:
-            try:
-                if mal_sync.change(anime_id, [episode_number], True):
-                    self.queue_mal_sync(anime or {'id': anime_id}, push_through=episode_number)
-            except Exception as exc:
-                self.show_notice(tr(f'A reprodução iniciou, mas não foi possível salvar o progresso: {exc}'))
         try:
             history.record(item, anime, file_index=file_index, file_name=file_name,
                            episode_number=episode_number if track_progress else None,
                            stream_url=direct_url)
         except Exception as exc:
             self.show_notice(tr(f'A reprodução iniciou, mas não foi possível salvar no histórico: {exc}'))
-        if track_progress and anime_id and (self.current_anime or {}).get('id') == anime_id:
-            self.refresh_watched_episodes()
-        credentials = settings.lastfm_credentials()
-        if (track_progress and credentials['enabled'] and credentials['session_key']
-                and lastfm_progress.claim(anime_id, episode_number)):
-            anime_title = (anime or {}).get('display_title') or item.get('title', 'Anime')
-            threading.Thread(
-                target=self.scrobble_episode_themes,
-                args=(anime_id, episode_number, anime_title, credentials, int(time.time())), daemon=True,
-            ).start()
+        threshold = settings.watched_threshold_percent()
+        watched_committed = False
+        if track_progress and threshold == 0:
+            self._complete_episode_watch(item, anime, anime_id, episode_number)
+            watched_committed = True
+        progress_context = {
+            'item': item,
+            'anime': anime,
+            'anime_id': anime_id,
+            'episode_number': episode_number,
+            'file_index': file_index,
+            'direct_url': direct_url,
+            'track_progress': bool(track_progress),
+            'threshold': threshold,
+            'watched_committed': watched_committed,
+        }
         session_id = getattr(self, 'playback_session_counter', 0) + 1
         self.playback_session_counter = session_id
         self.current_playback_session_id = session_id
         self._loading_direct_url = direct_url or None
         display_title = file_name or item.get('title', 'Anime')
-        if direct_url:
+        if start_seconds > 0:
+            resume_ts = watch_progress.format_timestamp(start_seconds)
+            if direct_url:
+                is_archive = bool(archive.parse_url(direct_url))
+                initial_status = (
+                    tr(f'Conectando ao Internet Archive (retomando em {resume_ts})…')
+                    if is_archive
+                    else tr(f'Abrindo no mpv (retomando em {resume_ts})…')
+                )
+            else:
+                initial_status = tr(f'Conectando ao WebTorrent (retomando em {resume_ts})…')
+        elif direct_url:
             is_archive = bool(archive.parse_url(direct_url))
             initial_status = (
                 tr('Conectando ao Internet Archive…') if is_archive else tr('Abrindo o reprodutor mpv…')
@@ -1230,7 +1457,15 @@ class ResultsUI:
             self.show_notice(tr(f'Abrindo no mpv: {display_title}'))
         threading.Thread(
             target=self.monitor_playback,
-            args=(process, file_name or item['title'], playback_directory, session_id, bool(direct_url), ipc_socket_path),
+            args=(
+                process,
+                file_name or item['title'],
+                playback_directory,
+                session_id,
+                bool(direct_url),
+                ipc_socket_path,
+                progress_context,
+            ),
             daemon=True,
         ).start()
 
@@ -1261,16 +1496,38 @@ class ResultsUI:
         session_id=None,
         direct_stream=False,
         ipc_socket_path=None,
+        progress_context: dict[str, Any] | None = None,
     ):
         output_lines = []
         done_event = threading.Event()
+        progress_state = {
+            'position': 0.0,
+            'duration': 0.0,
+            'percent': 0.0,
+            'watched_committed': bool((progress_context or {}).get('watched_committed')),
+            'last_saved_at': 0.0,
+            'eof': False,
+        }
 
         def wait_target():
             try:
                 if process.stdout:
                     for line in iter(process.stdout.readline, ''):
-                        output_lines.append(line)
                         line_clean = line.strip()
+                        if line_clean.startswith('PROGRESS:'):
+                            parsed = mpv_ipc.parse_progress_line(line_clean)
+                            if parsed is not None:
+                                pos, dur, pct = parsed
+                                progress_state['position'] = pos
+                                progress_state['duration'] = dur
+                                progress_state['percent'] = pct
+                                self._handle_playback_progress_sample(progress_context, progress_state)
+                            continue
+                        if line_clean == 'STATUS:EOF':
+                            progress_state['eof'] = True
+                            self._handle_playback_progress_sample(progress_context, progress_state)
+                            continue
+                        output_lines.append(line)
                         if line_clean.startswith('STATUS:'):
                             status = line_clean[len('STATUS:'):].strip()
                             if status.startswith('PLAYING'):
@@ -1287,8 +1544,15 @@ class ResultsUI:
         try:
             threading.Thread(target=wait_target, daemon=True).start()
             if direct_stream and ipc_socket_path:
-                self._watch_direct_mpv_ipc(ipc_socket_path, done_event, session_id)
+                self._watch_direct_mpv_ipc(
+                    ipc_socket_path,
+                    done_event,
+                    session_id,
+                    progress_context=progress_context,
+                    progress_state=progress_state,
+                )
             done_event.wait()
+            self._handle_playback_progress_sample(progress_context, progress_state, final=True)
             if session_id is None or session_id == getattr(self, 'current_playback_session_id', session_id):
                 self._loading_direct_url = None
             cancelled = session_id in getattr(self, 'cancelled_playback_sessions', ())

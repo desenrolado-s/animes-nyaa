@@ -187,14 +187,28 @@ class CommonUI:
         return f'{dt.day} {_PT_MONTHS[dt.month - 1]} {dt.year}'
 
     @staticmethod
+    def resume_progress_fraction(resume_info) -> float:
+        if not resume_info:
+            return 0.0
+        pos = float(resume_info.get('position') or 0.0)
+        dur = float(resume_info.get('duration') or 0.0)
+        pct = float(resume_info.get('percent') or 0.0)
+        raw = (pct / 100.0) if pct > 0.0 else (pos / dur if dur > 0.0 else 0.0)
+        if raw > 0.0:
+            return max(0.04, min(1.0, raw))
+        return 0.04 if pos > 0.0 else 0.0
+
+    @staticmethod
     def _sync_episode_cover_chrome(
         cover_frame,
         *,
         number_badge=None,
         cover_watched_badge=None,
         cover_watched_bar=None,
+        cover_resume_bar=None,
         suffix_watched_badge=None,
         is_watched: bool = False,
+        resume_fraction: float = 0.0,
     ) -> None:
         has_cover = bool(cover_frame.get_visible())
         if number_badge is not None:
@@ -203,6 +217,11 @@ class CommonUI:
             cover_watched_badge.set_visible(has_cover and is_watched)
         if cover_watched_bar is not None:
             cover_watched_bar.set_visible(has_cover and is_watched)
+        if cover_resume_bar is not None:
+            show_resume = has_cover and (not is_watched) and resume_fraction > 0.0
+            cover_resume_bar.set_visible(show_resume)
+            if show_resume and hasattr(cover_resume_bar, 'set_fraction'):
+                cover_resume_bar.set_fraction(min(1.0, max(0.0, float(resume_fraction))))
         if suffix_watched_badge is not None:
             suffix_watched_badge.set_visible((not has_cover) and is_watched)
 
@@ -215,8 +234,10 @@ class CommonUI:
         number_badge=None,
         cover_watched_badge=None,
         cover_watched_bar=None,
+        cover_resume_bar=None,
         suffix_watched_badge=None,
         is_watched: bool = False,
+        resume_fraction: float = 0.0,
     ):
         covers = getattr(self, 'current_episode_covers', None) or {}
         url = covers.get(number)
@@ -228,8 +249,10 @@ class CommonUI:
                 number_badge=number_badge,
                 cover_watched_badge=cover_watched_badge,
                 cover_watched_bar=cover_watched_bar,
+                cover_resume_bar=cover_resume_bar,
                 suffix_watched_badge=suffix_watched_badge,
                 is_watched=is_watched,
+                resume_fraction=resume_fraction,
             )
             return
         loaded_urls = getattr(self, '_episode_cover_urls', None)
@@ -242,8 +265,10 @@ class CommonUI:
                 number_badge=number_badge,
                 cover_watched_badge=cover_watched_badge,
                 cover_watched_bar=cover_watched_bar,
+                cover_resume_bar=cover_resume_bar,
                 suffix_watched_badge=suffix_watched_badge,
                 is_watched=is_watched,
+                resume_fraction=resume_fraction,
             )
             return
         loaded_urls[id(cover_picture)] = url
@@ -256,13 +281,15 @@ class CommonUI:
             number_badge=number_badge,
             cover_watched_badge=cover_watched_badge,
             cover_watched_bar=cover_watched_bar,
+            cover_resume_bar=cover_resume_bar,
             suffix_watched_badge=suffix_watched_badge,
             is_watched=is_watched,
+            resume_fraction=resume_fraction,
         )
         future = IMAGE_POOL.submit(self.cached_episode_cover, cache_key, number, url)
         future.add_done_callback(
-            lambda result, frame=cover_frame, pic=cover_picture, aid=media_id, nb=number_badge, cwb=cover_watched_badge, cbar=cover_watched_bar, swb=suffix_watched_badge, ep=number: GLib.idle_add(
-                self._set_episode_cover, frame, pic, result, aid, nb, cwb, cbar, swb, ep,
+            lambda result, frame=cover_frame, pic=cover_picture, aid=media_id, nb=number_badge, cwb=cover_watched_badge, cbar=cover_watched_bar, crbar=cover_resume_bar, swb=suffix_watched_badge, ep=number, rfrac=resume_fraction: GLib.idle_add(
+                self._set_episode_cover, frame, pic, result, aid, nb, cwb, cbar, swb, ep, crbar, rfrac,
             )
         )
 
@@ -277,6 +304,8 @@ class CommonUI:
         cover_watched_bar=None,
         suffix_watched_badge=None,
         episode_number=None,
+        cover_resume_bar=None,
+        resume_fraction: float = 0.0,
     ):
         if not cover_picture.get_parent() or not self.current_anime or self.current_anime.get('id') != media_id:
             return False
@@ -293,7 +322,9 @@ class CommonUI:
                 number_badge=number_badge,
                 cover_watched_badge=cover_watched_badge,
                 cover_watched_bar=cover_watched_bar,
+                cover_resume_bar=cover_resume_bar,
                 suffix_watched_badge=suffix_watched_badge,
                 is_watched=watched,
+                resume_fraction=resume_fraction,
             )
         return False
