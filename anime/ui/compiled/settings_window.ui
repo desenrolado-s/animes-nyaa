@@ -264,6 +264,12 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                 </child>
               </object>
             </child>
+            <child>
+              <object class="AdwActionRow" id="optional_tools_row">
+                <property name="title" translatable="yes">Ferramentas opcionais (OP/ED e Áudio)</property>
+                <property name="subtitle" translatable="yes">Verificando ferramentas instaladas no sistema…</property>
+              </object>
+            </child>
           </object>
         </child>
       </object>

@@ -875,6 +875,23 @@ class McpServerTests(unittest.TestCase):
             self.assertEqual(second['ed_chapter']['start'], 1320.0)
             mock_acq.assert_called_once()
 
+    def test_get_app_state_reports_missing_songrec_recommendation(self):
+        srv = AnimeMcpServer()
+        with (
+            patch('anime.services.media_probe.find_ffmpeg', return_value='/usr/bin/ffmpeg'),
+            patch('anime.services.media_probe.find_ffprobe', return_value='/usr/bin/ffprobe'),
+            patch('anime.services.media_probe.find_songrec', return_value=None),
+        ):
+            state = json.loads(srv.handle_message({
+                'jsonrpc': '2.0',
+                'id': 95,
+                'method': 'tools/call',
+                'params': {'name': 'get_app_state', 'arguments': {}},
+            })['result']['content'][0]['text'])
+        self.assertFalse(state['external_tools']['songrec'])
+        self.assertTrue(state['external_tools']['ffmpeg'])
+        self.assertTrue(any('songrec' in r.lower() for r in state.get('recommendations', [])))
+
 
 if __name__ == '__main__':
     unittest.main()

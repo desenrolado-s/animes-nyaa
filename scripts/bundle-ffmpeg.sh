@@ -39,7 +39,7 @@ if [[ ! -x "$cached_bin" ]]; then
     --enable-parser=h264,hevc,aac,ac3,opus,flac,mpegaudio,vorbis \
     --enable-decoder=srt,subrip,ass,ssa,mov_text,aac,ac3,eac3,opus,flac,vorbis,mp3,pcm_s16le \
     --enable-encoder=srt,subrip,ass,ssa,mov_text,pcm_s16le \
-    --enable-filter=aresample,aformat,anull,silencedetect \
+    --enable-filter=aresample,aformat,anull,silencedetect,volumedetect \
     --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc \
     "${extra_asm[@]}"
 

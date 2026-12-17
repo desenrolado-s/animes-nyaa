@@ -1430,6 +1430,8 @@ class EpisodeOptionsUI:
                         ]
                         if songrec_label:
                             info_lines.append(tr(f'Música identificada (SongRec): {songrec_label}'))
+                        elif not media_probe.find_songrec():
+                            info_lines.append(tr('Dica: instale o `songrec` no sistema para identificar automaticamente a música desta OP/ED.'))
                         info_lines.append(tr('Use “Prompt p/ IA” e “Copiar .wav” (ou “Abrir pasta”) para enviar à IA.'))
                         show_timing_info('\n'.join(info_lines))
                         self.show_notice(tr(f'Áudio da {role_name} extraído: {saved_path.name}'))
@@ -1568,8 +1570,13 @@ class EpisodeOptionsUI:
                 copy_op_audio_button.set_visible(True)
                 open_op_folder_button.set_visible(True)
                 song_note = tr(f' Música: {songrec_song}.') if songrec_song else ''
+                songrec_tip = (
+                    tr(' Dica: instale o `songrec` no sistema para identificar a música automaticamente.')
+                    if (not songrec_song and not media_probe.find_songrec())
+                    else ''
+                )
                 show_timing_info(
-                    tr(f'Prompt copiado!{song_note} Envie junto com o áudio ({Path(extracted_path).name}) usando “Copiar .wav” ou “Abrir pasta” e depois clique em “Colar da IA”.')
+                    tr(f'Prompt copiado!{song_note} Envie junto com o áudio ({Path(extracted_path).name}) usando “Copiar .wav” ou “Abrir pasta” e depois clique em “Colar da IA”.{songrec_tip}')
                 )
             elif missing_torrent_media:
                 show_timing_info(
@@ -1987,6 +1994,10 @@ class EpisodeOptionsUI:
                 set_editor_text('1\n00:00:00,000 --> 00:00:05,000\n[Legenda]\n', is_relative=True)
         else:
             set_editor_text('1\n00:00:00,000 --> 00:00:05,000\n[Legenda]\n', is_relative=True)
+            if not media_probe.find_songrec():
+                show_timing_info(
+                    tr('Dica: instale o `songrec` no sistema para identificar automaticamente músicas de Opening/Ending na geração de legendas.')
+                )
         refresh_target_ui()
         refresh_modal_state()
         start_probe_if_needed()

@@ -838,6 +838,25 @@ class AnimeApp(
         mcp_port_spin = builder.get_object('mcp_port_spin')
         copy_mcp_http_button = builder.get_object('copy_mcp_http_button')
         copy_mcp_stdio_button = builder.get_object('copy_mcp_stdio_button')
+        optional_tools_row = builder.get_object('optional_tools_row')
+
+        if optional_tools_row is not None:
+            from .services import media_probe as _mp
+            has_songrec = bool(_mp.find_songrec())
+            has_ffprobe = bool(_mp.find_ffprobe())
+            has_ffmpeg = bool(_mp.find_ffmpeg())
+            if has_songrec and has_ffprobe and has_ffmpeg:
+                optional_tools_row.set_subtitle(
+                    tr('SongRec, FFmpeg e FFprobe detectados no sistema — identificação automática de músicas e streams pronta.')
+                )
+            elif not has_songrec:
+                optional_tools_row.set_subtitle(
+                    tr('SongRec não encontrado — instale o `songrec` no sistema para identificar automaticamente músicas de OP/ED e melhorar a experiência com IA.')
+                )
+            else:
+                optional_tools_row.set_subtitle(
+                    tr('SongRec detectado; instale também ffmpeg/ffprobe completos no sistema para inspecionar e extrair streams HTTP/torrent.')
+                )
 
         def _sync_mcp_subtitle() -> None:
             port = settings.mcp_http_port()

@@ -1424,6 +1424,32 @@ class DownloaderAndMediaProbeTests(unittest.TestCase):
         self.assertIn('-reconnect', audio_cmds[0])
         self.assertIn('-probesize', audio_cmds[0])
 
+    def test_find_ffmpeg_prefers_host_binary_over_bundled_appimage_dir(self):
+        import sys
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundled_root = root / 'meipass'
+            bundled_bin = bundled_root / 'bin'
+            bundled_bin.mkdir(parents=True)
+            bundled_ffmpeg = bundled_bin / 'ffmpeg'
+            bundled_ffmpeg.write_text('#!/bin/sh\n', encoding='utf-8')
+            bundled_ffmpeg.chmod(0o755)
+
+            host_bin = root / 'host_usr_bin'
+            host_bin.mkdir()
+            host_ffmpeg = host_bin / 'ffmpeg'
+            host_ffmpeg.write_text('#!/bin/sh\n', encoding='utf-8')
+            host_ffmpeg.chmod(0o755)
+
+            with patch.object(sys, '_MEIPASS', str(bundled_root), create=True):
+                # When host PATH also has ffmpeg after _MEIPASS/bin, prefer host ffmpeg
+                with patch.dict(os.environ, {'PATH': f'{bundled_bin}{os.pathsep}{host_bin}'}, clear=False):
+                    self.assertEqual(media_probe.find_ffmpeg(), str(host_ffmpeg))
+                # When host PATH has no ffmpeg, fall back to bundled minimal ffmpeg
+                with patch.dict(os.environ, {'PATH': f'{bundled_bin}{os.pathsep}{root / "empty"}'}, clear=False):
+                    self.assertEqual(media_probe.find_ffmpeg(), str(bundled_ffmpeg))
+
 
 if __name__ == '__main__':
     unittest.main()

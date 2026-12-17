@@ -394,6 +394,14 @@ _PT_TO_EN = {
     'Conectando aos peers do torrent para acessar o trecho…': 'Connecting to torrent peers to access segment…',
     'Conectando ao torrent / baixando apenas o trecho (.wav)…': 'Connecting to torrent / fetching segment (.wav)…',
     'Para torrents, informe um link magnet válido ou baixe o episódio.': 'For torrents, provide a valid magnet link or download the episode.',
+    'Ferramentas opcionais (OP/ED e Áudio)': 'Optional tools (OP/ED and Audio)',
+    'Verificando ferramentas instaladas no sistema…': 'Checking installed system tools…',
+    'SongRec, FFmpeg e FFprobe detectados no sistema — identificação automática de músicas e streams pronta.': 'SongRec, FFmpeg, and FFprobe detected — automatic theme song lookup and remote stream extraction are ready.',
+    'SongRec não encontrado — instale o `songrec` no sistema para identificar automaticamente músicas de OP/ED e melhorar a experiência com IA.': 'SongRec not found — install `songrec` on your system to automatically recognize OP/ED songs and improve the AI workflow.',
+    'SongRec detectado; instale também ffmpeg/ffprobe completos no sistema para inspecionar e extrair streams HTTP/torrent.': 'SongRec detected; also install full system ffmpeg/ffprobe to inspect and extract remote HTTP/torrent streams.',
+    'Dica: instale o `songrec` no sistema para identificar automaticamente a música desta OP/ED.': 'Tip: install `songrec` on your system to automatically identify this OP/ED song.',
+    'Dica: instale o `songrec` no sistema para identificar automaticamente músicas de Opening/Ending na geração de legendas.': 'Tip: install `songrec` on your system to automatically recognize Opening/Ending songs when generating subtitles.',
+    ' Dica: instale o `songrec` no sistema para identificar a música automaticamente.': ' Tip: install `songrec` on your system to recognize the song automatically.',
 }
 
 _PT_PATTERNS = (

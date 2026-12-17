@@ -990,6 +990,7 @@ class AnimeMcpServer:
                 'audio_transport_format': audio_transport_format,
                 'audio_copied_to_clipboard': audio_copied_to_clipboard,
                 'clipboard_method': clipboard_method,
+                'songrec_available': bool(media_probe.find_songrec()),
                 'songrec': songrec_info,
                 'animethemes_summary': theme_summary or None,
                 'lyrics': lyrics_info,
@@ -997,6 +998,11 @@ class AnimeMcpServer:
                 'subtitling_guide': subtitling_guide,
                 'ai_prompt': ai_prompt,
             }
+            if not payload['songrec_available'] and not songrec_info:
+                payload['songrec_note'] = (
+                    'songrec não está instalado no sistema. Avise ao usuário que instalar `songrec` '
+                    'permite identificar automaticamente a música da OP/ED e melhora a busca de letras no LRCLIB.'
+                )
             if clipboard_error:
                 payload['clipboard_error'] = clipboard_error
             if audio_b64_omitted_reason:
@@ -1420,14 +1426,31 @@ class AnimeMcpServer:
     # ------------------------------------------------------------------
 
     def _tool_get_app_state(self, _args: dict[str, Any]) -> dict[str, Any]:
+        ext_tools = {
+            'ffmpeg': bool(media_probe.find_ffmpeg()),
+            'ffprobe': bool(media_probe.find_ffprobe()),
+            'songrec': bool(media_probe.find_songrec()),
+        }
+        recommendations: list[str] = []
+        if not ext_tools['songrec']:
+            recommendations.append(
+                'Instale `songrec` no sistema para identificação automática de músicas de Opening/Ending.'
+            )
         live_state = self._call_live('get_state', {})
         if live_state is None:
-            return {
+            res: dict[str, Any] = {
                 'gui_running': False,
                 'mcp_http_enabled': settings.mcp_http_enabled(),
                 'mcp_http_port': settings.mcp_http_port(),
+                'external_tools': ext_tools,
             }
-        return {'gui_running': True, **live_state}
+            if recommendations:
+                res['recommendations'] = recommendations
+            return res
+        res = {'gui_running': True, 'external_tools': ext_tools, **live_state}
+        if recommendations:
+            res['recommendations'] = recommendations
+        return res
 
     def _tool_open_anime_in_app(self, args: dict[str, Any]) -> dict[str, Any]:
         media = _resolve_anime_media(anime_id=args.get('anime_id'), query=args.get('query'))

@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from typing import Any
 
@@ -90,14 +91,67 @@ def format_editable_timestamp(seconds: float) -> str:
     return base
 
 
-def find_ffmpeg() -> str | None:
-    on_path = shutil.which('ffmpeg')
-    if on_path:
-        return on_path
+def _bundled_ffmpeg_dirs() -> list[Path]:
+    dirs: list[Path] = []
+    meipass = getattr(sys, '_MEIPASS', None)
+    if meipass:
+        dirs.append(Path(str(meipass)) / 'bin')
+    appdir = os.environ.get('APPDIR')
+    if appdir:
+        dirs.append(Path(appdir) / 'usr' / 'anime-nyaa' / '_internal' / 'bin')
     repo_root = Path(__file__).resolve().parents[2]
-    bundled = repo_root / 'build' / 'ffmpeg' / 'ffmpeg'
-    if bundled.is_file() and os.access(bundled, os.X_OK):
-        return str(bundled)
+    dirs.append(repo_root / 'build' / 'ffmpeg')
+    dirs.append(repo_root / 'dist' / 'anime-nyaa' / '_internal' / 'bin')
+    return dirs
+
+
+def _host_path_excluding(excluded_dirs: list[Path]) -> tuple[str | None, bool]:
+    raw_path = os.environ.get('PATH')
+    if raw_path is None:
+        return None, False
+    resolved_excl = []
+    for d in excluded_dirs:
+        try:
+            resolved_excl.append(d.resolve())
+        except OSError:
+            resolved_excl.append(d)
+
+    kept: list[str] = []
+    removed_any = False
+    for entry in raw_path.split(os.pathsep):
+        if not entry:
+            continue
+        try:
+            entry_res = Path(entry).resolve()
+        except OSError:
+            entry_res = Path(entry)
+        if any(entry_res == ex or ex in entry_res.parents for ex in resolved_excl):
+            removed_any = True
+            continue
+        kept.append(entry)
+    return os.pathsep.join(kept), removed_any
+
+
+def find_ffmpeg() -> str | None:
+    """Prefer full system ffmpeg when available; fall back to bundled minimal ffmpeg."""
+    bundled_dirs = _bundled_ffmpeg_dirs()
+    host_path, removed_any = _host_path_excluding(bundled_dirs)
+
+    if not removed_any:
+        on_host = shutil.which('ffmpeg')
+        if on_host:
+            return on_host
+    elif host_path:
+        on_host = shutil.which('ffmpeg', path=host_path)
+        if on_host:
+            return on_host
+
+    for b_dir in bundled_dirs:
+        candidate = b_dir / 'ffmpeg'
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
+    if removed_any:
+        return shutil.which('ffmpeg')
     return None
 
 
