@@ -237,6 +237,92 @@ def pick_default_subtitle_sid(tracks: list[dict[str, Any]] | None) -> int | None
     return int(valid[0]['sid'])
 
 
+def _is_loopback_http(target: str) -> bool:
+    lowered = str(target or '').strip().lower()
+    return lowered.startswith((
+        'http://127.0.0.1:',
+        'http://127.0.0.1/',
+        'http://localhost:',
+        'http://localhost/',
+        'http://[::1]:',
+        'http://[::1]/',
+    ))
+
+
+def parse_mpv_ipc_probe(duration: Any, track_list: Any, chapter_list: Any) -> dict[str, Any]:
+    """Normalize live mpv IPC properties (duration, track-list, chapter-list) into probe_media shape."""
+    try:
+        dur = max(0.0, float(duration or 0.0))
+    except (TypeError, ValueError):
+        dur = 0.0
+
+    raw_tracks = track_list if isinstance(track_list, list) else []
+    subtitle_tracks: list[dict[str, Any]] = []
+    sub_idx = 0
+    for track in raw_tracks:
+        if not isinstance(track, dict) or track.get('type') != 'sub' or track.get('external'):
+            continue
+        codec = str(track.get('codec') or 'unknown').strip().lower() or 'unknown'
+        language = str(track.get('lang') or 'und').strip().lower() or 'und'
+        title = str(track.get('title') or '').strip()
+        try:
+            sid = int(track.get('id') if track.get('id') is not None else (sub_idx + 1))
+        except (TypeError, ValueError):
+            sid = sub_idx + 1
+        try:
+            stream_idx = int(track.get('ff-index') if track.get('ff-index') is not None else sub_idx)
+        except (TypeError, ValueError):
+            stream_idx = sub_idx
+        subtitle_tracks.append({
+            'stream_index': stream_idx,
+            'subtitle_index': sub_idx,
+            'sid': sid,
+            'language': language,
+            'title': title,
+            'codec': codec,
+            'is_default': bool(track.get('default')),
+            'is_forced': bool(track.get('forced')),
+            'is_text': _is_text_codec(codec),
+        })
+        sub_idx += 1
+
+    raw_chapters = [ch for ch in (chapter_list if isinstance(chapter_list, list) else []) if isinstance(ch, dict)]
+    chapters: list[dict[str, Any]] = []
+    for idx, ch in enumerate(raw_chapters):
+        try:
+            start = max(0.0, float(ch.get('time') or 0.0))
+        except (TypeError, ValueError):
+            continue
+        end = start
+        if idx + 1 < len(raw_chapters):
+            try:
+                end = max(start, float(raw_chapters[idx + 1].get('time') or start))
+            except (TypeError, ValueError):
+                end = start
+        elif dur > start:
+            end = dur
+        chapters.append({
+            'index': idx,
+            'title': str(ch.get('title') or f'Chapter {idx + 1}').strip(),
+            'start': start,
+            'end': end,
+            'duration': max(0.0, end - start),
+            'role': None,
+        })
+
+    if dur <= 0.0 and chapters:
+        dur = max(float(c.get('end') or 0.0) for c in chapters)
+
+    op_chapter, ed_chapter = detect_op_ed_chapters(chapters, dur)
+    return {
+        'duration': dur,
+        'subtitle_tracks': subtitle_tracks,
+        'chapters': chapters,
+        'op_chapter': op_chapter,
+        'ed_chapter': ed_chapter,
+    }
+
+
 def parse_ffprobe_json(payload: dict[str, Any]) -> dict[str, Any]:
     """Normalize ffprobe JSON output into duration, subtitle_tracks, chapters, op/ed."""
     fmt = payload.get('format') if isinstance(payload.get('format'), dict) else {}
@@ -382,15 +468,30 @@ def probe_media(source: str | Path, timeout: int | None = None) -> dict[str, Any
     if not target:
         raise ValueError('Origem de mídia vazia.')
     remote = is_remote_source(target)
-    effective_timeout = int(timeout) if timeout is not None else (45 if remote else 15)
+    loopback_http = _is_loopback_http(target)
+    effective_timeout = (
+        int(timeout)
+        if timeout is not None
+        else (90 if loopback_http else (45 if remote else 15))
+    )
 
     ffprobe = find_ffprobe()
     if ffprobe:
-        cmd = [
-            ffprobe, '-v', 'quiet', '-print_format', 'json',
-            '-show_format', '-show_streams', '-show_chapters', target,
-        ]
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+        cmd = [ffprobe, '-v', 'quiet', '-print_format', 'json']
+        if remote:
+            cmd.extend(['-probesize', '1048576', '-analyzeduration', '1000000'])
+            if target.lower().startswith(('http://', 'https://')):
+                cmd.extend(['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '3'])
+        cmd.extend(['-show_format', '-show_streams', '-show_chapters', target])
+        try:
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+        except subprocess.TimeoutExpired as exc:
+            if remote:
+                raise RuntimeError(
+                    f'Timeout ({effective_timeout}s) ao ler faixas e capítulos do stream. '
+                    'Para torrents pesados, reproduza o episódio no player (o MCP lê via IPC) ou baixe localmente.'
+                ) from exc
+            raise
         if result.returncode == 0 and result.stdout.strip():
             payload = json.loads(result.stdout)
             if isinstance(payload, dict):

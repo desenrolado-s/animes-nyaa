@@ -186,6 +186,7 @@ try {
     exitCode = 0
   } else {
   try { unlinkSync(ipcSocketPath) } catch {}
+  console.log(`STREAM_URL:${url}`)
   console.log('STATUS: Abrindo o reprodutor mpv…')
   const mpvArgs = [
     '--really-quiet',

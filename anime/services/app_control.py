@@ -241,6 +241,25 @@ def query_mpv_status(ipc_socket_path: str | Path) -> dict[str, Any]:
     }
 
 
+def probe_mpv_ipc(ipc_socket_path: str | Path) -> dict[str, Any]:
+    """Read embedded subtitle tracks, chapters, duration, and active media path via mpv IPC."""
+    from . import media_probe
+
+    props: dict[str, Any] = {}
+    for prop in ('duration', 'track-list', 'chapter-list', 'path'):
+        try:
+            props[prop] = send_mpv_ipc_command(ipc_socket_path, ['get_property', prop])
+        except Exception:
+            props[prop] = None
+    parsed = media_probe.parse_mpv_ipc_probe(
+        props.get('duration'),
+        props.get('track-list'),
+        props.get('chapter-list'),
+    )
+    parsed['path'] = props.get('path')
+    return parsed
+
+
 def copy_file_to_clipboard(
     file_path: str | Path,
     *,

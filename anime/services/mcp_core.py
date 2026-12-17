@@ -5,9 +5,12 @@ import base64
 from collections.abc import Callable
 import json
 from pathlib import Path
+import re
 import shutil
+import socket
 import subprocess
 from typing import Any
+from urllib.parse import urlparse
 
 from ..storage import history, library, settings, watch_progress
 from . import (
@@ -33,7 +36,7 @@ SERVER_INSTRUCTIONS = (
     '   - Se o app já estiver aberto, chame `get_app_state` para ver anime, batch e episódio atuais.\n'
     '   - Caso contrário, use `search_anime` -> `search_batches` -> `list_batch_episodes` (suporta Internet Archive HTTP e torrents Nyaa `magnet:`).\n'
     '2. INSPECIONAR MÍDIA PRIMEIRO (`probe_episode_media`):\n'
-    '   - Sempre chame `probe_episode_media` antes de legendar: ele detecta capítulos de Opening (`op_chapter`) e Ending (`ed_chapter`) e lista todas as faixas de legenda embutidas (`subtitle_tracks`).\n'
+    '   - Sempre chame `probe_episode_media` antes de legendar: ele detecta capítulos de Opening (`op_chapter`) e Ending (`ed_chapter`) e lista todas as faixas de legenda embutidas (`subtitle_tracks`). Se o episódio já estiver aberto no `mpv` (ou passe `session_id`), o servidor lê capítulos/faixas direto do IPC do `mpv` em milissegundos e reutiliza o proxy HTTP ativo sem disputar peers.\n'
     '   - Verifique se já existe legenda em Português (`por`/`pt-br`) ou Inglês/Espanhol nos diálogos.\n'
     '3. PREPARAR OPENING OU ENDING (`extract_segment_for_ai`):\n'
     '   - Chame `extract_segment_for_ai` com `segment_role="op"` ou `"ed"`.\n'
@@ -97,6 +100,39 @@ def _resolve_anime_media(anime_id: Any = None, query: str | None = None) -> dict
         if results:
             return results[0]
     return None
+
+
+_BTIH_RE = re.compile(r'xt=urn:btih:([A-Za-z0-9]{32,40})', re.IGNORECASE)
+
+
+def _magnet_identity(raw: str | None) -> str:
+    text = str(raw or '').strip()
+    if not text:
+        return ''
+    match = _BTIH_RE.search(text)
+    return match.group(1).lower() if match else text.lower()
+
+
+def _is_loopback_http_url(url: str | None) -> bool:
+    raw = str(url or '').strip()
+    if not raw:
+        return False
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() != 'http':
+        return False
+    return (parsed.hostname or '').lower() in {'127.0.0.1', 'localhost', '::1'} and bool(parsed.port)
+
+
+def _is_loopback_http_reachable(url: str | None) -> bool:
+    raw = str(url or '').strip()
+    if not _is_loopback_http_url(raw):
+        return False
+    parsed = urlparse(raw)
+    try:
+        with socket.create_connection((parsed.hostname, int(parsed.port)), timeout=0.25):
+            return True
+    except OSError:
+        return False
 
 
 def _resolve_source(
@@ -170,6 +206,137 @@ class AnimeMcpServer:
         if not res.get('ok'):
             raise RuntimeError(res.get('error') or f'Live app error for action: {action}')
         return res.get('result') if isinstance(res.get('result'), dict) else {}
+
+    def _find_matching_live_player(self, args: dict[str, Any]) -> dict[str, Any] | None:
+        try:
+            live_state = self._call_live('get_state', {}, timeout=2.0)
+        except Exception:
+            return None
+        if not isinstance(live_state, dict):
+            return None
+        raw_players = live_state.get('players')
+        if isinstance(raw_players, list):
+            players = [p for p in raw_players if isinstance(p, dict)]
+        elif isinstance(live_state.get('playback'), dict):
+            players = [live_state['playback']]
+        else:
+            players = []
+        if not players:
+            return None
+
+        req_sid = args.get('session_id')
+        if req_sid is not None:
+            try:
+                target_sid = int(req_sid)
+            except (TypeError, ValueError):
+                return None
+            return next((p for p in players if p.get('session_id') == target_sid), None)
+
+        req_stream = str(args.get('stream_url') or '').strip()
+        req_mag_id = _magnet_identity(args.get('magnet'))
+        req_idx = args.get('file_index')
+        req_name = str(args.get('file_name') or '').strip()
+        req_path = str(args.get('file_path') or '').strip()
+        req_basename = req_name or (Path(req_path).name if req_path else '')
+
+        ordered = sorted(
+            players,
+            key=lambda p: (bool(p.get('process_alive', True)), bool(p.get('ipc_ready')), bool(p.get('is_current'))),
+            reverse=True,
+        )
+        for p in ordered:
+            if not p.get('process_alive', True):
+                continue
+            p_stream = str(p.get('stream_url') or '').strip()
+            p_proxy = str(p.get('proxy_stream_url') or '').strip()
+            if req_stream and req_stream in {p_stream, p_proxy}:
+                return p
+            p_mag_id = _magnet_identity(p.get('magnet'))
+            if req_mag_id and p_mag_id == req_mag_id:
+                p_idx = p.get('file_index')
+                p_name = str(p.get('file_name') or '').strip()
+                if req_idx is not None and p_idx is not None:
+                    if int(req_idx) == int(p_idx):
+                        return p
+                    continue
+                if req_basename and p_name:
+                    if req_basename == p_name or Path(req_basename).name == Path(p_name).name:
+                        return p
+                    continue
+                return p
+            if req_basename and not req_mag_id and not req_stream:
+                p_name = str(p.get('file_name') or '').strip()
+                if p_name and Path(req_basename).name == Path(p_name).name:
+                    return p
+        return None
+
+    def _usable_live_proxy_url(self, live_player: dict[str, Any] | None) -> str | None:
+        if not live_player or not live_player.get('process_alive', True):
+            return None
+        candidate = str(live_player.get('proxy_stream_url') or '').strip()
+        if not _is_loopback_http_url(candidate):
+            return None
+        if self._live_handler is None and not _is_loopback_http_reachable(candidate):
+            return None
+        return candidate
+
+    def _probe_live_player_ipc(self, live_player: dict[str, Any] | None) -> tuple[dict[str, Any], str | None] | None:
+        if not live_player or not live_player.get('ipc_ready'):
+            return None
+        ipc_sock = str(live_player.get('ipc_socket') or '').strip()
+        if not ipc_sock:
+            return None
+        if self._live_handler is None and not Path(ipc_sock).exists():
+            return None
+        try:
+            mpv_probe = app_control.probe_mpv_ipc(ipc_sock)
+        except Exception:
+            return None
+        if not isinstance(mpv_probe, dict):
+            return None
+        if not (mpv_probe.get('duration', 0) > 0 or mpv_probe.get('chapters') or mpv_probe.get('subtitle_tracks')):
+            return None
+        mpv_path = str(mpv_probe.get('path') or '').strip() or None
+        normalized = {
+            'duration': mpv_probe.get('duration', 0.0),
+            'subtitle_tracks': mpv_probe.get('subtitle_tracks') or [],
+            'chapters': mpv_probe.get('chapters') or [],
+            'op_chapter': mpv_probe.get('op_chapter'),
+            'ed_chapter': mpv_probe.get('ed_chapter'),
+        }
+        return normalized, mpv_path
+
+    def _resolve_episode_source(
+        self,
+        args: dict[str, Any],
+        *,
+        allow_torrent_stream: bool,
+    ) -> tuple[Path | None, str | None, str | Path | None, dict[str, Any] | None]:
+        live_player = self._find_matching_live_player(args)
+        eff_file_path = args.get('file_path')
+        eff_stream_url = args.get('stream_url') or (live_player.get('stream_url') if live_player else None)
+        eff_magnet = args.get('magnet') or (live_player.get('magnet') if live_player else None)
+        eff_file_index = args.get('file_index') if args.get('file_index') is not None else (live_player.get('file_index') if live_player else None)
+        eff_file_name = args.get('file_name') or (live_player.get('file_name') if live_player else None)
+
+        local_path, direct_url, effective = _resolve_source(
+            file_path=eff_file_path,
+            stream_url=eff_stream_url,
+            magnet=eff_magnet,
+            file_index=eff_file_index,
+            file_name=eff_file_name,
+            allow_torrent_stream=False,
+        )
+        if effective is None and allow_torrent_stream:
+            live_proxy = self._usable_live_proxy_url(live_player)
+            if live_proxy:
+                effective = live_proxy
+            elif eff_magnet:
+                effective = torrent.acquire_torrent_stream_url(
+                    eff_magnet,
+                    int(eff_file_index) if eff_file_index is not None else None,
+                )
+        return local_path, direct_url, effective, live_player
 
     # ------------------------------------------------------------------
     # Catalog & Batches
@@ -349,17 +516,22 @@ class AnimeMcpServer:
     # ------------------------------------------------------------------
 
     def _tool_probe_episode_media(self, args: dict[str, Any]) -> dict[str, Any]:
-        local_path, direct_url, src = _resolve_source(
-            file_path=args.get('file_path'),
-            stream_url=args.get('stream_url'),
-            magnet=args.get('magnet'),
-            file_index=args.get('file_index'),
-            file_name=args.get('file_name'),
-            allow_torrent_stream=True,
-        )
-        if src is None:
-            raise ValueError('Fonte de mídia indisponível. Informe file_path, stream_url ou magnet.')
-        probe_data = media_probe.probe_media(src)
+        local_path, direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=False)
+        probed_via = 'ffprobe'
+        probe_data: dict[str, Any] | None = None
+        ipc_result = self._probe_live_player_ipc(live_player)
+        if ipc_result is not None:
+            probe_data, mpv_path = ipc_result
+            probed_via = 'mpv_ipc'
+            if src is None:
+                src = self._usable_live_proxy_url(live_player) or mpv_path or (live_player or {}).get('stream_url') or args.get('magnet')
+        if probe_data is None:
+            if src is None:
+                local_path, direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=True)
+            if src is None:
+                raise ValueError('Fonte de mídia indisponível. Informe file_path, stream_url, magnet ou session_id.')
+            probe_data = media_probe.probe_media(src)
+        eff_magnet = args.get('magnet') or (live_player.get('magnet') if live_player else None)
         recommended_sid = media_probe.pick_default_subtitle_sid(probe_data.get('subtitle_tracks'))
         themes: dict[str, Any] = {}
         anime_id = args.get('anime_id')
@@ -370,10 +542,12 @@ class AnimeMcpServer:
             except Exception:
                 themes = {}
         return {
-            'source': str(src),
+            'source': str(src or ''),
+            'probed_via': probed_via,
+            'live_session_reused': live_player is not None,
             'is_local': local_path is not None,
-            'is_remote': media_probe.is_remote_source(src),
-            'is_torrent_stream': bool(local_path is None and direct_url is None and args.get('magnet')),
+            'is_remote': media_probe.is_remote_source(src) if src is not None else False,
+            'is_torrent_stream': bool(local_path is None and direct_url is None and eff_magnet),
             'recommended_subtitle_sid': recommended_sid,
             'themes': themes,
             'subtitle_workflow_hint': {
@@ -386,19 +560,19 @@ class AnimeMcpServer:
     def _tool_extract_segment_for_ai(self, args: dict[str, Any]) -> dict[str, Any]:
         role = 'ed' if str(args.get('segment_role') or 'op').lower() == 'ed' else 'op'
         role_tag = 'ED' if role == 'ed' else 'OP'
-        local_path, direct_url, src = _resolve_source(
-            file_path=args.get('file_path'),
-            stream_url=args.get('stream_url'),
-            magnet=args.get('magnet'),
-            file_index=args.get('file_index'),
-            file_name=args.get('file_name'),
-            allow_torrent_stream=True,
-        )
+        local_path, direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=True)
         if src is None:
-            raise ValueError('Fonte de mídia indisponível. Informe file_path, stream_url ou magnet.')
+            ipc_check = self._probe_live_player_ipc(live_player)
+            if ipc_check and ipc_check[1]:
+                src = ipc_check[1]
+        if src is None:
+            raise ValueError('Fonte de mídia indisponível. Informe file_path, stream_url, magnet ou session_id.')
 
         need_probe = args.get('start') is None or args.get('end') is None or args.get('subtitle_index') is None
-        probe_data = media_probe.probe_media(src) if need_probe else {}
+        probe_data: dict[str, Any] = {}
+        if need_probe:
+            ipc_result = self._probe_live_player_ipc(live_player)
+            probe_data = ipc_result[0] if ipc_result is not None else media_probe.probe_media(src)
         win = _pick_segment_window(probe_data, role, args.get('start'), args.get('end'))
         if win is None:
             raise ValueError(f'Não foi possível detectar o intervalo de {role_tag}. Passe start e end em segundos.')
@@ -623,14 +797,11 @@ class AnimeMcpServer:
         return {'found': res is not None, 'lyrics': res}
 
     def _tool_extract_subtitle_cues(self, args: dict[str, Any]) -> dict[str, Any]:
-        _local_path, _direct_url, src = _resolve_source(
-            file_path=args.get('file_path'),
-            stream_url=args.get('stream_url'),
-            magnet=args.get('magnet'),
-            file_index=args.get('file_index'),
-            file_name=args.get('file_name'),
-            allow_torrent_stream=True,
-        )
+        _local_path, _direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=True)
+        if src is None:
+            ipc_check = self._probe_live_player_ipc(live_player)
+            if ipc_check and ipc_check[1]:
+                src = ipc_check[1]
         if src is None:
             raise ValueError('Fonte de mídia indisponível.')
         sub_idx = int(args.get('subtitle_index') or 0)
@@ -687,19 +858,20 @@ class AnimeMcpServer:
 
         # Auto-resolve OP/ED chapter window and default embedded sid when available
         if role in {'op', 'ed'} and ((args.get('auto_shift', True) and start is None) or subtitle_sid is None):
-            local_path, _direct_url, src = _resolve_source(
-                file_path=args.get('file_path'),
-                stream_url=stream_url,
-                magnet=magnet,
-                file_index=file_index,
-                file_name=file_name,
-                allow_torrent_stream=True,
-            )
-            if src is not None and (local_path is not None or start is None or subtitle_sid is None):
-                try:
-                    probe_data = media_probe.probe_media(src)
-                except Exception:
-                    probe_data = {}
+            local_path, _direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=False)
+            probe_data: dict[str, Any] = {}
+            ipc_result = self._probe_live_player_ipc(live_player)
+            if ipc_result is not None:
+                probe_data = ipc_result[0]
+            else:
+                if src is None:
+                    local_path, _direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=True)
+                if src is not None and (local_path is not None or start is None or subtitle_sid is None):
+                    try:
+                        probe_data = media_probe.probe_media(src)
+                    except Exception:
+                        probe_data = {}
+            if probe_data:
                 if start is None and end is None:
                     win = _pick_segment_window(probe_data, role, None, None)
                     if win:
@@ -1140,10 +1312,11 @@ class AnimeMcpServer:
             },
             {
                 'name': 'probe_episode_media',
-                'description': 'Chame PRIMEIRO antes de legendar: inspeciona capítulos (op_chapter/ed_chapter), todas as faixas de legenda embutidas (Multi-Subs e subtitle_index/sid) e temas do AnimeThemes. Funciona em arquivo local, HTTP ou torrent magnet.',
+                'description': 'Chame PRIMEIRO antes de legendar: inspeciona capítulos (op_chapter/ed_chapter), todas as faixas de legenda embutidas (Multi-Subs e subtitle_index/sid) e temas do AnimeThemes. Reaproveita automaticamente o IPC do mpv/proxy HTTP se o episódio já estiver aberto (instantâneo para torrents).',
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
+                        'session_id': {'type': 'integer', 'description': 'ID opcional de sessão ativa de get_app_state para ler direto do mpv via IPC.'},
                         'file_path': {'type': 'string'},
                         'stream_url': {'type': 'string'},
                         'magnet': {'type': 'string'},
@@ -1161,6 +1334,7 @@ class AnimeMcpServer:
                     'type': 'object',
                     'properties': {
                         'segment_role': {'type': 'string', 'enum': ['op', 'ed'], 'default': 'op'},
+                        'session_id': {'type': 'integer'},
                         'file_path': {'type': 'string'},
                         'stream_url': {'type': 'string'},
                         'magnet': {'type': 'string'},
@@ -1186,6 +1360,7 @@ class AnimeMcpServer:
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
+                        'session_id': {'type': 'integer'},
                         'file_path': {'type': 'string'},
                         'stream_url': {'type': 'string'},
                         'magnet': {'type': 'string'},

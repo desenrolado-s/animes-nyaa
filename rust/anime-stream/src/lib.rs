@@ -3,7 +3,7 @@ pub mod http_stream;
 pub mod mpv_ipc;
 
 use std::collections::HashSet;
-use std::io::{Read, Write};
+use std::io::{Read, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::process::Command as TokioCommand;
 use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::timeout;
@@ -236,10 +236,50 @@ async fn start_torrent_http_server(
     }
 
     let handle_for_server = Arc::clone(&handle);
-    StreamServer::start(file_len, move || {
+    let server = StreamServer::start(file_len, move || {
         Arc::clone(&handle_for_server).stream(selected_index)
     })
-    .await
+    .await?;
+
+    spawn_head_tail_prefetch(&server, Arc::clone(&handle), selected_index, file_len);
+    Ok(server)
+}
+
+fn spawn_head_tail_prefetch(
+    server: &StreamServer,
+    handle: Arc<librqbit::ManagedTorrent>,
+    file_index: usize,
+    file_len: u64,
+) {
+    const PREFETCH_BYTES: u64 = 2 * 1024 * 1024;
+    if file_len == 0 {
+        return;
+    }
+
+    let head_len = file_len.min(PREFETCH_BYTES);
+    let head_handle = Arc::clone(&handle);
+    let head_task = tokio::spawn(async move {
+        if let Ok(stream) = head_handle.stream(file_index) {
+            let mut limited = stream.take(head_len);
+            let mut sink = tokio::io::sink();
+            let _ = tokio::io::copy(&mut limited, &mut sink).await;
+        }
+    });
+    server.attach_task(head_task.abort_handle());
+
+    if file_len > PREFETCH_BYTES {
+        let tail_start = file_len.saturating_sub(PREFETCH_BYTES);
+        let tail_handle = Arc::clone(&handle);
+        let tail_task = tokio::spawn(async move {
+            if let Ok(mut stream) = tail_handle.stream(file_index)
+                && stream.seek(SeekFrom::Start(tail_start)).await.is_ok()
+            {
+                let mut sink = tokio::io::sink();
+                let _ = tokio::io::copy(&mut stream, &mut sink).await;
+            }
+        });
+        server.attach_task(tail_task.abort_handle());
+    }
 }
 
 async fn run_serve(args: ServeArgs) -> Result<i32> {
@@ -302,6 +342,11 @@ async fn stream_with_session(
 ) -> Result<i32> {
     let server = start_torrent_http_server(&session, &args.magnet, args.file_index).await?;
     let stream_url = server.stream_url();
+    {
+        let mut stdout = std::io::stdout().lock();
+        let _ = writeln!(stdout, "STREAM_URL:{stream_url}");
+        let _ = stdout.flush();
+    }
 
     emit_status("Abrindo o reprodutor mpv…");
 

@@ -1348,6 +1348,62 @@ class DownloaderAndMediaProbeTests(unittest.TestCase):
             self.assertEqual(captured['cmd'], ['/usr/bin/wl-copy', '--type', 'text/uri-list'])
             self.assertIn(wav.resolve().as_uri().encode('utf-8'), captured['stdin_bytes'])
 
+    def test_probe_media_loopback_flags_timeout_and_mpv_ipc_normalization(self):
+        recorded_cmds = []
+        recorded_timeouts = []
+
+        class FakeResult:
+            returncode = 0
+            stdout = '{"format": {"duration": "2890.0"}, "streams": [], "chapters": []}'
+            stderr = ''
+
+        def fake_run(cmd, **kwargs):
+            recorded_cmds.append(cmd)
+            recorded_timeouts.append(kwargs.get('timeout'))
+            return FakeResult()
+
+        with patch.object(media_probe, 'find_ffprobe', return_value='/usr/bin/ffprobe'), \
+                patch.object(media_probe.subprocess, 'run', side_effect=fake_run):
+            media_probe.probe_media('http://127.0.0.1:41883/stream')
+
+        self.assertEqual(recorded_timeouts, [90])
+        self.assertIn('-probesize', recorded_cmds[0])
+        self.assertIn('1048576', recorded_cmds[0])
+        self.assertIn('-analyzeduration', recorded_cmds[0])
+        self.assertIn('1000000', recorded_cmds[0])
+        self.assertIn('-reconnect', recorded_cmds[0])
+
+        with patch.object(media_probe, 'find_ffprobe', return_value='/usr/bin/ffprobe'), \
+                patch.object(
+                    media_probe.subprocess,
+                    'run',
+                    side_effect=media_probe.subprocess.TimeoutExpired(cmd=['ffprobe'], timeout=90),
+                ):
+            with self.assertRaises(RuntimeError) as ctx:
+                media_probe.probe_media('http://127.0.0.1:41883/stream')
+            self.assertIn('IPC', str(ctx.exception))
+
+        parsed = media_probe.parse_mpv_ipc_probe(
+            duration=2900.0,
+            track_list=[
+                {'id': 1, 'type': 'video', 'codec': 'hevc'},
+                {'id': 1, 'type': 'sub', 'ff-index': 2, 'lang': 'eng', 'title': 'English', 'codec': 'ass', 'default': True, 'external': False},
+                {'id': 2, 'type': 'sub', 'ff-index': 3, 'lang': 'por', 'title': 'PT-BR', 'codec': 'subrip', 'external': False},
+                {'id': 3, 'type': 'sub', 'lang': 'por', 'title': 'External Overlay', 'codec': 'srt', 'external': True},
+            ],
+            chapter_list=[
+                {'title': 'Part A', 'time': 0.0},
+                {'title': 'Ending', 'time': 2760.0},
+            ],
+        )
+        self.assertEqual(parsed['duration'], 2900.0)
+        self.assertEqual(len(parsed['subtitle_tracks']), 2)
+        self.assertEqual(parsed['subtitle_tracks'][0]['stream_index'], 2)
+        self.assertEqual(parsed['subtitle_tracks'][1]['subtitle_index'], 1)
+        self.assertEqual(parsed['chapters'][0]['end'], 2760.0)
+        self.assertEqual(parsed['chapters'][1]['end'], 2900.0)
+        self.assertEqual(parsed['ed_chapter']['start'], 2760.0)
+
 
 if __name__ == '__main__':
     unittest.main()

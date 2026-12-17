@@ -1,12 +1,15 @@
 """Offline tests for the Anime Nyaa MCP server (stdio, HTTP, live bridge, batches, and OP/ED flow)."""
 from __future__ import annotations
 
+import http.client
 import io
 import json
 from pathlib import Path
+import socket
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from anime.services import app_control
@@ -295,6 +298,60 @@ class McpServerTests(unittest.TestCase):
                 self.assertEqual(received[-1][0], 'player_control')
                 self.assertEqual(received[-1][1]['action'], 'pause')
                 self.assertIsNone(received[-1][1]['value'])
+
+                # HEAD /mcp and HEAD / (health/discovery probes)
+                for head_path in ('/', '/mcp'):
+                    head_req = Request(f'http://127.0.0.1:{http_srv.port}{head_path}', method='HEAD')
+                    with urlopen(head_req, timeout=3) as head_resp:
+                        self.assertEqual(head_resp.status, 200)
+                        self.assertEqual(head_resp.read(), b'')
+
+                # GET /mcp with strict SSE Accept returns 405 per Streamable HTTP spec
+                sse_req = Request(
+                    http_srv.url,
+                    headers={'Accept': 'text/event-stream'},
+                    method='GET',
+                )
+                with self.assertRaises(HTTPError) as sse_err:
+                    urlopen(sse_req, timeout=3)
+                self.assertEqual(sse_err.exception.code, 405)
+
+                # Chunked POST /mcp (used by proxies/HTTP2->HTTP1.1 like ngrok)
+                chunk_body = json.dumps({
+                    'jsonrpc': '2.0',
+                    'id': 100,
+                    'method': 'initialize',
+                    'params': {'protocolVersion': '2025-03-26'},
+                }).encode('utf-8')
+                chunk_frame = f'{len(chunk_body):x}\r\n'.encode('ascii') + chunk_body + b'\r\n0\r\n\r\n'
+                with socket.create_connection(('127.0.0.1', http_srv.port), timeout=3) as sock:
+                    sock.sendall(
+                        b'POST /mcp HTTP/1.1\r\n'
+                        b'Host: 127.0.0.1\r\n'
+                        b'Content-Type: application/json\r\n'
+                        b'Transfer-Encoding: chunked\r\n'
+                        b'Connection: close\r\n\r\n' + chunk_frame
+                    )
+                    raw_http = b''
+                    while True:
+                        part = sock.recv(4096)
+                        if not part:
+                            break
+                        raw_http += part
+                head_raw, _, body_raw = raw_http.partition(b'\r\n\r\n')
+                self.assertIn(b'200 OK', head_raw)
+                init_json = json.loads(body_raw.decode('utf-8'))
+                self.assertEqual(init_json['id'], 100)
+                self.assertEqual(init_json['result']['serverInfo']['name'], 'anime-nyaa')
+
+                # DELETE /mcp cleanly ends session with 204
+                conn = http.client.HTTPConnection('127.0.0.1', http_srv.port, timeout=3)
+                try:
+                    conn.request('DELETE', '/mcp')
+                    del_resp = conn.getresponse()
+                    self.assertEqual(del_resp.status, 204)
+                finally:
+                    conn.close()
             finally:
                 http_srv.stop()
                 ctl_srv.stop()
@@ -654,6 +711,80 @@ class McpServerTests(unittest.TestCase):
             'params': {'name': 'player_control', 'arguments': {'action': 'stop_all'}},
         })['result']['content'][0]['text'])
         self.assertEqual(stop_all['closed_session_ids'], [1, 2])
+
+    def test_probe_episode_media_and_extract_reuse_live_mpv_ipc_and_proxy_stream(self):
+        magnet = 'magnet:?xt=urn:btih:AABBCCDD11223344556677889900AABBCCDD1122'
+        proxy_url = 'http://127.0.0.1:41883/stream'
+
+        def _fake_live(action: str, _params: dict):
+            if action == 'get_state':
+                return {
+                    'players': [{
+                        'session_id': 6,
+                        'is_current': True,
+                        'process_alive': True,
+                        'ipc_ready': True,
+                        'ipc_socket': '/tmp/fake-knk-6.sock',
+                        'magnet': magnet.lower(),
+                        'file_index': 0,
+                        'file_name': '[Kamigami] Kara no Kyoukai - 01 [BD 1080p].mkv',
+                        'proxy_stream_url': proxy_url,
+                    }],
+                }
+            return {}
+
+        ipc_probe_payload = {
+            'duration': 2990.0,
+            'path': proxy_url,
+            'subtitle_tracks': [
+                {'stream_index': 2, 'subtitle_index': 0, 'sid': 1, 'language': 'eng', 'title': 'Dialogue', 'codec': 'ass', 'is_default': True, 'is_forced': False, 'is_text': True},
+            ],
+            'chapters': [
+                {'index': 0, 'title': 'Part A', 'start': 0.0, 'end': 2780.0, 'duration': 2780.0, 'role': None},
+                {'index': 1, 'title': 'ED', 'start': 2780.0, 'end': 2990.0, 'duration': 210.0, 'role': 'ed'},
+            ],
+            'op_chapter': None,
+            'ed_chapter': {'index': 1, 'title': 'ED', 'start': 2780.0, 'end': 2990.0, 'duration': 210.0, 'role': 'ed'},
+        }
+
+        srv = AnimeMcpServer(live_handler=_fake_live)
+        with (
+            patch('anime.services.app_control.probe_mpv_ipc', return_value=ipc_probe_payload) as mock_ipc_probe,
+            patch('anime.services.torrent.acquire_torrent_stream_url') as mock_acq,
+            patch('anime.services.media_probe.probe_media') as mock_ffprobe,
+        ):
+            probe_res = json.loads(srv.handle_message({
+                'jsonrpc': '2.0',
+                'id': 81,
+                'method': 'tools/call',
+                'params': {
+                    'name': 'probe_episode_media',
+                    'arguments': {'magnet': magnet, 'file_index': 0},
+                },
+            })['result']['content'][0]['text'])
+
+            self.assertEqual(probe_res['probed_via'], 'mpv_ipc')
+            self.assertTrue(probe_res['live_session_reused'])
+            self.assertEqual(probe_res['source'], proxy_url)
+            self.assertEqual(probe_res['ed_chapter']['start'], 2780.0)
+            mock_ipc_probe.assert_called_once_with('/tmp/fake-knk-6.sock')
+            mock_acq.assert_not_called()
+            mock_ffprobe.assert_not_called()
+
+            # Also check extract_subtitle_cues reuses live proxy_stream_url without acquire_torrent_stream_url
+            with patch('anime.services.media_probe.extract_subtitle_cues', return_value=[{'start': 2782.0, 'end': 2786.0, 'text': 'Oblivious'}]) as mock_cues:
+                cues_res = json.loads(srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 82,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'extract_subtitle_cues',
+                        'arguments': {'session_id': 6, 'subtitle_index': 0, 'start': 2780.0, 'end': 2990.0},
+                    },
+                })['result']['content'][0]['text'])
+            self.assertEqual(cues_res['count'], 1)
+            mock_cues.assert_called_once_with(proxy_url, subtitle_index=0, start=2780.0, end=2990.0)
+            mock_acq.assert_not_called()
 
 
 if __name__ == '__main__':

@@ -109,46 +109,119 @@ class McpHttpServer:
 
             def _send_cors(self) -> None:
                 self.send_header('Access-Control-Allow-Origin', '*')
-                self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
-                self.send_header('Access-Control-Allow-Headers', 'Content-Type, Accept, Mcp-Session-Id')
+                self.send_header('Access-Control-Allow-Methods', 'GET, POST, HEAD, DELETE, OPTIONS')
+                self.send_header(
+                    'Access-Control-Allow-Headers',
+                    'Content-Type, Accept, Mcp-Session-Id, MCP-Protocol-Version, Authorization',
+                )
+                self.send_header('Access-Control-Expose-Headers', 'Mcp-Session-Id')
                 self.send_header('Mcp-Session-Id', parent.session_id)
 
-            def _send_json(self, code: int, payload: Any) -> None:
+            def _send_json(self, code: int, payload: Any, *, head_only: bool = False) -> None:
                 raw = json.dumps(payload, ensure_ascii=False).encode('utf-8')
                 self.send_response(code)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.send_header('Content-Length', str(len(raw)))
                 self._send_cors()
                 self.end_headers()
-                self.wfile.write(raw)
+                if not head_only:
+                    self.wfile.write(raw)
 
-            def do_OPTIONS(self) -> None:
-                self.send_response(204)
+            def _send_empty(self, code: int, extra_headers: dict[str, str] | None = None) -> None:
+                self.send_response(code)
                 self.send_header('Content-Length', '0')
+                for hdr, val in (extra_headers or {}).items():
+                    self.send_header(hdr, val)
                 self._send_cors()
                 self.end_headers()
 
-            def do_GET(self) -> None:
-                path = self.path.split('?', 1)[0]
+            def _get_payload(self, path: str) -> tuple[int, dict[str, Any]]:
                 if path == '/health':
-                    self._send_json(200, {
+                    return 200, {
                         'ok': True,
                         'server': SERVER_NAME,
                         'version': SERVER_VERSION,
                         'port': parent.port,
                         'endpoint': parent.url,
-                    })
-                    return
+                    }
                 if path in ('/mcp', '/'):
-                    self._send_json(200, {
+                    return 200, {
                         'name': SERVER_NAME,
                         'version': SERVER_VERSION,
                         'protocolVersion': MCP_PROTOCOL_VERSION,
                         'endpoint': parent.url,
                         'tools_count': len(parent.mcp.tool_definitions()),
-                    })
+                    }
+                return 404, {'error': 'Not found'}
+
+            def _read_request_body(self, max_bytes: int = 8_388_608) -> bytes:
+                transfer_encoding = (self.headers.get('Transfer-Encoding') or '').lower()
+                if 'chunked' in transfer_encoding:
+                    buf = bytearray()
+                    while True:
+                        size_line = self.rfile.readline(1024)
+                        if not size_line:
+                            raise ValueError('Unexpected EOF reading chunk size')
+                        chunk_token = size_line.split(b';', 1)[0].strip()
+                        chunk_size = int(chunk_token, 16)
+                        if chunk_size < 0 or len(buf) + chunk_size > max_bytes:
+                            raise ValueError('Chunked payload exceeds maximum size')
+                        if chunk_size == 0:
+                            while True:
+                                trailer = self.rfile.readline(4096)
+                                if not trailer or trailer in (b'\r\n', b'\n'):
+                                    break
+                            break
+                        chunk_data = self.rfile.read(chunk_size)
+                        if len(chunk_data) != chunk_size:
+                            raise ValueError('Truncated HTTP chunk')
+                        buf.extend(chunk_data)
+                        crlf = self.rfile.readline(4)
+                        if crlf not in (b'\r\n', b'\n'):
+                            raise ValueError('Invalid chunk terminator')
+                    return bytes(buf)
+
+                raw_len = self.headers.get('Content-Length')
+                if raw_len is None:
+                    raise ValueError('Missing Content-Length')
+                length = int(raw_len)
+                if length <= 0 or length > max_bytes:
+                    raise ValueError('Missing or oversized Content-Length')
+                data = self.rfile.read(length)
+                if len(data) != length:
+                    raise ValueError('Truncated request body')
+                return data
+
+            def do_OPTIONS(self) -> None:
+                self._send_empty(204)
+
+            def do_HEAD(self) -> None:
+                path = self.path.split('?', 1)[0]
+                code, payload = self._get_payload(path)
+                self._send_json(code, payload, head_only=True)
+
+            def do_DELETE(self) -> None:
+                path = self.path.split('?', 1)[0]
+                if path not in ('/mcp', '/'):
+                    self._send_json(404, {'error': 'Not found'})
                     return
-                self._send_json(404, {'error': 'Not found'})
+                self._send_empty(204)
+
+            def do_GET(self) -> None:
+                path = self.path.split('?', 1)[0]
+                if path in ('/mcp', '/'):
+                    accept = (self.headers.get('Accept') or '').lower()
+                    wants_sse_only = (
+                        'text/event-stream' in accept
+                        and 'application/json' not in accept
+                        and 'text/html' not in accept
+                        and '*/*' not in accept
+                    )
+                    if wants_sse_only:
+                        self._send_empty(405, {'Allow': 'POST, HEAD, DELETE, OPTIONS'})
+                        return
+                code, payload = self._get_payload(path)
+                self._send_json(code, payload)
 
             def do_POST(self) -> None:
                 path = self.path.split('?', 1)[0]
@@ -156,17 +229,14 @@ class McpHttpServer:
                     self._send_json(404, {'error': 'Not found'})
                     return
                 try:
-                    length = int(self.headers.get('Content-Length') or '0')
-                except ValueError:
-                    length = 0
-                if length <= 0 or length > 8_388_608:
+                    raw = self._read_request_body().decode('utf-8', errors='replace')
+                except ValueError as exc:
                     self._send_json(400, {
                         'jsonrpc': '2.0',
                         'id': None,
-                        'error': {'code': -32600, 'message': 'Missing or oversized Content-Length'},
+                        'error': {'code': -32600, 'message': str(exc)},
                     })
                     return
-                raw = self.rfile.read(length).decode('utf-8', errors='replace')
                 try:
                     parsed = json.loads(raw)
                 except json.JSONDecodeError as exc:

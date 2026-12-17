@@ -1757,6 +1757,11 @@ class ResultsUI:
                             if hasattr(self, '_update_playback_session'):
                                 self._update_playback_session(session_id, phase='finished', eof=True)
                             continue
+                        if line_clean.startswith('STREAM_URL:'):
+                            proxy_url = line_clean[len('STREAM_URL:'):].strip()
+                            if proxy_url and hasattr(self, '_update_playback_session'):
+                                self._update_playback_session(session_id, proxy_stream_url=proxy_url)
+                            continue
                         output_lines.append(line)
                         if line_clean.startswith('STATUS:'):
                             status = line_clean[len('STATUS:'):].strip()
