@@ -818,6 +818,15 @@ def build_ai_translation_prompt(
     )
 
 
+def _remote_http_input_flags(target: str) -> list[str]:
+    if not is_remote_source(target):
+        return []
+    flags = ['-probesize', '1048576', '-analyzeduration', '1000000']
+    if str(target).strip().lower().startswith(('http://', 'https://')):
+        flags.extend(['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '3'])
+    return flags
+
+
 def extract_subtitle_cues(
     source: str | Path,
     subtitle_index: int = 0,
@@ -833,10 +842,16 @@ def extract_subtitle_cues(
         raise RuntimeError('ffmpeg não encontrado para extrair as falas da legenda.')
     target = str(source).strip()
     remote = is_remote_source(target)
-    effective_timeout = int(timeout) if timeout is not None else (90 if remote else 20)
+    loopback_http = _is_loopback_http(target)
+    effective_timeout = (
+        int(timeout)
+        if timeout is not None
+        else (240 if loopback_http else (90 if remote else 20))
+    )
 
     # For remote HTTP or sliced windows, seeking before -i keeps extraction fast.
     cmd = [ffmpeg, '-v', 'error', '-hide_banner', '-vn', '-an', '-dn']
+    cmd.extend(_remote_http_input_flags(target))
     offset = 0.0
     if start is not None and start > 0.0 and remote:
         cmd.extend(['-ss', f'{start:.3f}'])
@@ -920,9 +935,15 @@ def detect_audio_segments(
         return []
     target = str(source).strip()
     remote = is_remote_source(target)
-    effective_timeout = int(timeout) if timeout is not None else (90 if remote else 30)
+    loopback_http = _is_loopback_http(target)
+    effective_timeout = (
+        int(timeout)
+        if timeout is not None
+        else (240 if loopback_http else (90 if remote else 30))
+    )
 
     cmd = [ffmpeg, '-hide_banner', '-vn', '-sn', '-dn']
+    cmd.extend(_remote_http_input_flags(target))
     total_dur = 0.0
     if start is not None and end is not None and end > start:
         total_dur = float(end) - float(start)
@@ -998,16 +1019,23 @@ def extract_audio_segment(
     duration = end_f - start_f
     target = str(source).strip()
     remote = is_remote_source(target)
-    effective_timeout = int(timeout) if timeout is not None else (90 if remote else 45)
+    loopback_http = _is_loopback_http(target)
+    effective_timeout = (
+        int(timeout)
+        if timeout is not None
+        else (240 if loopback_http else (90 if remote else 45))
+    )
 
     dest = Path(dest_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part_wav = dest.with_name(f'{dest.name}.part')
     part_wav.unlink(missing_ok=True)
 
+    http_flags = _remote_http_input_flags(target)
     wav_cmd = [
         ffmpeg, '-y', '-v', 'error', '-hide_banner',
         '-vn', '-sn', '-dn',
+        *http_flags,
         '-ss', f'{start_f:.3f}',
         '-t', f'{duration:.3f}',
         '-i', target,
@@ -1016,7 +1044,14 @@ def extract_audio_segment(
         '-f', 'wav',
         str(part_wav),
     ]
-    res = subprocess.run(wav_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+    try:
+        res = subprocess.run(wav_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+    except subprocess.TimeoutExpired as exc:
+        part_wav.unlink(missing_ok=True)
+        raise RuntimeError(
+            f'Timeout ({effective_timeout}s) extraindo áudio do stream remoto. '
+            'Você pode tentar novamente ou chamar extract_segment_for_ai(extract_audio=false) / baixar o episódio.'
+        ) from exc
     if res.returncode == 0 and part_wav.is_file() and part_wav.stat().st_size > 0:
         part_wav.replace(dest)
         return dest
@@ -1029,6 +1064,7 @@ def extract_audio_segment(
     mka_cmd = [
         ffmpeg, '-y', '-v', 'error', '-hide_banner',
         '-vn', '-sn', '-dn',
+        *http_flags,
         '-ss', f'{start_f:.3f}',
         '-t', f'{duration:.3f}',
         '-i', target,
@@ -1037,7 +1073,14 @@ def extract_audio_segment(
         '-f', 'matroska',
         str(part_mka),
     ]
-    fallback = subprocess.run(mka_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+    try:
+        fallback = subprocess.run(mka_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+    except subprocess.TimeoutExpired as exc:
+        part_mka.unlink(missing_ok=True)
+        raise RuntimeError(
+            f'Timeout ({effective_timeout}s) copiando áudio do stream remoto. '
+            'Você pode tentar novamente ou chamar extract_segment_for_ai(extract_audio=false) / baixar o episódio.'
+        ) from exc
     if fallback.returncode == 0 and part_mka.is_file() and part_mka.stat().st_size > 0:
         part_mka.replace(mka_dest)
         return mka_dest

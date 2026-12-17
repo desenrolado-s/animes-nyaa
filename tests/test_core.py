@@ -1404,6 +1404,26 @@ class DownloaderAndMediaProbeTests(unittest.TestCase):
         self.assertEqual(parsed['chapters'][1]['end'], 2900.0)
         self.assertEqual(parsed['ed_chapter']['start'], 2760.0)
 
+        # Loopback torrent proxy audio extraction uses 240s timeout and HTTP reconnect flags
+        audio_cmds = []
+        audio_timeouts = []
+        with tempfile.TemporaryDirectory() as tmp:
+            dest_wav = Path(tmp) / 'ed.wav'
+
+            def _fake_audio_run(cmd, **kwargs):
+                audio_cmds.append(cmd)
+                audio_timeouts.append(kwargs.get('timeout'))
+                Path(cmd[-1]).write_bytes(b'RIFFtest')
+                return FakeResult()
+
+            with patch.object(media_probe, 'find_ffmpeg', return_value='/usr/bin/ffmpeg'), \
+                    patch.object(media_probe.subprocess, 'run', side_effect=_fake_audio_run):
+                out_wav = media_probe.extract_audio_segment('http://127.0.0.1:39429/stream', 1315.94, 1406.933, dest_wav)
+            self.assertEqual(out_wav, dest_wav)
+        self.assertEqual(audio_timeouts, [240])
+        self.assertIn('-reconnect', audio_cmds[0])
+        self.assertIn('-probesize', audio_cmds[0])
+
 
 if __name__ == '__main__':
     unittest.main()

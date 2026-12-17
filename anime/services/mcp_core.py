@@ -9,6 +9,8 @@ import re
 import shutil
 import socket
 import subprocess
+import threading
+import time
 from typing import Any
 from urllib.parse import urlparse
 
@@ -37,6 +39,7 @@ SERVER_INSTRUCTIONS = (
     '   - Caso contrário, use `search_anime` -> `search_batches` -> `list_batch_episodes` (suporta Internet Archive HTTP e torrents Nyaa `magnet:`).\n'
     '2. INSPECIONAR MÍDIA PRIMEIRO (`probe_episode_media`):\n'
     '   - Sempre chame `probe_episode_media` antes de legendar: ele detecta capítulos de Opening (`op_chapter`) e Ending (`ed_chapter`) e lista todas as faixas de legenda embutidas (`subtitle_tracks`). Se o episódio já estiver aberto no `mpv` (ou passe `session_id`), o servidor lê capítulos/faixas direto do IPC do `mpv` em milissegundos e reutiliza o proxy HTTP ativo sem disputar peers.\n'
+    '   - IMPORTANTE SOBRE TORRENTS LENTOS (`ready=false` / `DEADLINE_EXCEEDED`): torrents sem download prévio ou com poucos peers podem levar >30s. Para nunca estourar o timeout HTTP do cliente MCP, `probe_episode_media`, `extract_segment_for_ai` e `extract_subtitle_cues` continuam rodando em background e retornam em ~20s com `ready: false` (`status: "probing"|"loading"|"extracting"`). NÃO desista nem dê erro: aguarde ~15s e chame a mesma ferramenta de novo para pegar o resultado pronto em cache!\n'
     '   - Verifique se já existe legenda em Português (`por`/`pt-br`) ou Inglês/Espanhol nos diálogos.\n'
     '3. PREPARAR OPENING OU ENDING (`extract_segment_for_ai`):\n'
     '   - Chame `extract_segment_for_ai` com `segment_role="op"` ou `"ed"`.\n'
@@ -196,6 +199,121 @@ class AnimeMcpServer:
     def __init__(self, live_handler: LiveHandler | None = None) -> None:
         self._live_handler = live_handler
         self._last_audio_path: Path | None = None
+        self._bg_jobs_lock = threading.Lock()
+        self._bg_jobs: dict[tuple[Any, ...], dict[str, Any]] = {}
+        self._probe_cache: dict[tuple[Any, ...], dict[str, Any]] = {}
+
+    @staticmethod
+    def _effective_wait_seconds(raw: Any, *, default: float = 20.0) -> float:
+        if raw is None:
+            return default
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return default
+        return max(0.0, min(25.0, val))
+
+    def _source_cache_key(self, args: dict[str, Any], live_player: dict[str, Any] | None = None) -> tuple[Any, ...]:
+        raw_fp = args.get('file_path')
+        if raw_fp:
+            return ('file', str(Path(str(raw_fp)).expanduser()))
+        eff_stream = str(args.get('stream_url') or (live_player.get('stream_url') if live_player else '') or '').strip()
+        if eff_stream:
+            return ('url', eff_stream)
+        eff_mag = _magnet_identity(args.get('magnet') or (live_player.get('magnet') if live_player else None))
+        eff_idx = args.get('file_index') if args.get('file_index') is not None else (live_player.get('file_index') if live_player else None)
+        eff_name = str(args.get('file_name') or (live_player.get('file_name') if live_player else '') or '').strip()
+        if eff_mag:
+            return ('magnet', eff_mag, int(eff_idx) if eff_idx is not None else None, eff_name if eff_idx is None else '')
+        if eff_name:
+            return ('name', eff_name)
+        if args.get('session_id') is not None:
+            return ('session', str(args.get('session_id')))
+        return ('anon', id(args))
+
+    def _get_cached_probe(self, source_key: tuple[Any, ...], *, max_age: float = 300.0) -> dict[str, Any] | None:
+        with self._bg_jobs_lock:
+            entry = self._probe_cache.get(source_key)
+            if not entry:
+                return None
+            if (time.monotonic() - float(entry.get('stored_at') or 0.0)) > max_age:
+                self._probe_cache.pop(source_key, None)
+                return None
+            return dict(entry['data'])
+
+    def _store_cached_probe(self, source_key: tuple[Any, ...], probe_data: dict[str, Any]) -> None:
+        with self._bg_jobs_lock:
+            self._probe_cache[source_key] = {'stored_at': time.monotonic(), 'data': dict(probe_data)}
+
+    def _run_bounded_job(
+        self,
+        job_key: tuple[Any, ...],
+        worker: Callable[[Callable[[str], None]], Any],
+        *,
+        wait_seconds: float,
+        pending_status: str,
+        pending_probed_via: str,
+        retry_note: str,
+        cache_ttl: float = 0.0,
+    ) -> tuple[bool, Any]:
+        """Run work in a deduplicated background thread, returning early before MCP HTTP deadline."""
+        with self._bg_jobs_lock:
+            job = self._bg_jobs.get(job_key)
+            if job is not None and job['done'].is_set():
+                age = time.monotonic() - float(job.get('finished_at') or job['started_at'])
+                if job.get('error') is not None or cache_ttl <= 0.0 or age > cache_ttl:
+                    self._bg_jobs.pop(job_key, None)
+                    job = None
+            if job is None:
+                job = {
+                    'done': threading.Event(),
+                    'started_at': time.monotonic(),
+                    'finished_at': None,
+                    'stage': 'Conectando e analisando mídia…',
+                    'result': None,
+                    'error': None,
+                }
+                self._bg_jobs[job_key] = job
+
+                def _set_stage(msg: str) -> None:
+                    job['stage'] = str(msg)
+
+                def _runner() -> None:
+                    try:
+                        job['result'] = worker(_set_stage)
+                    except Exception as exc:
+                        job['error'] = exc
+                    finally:
+                        job['finished_at'] = time.monotonic()
+                        job['done'].set()
+
+                threading.Thread(target=_runner, daemon=True).start()
+
+        if wait_seconds > 0.0:
+            job['done'].wait(timeout=wait_seconds)
+
+        if job['done'].is_set():
+            if job.get('error') is not None:
+                with self._bg_jobs_lock:
+                    if self._bg_jobs.get(job_key) is job:
+                        self._bg_jobs.pop(job_key, None)
+                raise job['error']
+            res = job['result']
+            if cache_ttl <= 0.0:
+                with self._bg_jobs_lock:
+                    if self._bg_jobs.get(job_key) is job:
+                        self._bg_jobs.pop(job_key, None)
+            return True, res
+
+        return False, {
+            'ready': False,
+            'status': pending_status,
+            'probed_via': pending_probed_via,
+            'elapsed_seconds': round(max(0.0, time.monotonic() - float(job['started_at'])), 1),
+            'stage': str(job.get('stage') or 'Processando em background…'),
+            'retry_after_seconds': 15,
+            'note': retry_note,
+        }
 
     def _call_live(self, action: str, params: dict[str, Any] | None = None, *, timeout: float = 10.0) -> dict[str, Any] | None:
         if self._live_handler is not None:
@@ -516,259 +634,405 @@ class AnimeMcpServer:
     # ------------------------------------------------------------------
 
     def _tool_probe_episode_media(self, args: dict[str, Any]) -> dict[str, Any]:
+        wait_seconds = self._effective_wait_seconds(args.get('wait_seconds'), default=20.0)
         local_path, direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=False)
-        probed_via = 'ffprobe'
-        probe_data: dict[str, Any] | None = None
+        source_key = self._source_cache_key(args, live_player)
+        anime_id = args.get('anime_id')
+        ep_num = args.get('episode_number')
+
+        def _fetch_themes() -> dict[str, Any]:
+            if anime_id is None or ep_num is None:
+                return {}
+            try:
+                return lastfm.episode_themes_by_role(int(anime_id), int(ep_num))
+            except Exception:
+                return {}
+
+        def _build_probe_response(
+            probe_data: dict[str, Any],
+            *,
+            probed_via: str,
+            eff_src: str | Path | None,
+            lp: dict[str, Any] | None,
+            lp_path: Path | None,
+            d_url: str | None,
+        ) -> dict[str, Any]:
+            self._store_cached_probe(source_key, probe_data)
+            eff_magnet = args.get('magnet') or (lp.get('magnet') if lp else None)
+            recommended_sid = media_probe.pick_default_subtitle_sid(probe_data.get('subtitle_tracks'))
+            return {
+                'ready': True,
+                'source': str(eff_src or ''),
+                'probed_via': probed_via,
+                'live_session_reused': lp is not None,
+                'is_local': lp_path is not None,
+                'is_remote': media_probe.is_remote_source(eff_src) if eff_src is not None else False,
+                'is_torrent_stream': bool(lp_path is None and d_url is None and eff_magnet),
+                'recommended_subtitle_sid': recommended_sid,
+                'themes': _fetch_themes(),
+                'subtitle_workflow_hint': {
+                    'op_or_ed': 'Chame `extract_segment_for_ai(segment_role="op"|"ed", include_audio_base64=true)` e aplique com `apply_custom_subtitle(segment_role="op"|"ed", subtitle_sid=recommended_subtitle_sid)`.',
+                    'full_episode_dialogue': 'Chame `extract_subtitle_cues(subtitle_index=...)`, traduza mantendo os timestamps e aplique com `apply_custom_subtitle(segment_role="episode")`.',
+                },
+                **probe_data,
+            }
+
         ipc_result = self._probe_live_player_ipc(live_player)
         if ipc_result is not None:
             probe_data, mpv_path = ipc_result
-            probed_via = 'mpv_ipc'
-            if src is None:
-                src = self._usable_live_proxy_url(live_player) or mpv_path or (live_player or {}).get('stream_url') or args.get('magnet')
-        if probe_data is None:
-            if src is None:
-                local_path, direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=True)
-            if src is None:
+            eff_src = src or self._usable_live_proxy_url(live_player) or mpv_path or (live_player or {}).get('stream_url') or args.get('magnet')
+            return _build_probe_response(
+                probe_data,
+                probed_via='mpv_ipc',
+                eff_src=eff_src,
+                lp=live_player,
+                lp_path=local_path,
+                d_url=direct_url,
+            )
+
+        # If an active mpv session is still loading the stream, poll IPC briefly rather than
+        # launching a competing/blocking ffprobe call that blows the MCP client deadline.
+        if live_player is not None and live_player.get('process_alive', True) and str(live_player.get('phase') or '') == 'loading':
+            poll_limit = min(wait_seconds, 18.0)
+            deadline = time.monotonic() + poll_limit
+            while time.monotonic() < deadline:
+                time.sleep(0.5)
+                refreshed = self._find_matching_live_player(args)
+                if refreshed is not None:
+                    live_player = refreshed
+                ipc_retry = self._probe_live_player_ipc(live_player)
+                if ipc_retry is not None:
+                    probe_data, mpv_path = ipc_retry
+                    eff_src = src or self._usable_live_proxy_url(live_player) or mpv_path or (live_player or {}).get('stream_url') or args.get('magnet')
+                    return _build_probe_response(
+                        probe_data,
+                        probed_via='mpv_ipc',
+                        eff_src=eff_src,
+                        lp=live_player,
+                        lp_path=local_path,
+                        d_url=direct_url,
+                    )
+                if live_player and str(live_player.get('phase') or '') != 'loading':
+                    break
+            if live_player and str(live_player.get('phase') or '') == 'loading':
+                return {
+                    'ready': False,
+                    'status': 'loading',
+                    'probed_via': 'pending_mpv_ipc',
+                    'live_session_reused': True,
+                    'session_id': live_player.get('session_id'),
+                    'source': str(live_player.get('proxy_stream_url') or live_player.get('stream_url') or ''),
+                    'elapsed_seconds': live_player.get('elapsed_seconds'),
+                    'status_text': live_player.get('status_text'),
+                    'retry_after_seconds': 15,
+                    'note': 'O player mpv ainda está aguardando o buffer inicial do torrent/stream. Aguarde ~15s e chame `probe_episode_media` novamente (ou consulte `get_app_state`), ou baixe o episódio com `download_episode`.',
+                }
+
+        # Validate that at least one source or magnet was supplied when resolving synchronously/async
+        if src is None and not (args.get('magnet') or (live_player and live_player.get('magnet'))):
+            raise ValueError('Fonte de mídia indisponível. Informe file_path, stream_url, magnet ou session_id.')
+
+        def _probe_worker(set_stage: Callable[[str], None]) -> dict[str, Any]:
+            set_stage('Conectando ao stream/torrent…')
+            lp_path, d_url, resolved_src, matched_lp = self._resolve_episode_source(args, allow_torrent_stream=True)
+            if resolved_src is None:
                 raise ValueError('Fonte de mídia indisponível. Informe file_path, stream_url, magnet ou session_id.')
-            probe_data = media_probe.probe_media(src)
-        eff_magnet = args.get('magnet') or (live_player.get('magnet') if live_player else None)
-        recommended_sid = media_probe.pick_default_subtitle_sid(probe_data.get('subtitle_tracks'))
-        themes: dict[str, Any] = {}
-        anime_id = args.get('anime_id')
-        ep_num = args.get('episode_number')
-        if anime_id is not None and ep_num is not None:
-            try:
-                themes = lastfm.episode_themes_by_role(int(anime_id), int(ep_num))
-            except Exception:
-                themes = {}
-        return {
-            'source': str(src or ''),
-            'probed_via': probed_via,
-            'live_session_reused': live_player is not None,
-            'is_local': local_path is not None,
-            'is_remote': media_probe.is_remote_source(src) if src is not None else False,
-            'is_torrent_stream': bool(local_path is None and direct_url is None and eff_magnet),
-            'recommended_subtitle_sid': recommended_sid,
-            'themes': themes,
-            'subtitle_workflow_hint': {
-                'op_or_ed': 'Chame `extract_segment_for_ai(segment_role="op"|"ed", include_audio_base64=true)` e aplique com `apply_custom_subtitle(segment_role="op"|"ed", subtitle_sid=recommended_subtitle_sid)`.',
-                'full_episode_dialogue': 'Chame `extract_subtitle_cues(subtitle_index=...)`, traduza mantendo os timestamps e aplique com `apply_custom_subtitle(segment_role="episode")`.',
-            },
-            **probe_data,
-        }
+            set_stage('Lendo capítulos e faixas de legenda (ffprobe)…')
+            pdata = media_probe.probe_media(resolved_src)
+            return _build_probe_response(
+                pdata,
+                probed_via='ffprobe',
+                eff_src=resolved_src,
+                lp=matched_lp,
+                lp_path=lp_path,
+                d_url=d_url,
+            )
+
+        # Local files are fast; run remote/torrent probes with bounded background wait to prevent MCP deadline errors.
+        if local_path is not None and src is not None:
+            return _build_probe_response(
+                media_probe.probe_media(src),
+                probed_via='ffprobe',
+                eff_src=src,
+                lp=live_player,
+                lp_path=local_path,
+                d_url=direct_url,
+            )
+
+        done, payload = self._run_bounded_job(
+            ('probe', source_key),
+            _probe_worker,
+            wait_seconds=wait_seconds,
+            pending_status='probing',
+            pending_probed_via='background_job',
+            retry_note='A conexão/leitura do cabeçalho no torrent continua em background para evitar timeout do cliente MCP. Aguarde ~15s e chame `probe_episode_media` novamente com os mesmos parâmetros.',
+            cache_ttl=300.0,
+        )
+        return payload
 
     def _tool_extract_segment_for_ai(self, args: dict[str, Any]) -> dict[str, Any]:
         role = 'ed' if str(args.get('segment_role') or 'op').lower() == 'ed' else 'op'
         role_tag = 'ED' if role == 'ed' else 'OP'
-        local_path, direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=True)
-        if src is None:
+        wait_seconds = self._effective_wait_seconds(args.get('wait_seconds'), default=20.0)
+        local_path, direct_url, _src_fast, live_player = self._resolve_episode_source(args, allow_torrent_stream=False)
+        source_key = self._source_cache_key(args, live_player)
+
+        if _src_fast is None and not (args.get('magnet') or (live_player and (live_player.get('magnet') or live_player.get('proxy_stream_url')))):
             ipc_check = self._probe_live_player_ipc(live_player)
-            if ipc_check and ipc_check[1]:
-                src = ipc_check[1]
-        if src is None:
-            raise ValueError('Fonte de mídia indisponível. Informe file_path, stream_url, magnet ou session_id.')
+            if not (ipc_check and ipc_check[1]):
+                raise ValueError('Fonte de mídia indisponível. Informe file_path, stream_url, magnet ou session_id.')
 
-        need_probe = args.get('start') is None or args.get('end') is None or args.get('subtitle_index') is None
-        probe_data: dict[str, Any] = {}
-        if need_probe:
-            ipc_result = self._probe_live_player_ipc(live_player)
-            probe_data = ipc_result[0] if ipc_result is not None else media_probe.probe_media(src)
-        win = _pick_segment_window(probe_data, role, args.get('start'), args.get('end'))
-        if win is None:
-            raise ValueError(f'Não foi possível detectar o intervalo de {role_tag}. Passe start e end em segundos.')
-        start_s, end_s = win
+        def _extract_worker(set_stage: Callable[[str], None]) -> dict[str, Any]:
+            set_stage('Abrindo stream/fonte do episódio…')
+            lp_path, d_url, src, lp = self._resolve_episode_source(args, allow_torrent_stream=True)
+            if src is None:
+                ipc_check = self._probe_live_player_ipc(lp)
+                if ipc_check and ipc_check[1]:
+                    src = ipc_check[1]
+            if src is None:
+                raise ValueError('Fonte de mídia indisponível. Informe file_path, stream_url, magnet ou session_id.')
 
-        anime_title = str(args.get('anime_title') or '').strip()
-        if not anime_title and args.get('anime_id') is not None:
-            media = _resolve_anime_media(anime_id=args.get('anime_id'))
-            if media:
-                anime_title = anilist.display_title(media)
-        if not anime_title:
-            anime_title = 'Anime'
+            need_probe = args.get('start') is None or args.get('end') is None or args.get('subtitle_index') is None
+            probe_data: dict[str, Any] = {}
+            if need_probe:
+                ipc_result = self._probe_live_player_ipc(lp)
+                if ipc_result is not None:
+                    probe_data = ipc_result[0]
+                else:
+                    cached = self._get_cached_probe(source_key)
+                    if cached is not None:
+                        probe_data = cached
+                    else:
+                        set_stage('Inspecionando capítulos e legendas…')
+                        probe_data = media_probe.probe_media(src)
+                        self._store_cached_probe(source_key, probe_data)
+            win = _pick_segment_window(probe_data, role, args.get('start'), args.get('end'))
+            if win is None:
+                raise ValueError(f'Não foi possível detectar o intervalo de {role_tag}. Passe start e end em segundos.')
+            start_s, end_s = win
 
-        display_name = str(args.get('file_name') or (local_path.name if local_path else Path(str(src)).name) or 'Episode')
-        extract_audio = bool(args.get('extract_audio', True))
-        identify_song = bool(args.get('identify_song', True))
-        include_b64 = bool(args.get('include_audio_base64', False))
+            anime_title = str(args.get('anime_title') or '').strip()
+            if not anime_title and args.get('anime_id') is not None:
+                media = _resolve_anime_media(anime_id=args.get('anime_id'))
+                if media:
+                    anime_title = anilist.display_title(media)
+            if not anime_title:
+                anime_title = 'Anime'
 
-        audio_path: Path | None = None
-        if extract_audio:
-            folder = settings.downloads_directory() / downloader.sanitize_folder_name(anime_title)
-            ep_stem = downloader.sanitize_filename(Path(display_name).stem)
-            s_tag = media_probe.format_editable_timestamp(start_s).replace(':', 'm').replace('.', '_')
-            e_tag = media_probe.format_editable_timestamp(end_s).replace(':', 'm').replace('.', '_')
-            dest_wav = folder / f'{ep_stem} - {role_tag} [{s_tag}-{e_tag}].wav'
-            audio_path = media_probe.extract_audio_segment(src, start_s, end_s, dest_wav)
+            display_name = str(args.get('file_name') or (lp_path.name if lp_path else Path(str(src)).name) or 'Episode')
+            extract_audio = bool(args.get('extract_audio', True))
+            identify_song = bool(args.get('identify_song', True))
+            include_b64 = bool(args.get('include_audio_base64', False))
 
-        songrec_info: dict[str, str] | None = None
-        if identify_song and audio_path is not None and media_probe.find_songrec():
-            songrec_info = media_probe.identify_song_with_songrec(audio_path)
+            audio_path: Path | None = None
+            if extract_audio:
+                set_stage(f'Extraindo áudio de {role_tag}…')
+                folder = settings.downloads_directory() / downloader.sanitize_folder_name(anime_title)
+                ep_stem = downloader.sanitize_filename(Path(display_name).stem)
+                s_tag = media_probe.format_editable_timestamp(start_s).replace(':', 'm').replace('.', '_')
+                e_tag = media_probe.format_editable_timestamp(end_s).replace(':', 'm').replace('.', '_')
+                dest_wav = folder / f'{ep_stem} - {role_tag} [{s_tag}-{e_tag}].wav'
+                audio_path = media_probe.extract_audio_segment(src, start_s, end_s, dest_wav)
 
-        theme_summary = ''
-        role_theme: dict[str, Any] = {}
-        if args.get('anime_id') is not None and args.get('episode_number') is not None:
-            try:
-                by_role = lastfm.episode_themes_by_role(int(args['anime_id']), int(args['episode_number']))
-                role_theme = by_role.get(role) or {}
-                if role_theme.get('track'):
-                    art = str(role_theme.get('artist') or '').strip()
-                    theme_summary = f"{role_theme['track']} ({art})" if art else str(role_theme['track'])
-            except Exception:
-                role_theme = {}
-                theme_summary = ''
+            songrec_info: dict[str, str] | None = None
+            if identify_song and audio_path is not None and media_probe.find_songrec():
+                set_stage('Identificando música (SongRec)…')
+                songrec_info = media_probe.identify_song_with_songrec(audio_path)
 
-        tracks = probe_data.get('subtitle_tracks') or []
-        sub_idx = args.get('subtitle_index')
-        report = media_probe.build_segment_timing_report(
-            src,
-            start_s,
-            end_s,
-            segment_role=role,
-            audio_path=audio_path,
-            subtitle_tracks=tracks,
-            selected_sub_index=int(sub_idx) if sub_idx is not None else None,
-            strict_track=sub_idx is not None,
-        )
-        lyrics_info: dict[str, Any] | None = None
-        if not report.get('relative_cues') and (songrec_info or role_theme):
-            try:
-                lyrics_info = lyrics.lookup_segment_lyrics(
-                    songrec=songrec_info,
-                    animethemes=role_theme,
-                    anime_title=anime_title,
-                    duration_seconds=float(report.get('duration') or (end_s - start_s)),
-                )
-            except Exception:
-                lyrics_info = None
+            theme_summary = ''
+            role_theme: dict[str, Any] = {}
+            if args.get('anime_id') is not None and args.get('episode_number') is not None:
+                try:
+                    by_role = lastfm.episode_themes_by_role(int(args['anime_id']), int(args['episode_number']))
+                    role_theme = by_role.get(role) or {}
+                    if role_theme.get('track'):
+                        art = str(role_theme.get('artist') or '').strip()
+                        theme_summary = f"{role_theme['track']} ({art})" if art else str(role_theme['track'])
+                except Exception:
+                    role_theme = {}
+                    theme_summary = ''
 
-        whisper_cues: list[dict[str, Any]] | None = None
-        if not report.get('relative_cues') and audio_path is not None and audio_path.is_file():
-            try:
-                whisper_cues = lyrics.transcribe_audio_optional(audio_path)
-            except Exception:
-                whisper_cues = None
+            tracks = probe_data.get('subtitle_tracks') or []
+            sub_idx = args.get('subtitle_index')
+            set_stage('Extraindo legendas/timings do segmento…')
+            report = media_probe.build_segment_timing_report(
+                src,
+                start_s,
+                end_s,
+                segment_role=role,
+                audio_path=audio_path,
+                subtitle_tracks=tracks,
+                selected_sub_index=int(sub_idx) if sub_idx is not None else None,
+                strict_track=sub_idx is not None,
+            )
+            lyrics_info: dict[str, Any] | None = None
+            if not report.get('relative_cues') and (songrec_info or role_theme):
+                try:
+                    lyrics_info = lyrics.lookup_segment_lyrics(
+                        songrec=songrec_info,
+                        animethemes=role_theme,
+                        anime_title=anime_title,
+                        duration_seconds=float(report.get('duration') or (end_s - start_s)),
+                    )
+                except Exception:
+                    lyrics_info = None
 
-        song_label = (songrec_info or {}).get('label') or ''
-        ai_prompt = media_probe.build_ai_translation_prompt(
-            anime_title=anime_title,
-            segment_role=role,
-            theme_summary=theme_summary or None,
-            songrec_song=song_label or None,
-            srt_text=report.get('srt_text') or '',
-            audio_filename=audio_path.name if audio_path else None,
-            segment_start=start_s,
-            segment_end=end_s,
-            lyrics_info=lyrics_info,
-        )
+            whisper_cues: list[dict[str, Any]] | None = None
+            if not report.get('relative_cues') and audio_path is not None and audio_path.is_file():
+                try:
+                    whisper_cues = lyrics.transcribe_audio_optional(audio_path)
+                except Exception:
+                    whisper_cues = None
 
-        audio_b64: str | None = None
-        audio_mime: str | None = None
-        audio_transport_bytes: int | None = None
-        audio_transport_format: str | None = None
-        audio_b64_omitted_reason: str | None = None
-        if audio_path is not None and audio_path.is_file():
-            self._last_audio_path = audio_path
-        if include_b64 and audio_path is not None and audio_path.is_file():
-            try:
-                raw_bytes, audio_mime, audio_transport_format = media_probe.encode_audio_for_mcp(
-                    audio_path,
-                    max_bytes=MAX_AUDIO_BASE64_BYTES,
-                    preferred_format=str(args.get('audio_format') or 'auto'),
-                )
-                audio_transport_bytes = len(raw_bytes)
-                audio_b64 = base64.b64encode(raw_bytes).decode('ascii')
-            except Exception as exc:
-                audio_b64_omitted_reason = str(exc)
+            song_label = (songrec_info or {}).get('label') or ''
+            ai_prompt = media_probe.build_ai_translation_prompt(
+                anime_title=anime_title,
+                segment_role=role,
+                theme_summary=theme_summary or None,
+                songrec_song=song_label or None,
+                srt_text=report.get('srt_text') or '',
+                audio_filename=audio_path.name if audio_path else None,
+                segment_start=start_s,
+                segment_end=end_s,
+                lyrics_info=lyrics_info,
+            )
 
-        copy_clip_arg = args.get('copy_to_clipboard')
-        should_copy_clipboard = bool(include_b64) if copy_clip_arg is None else bool(copy_clip_arg)
-        audio_copied_to_clipboard = False
-        clipboard_method: str | None = None
-        clipboard_error: str | None = None
-        if should_copy_clipboard and audio_path is not None and audio_path.is_file():
-            try:
-                clip_res = app_control.copy_file_to_clipboard(audio_path, live_caller=self._call_live)
-                audio_copied_to_clipboard = bool(clip_res.get('copied'))
-                clipboard_method = clip_res.get('method')
-            except Exception as exc:
-                clipboard_error = str(exc)
+            audio_b64: str | None = None
+            audio_mime: str | None = None
+            audio_transport_bytes: int | None = None
+            audio_transport_format: str | None = None
+            audio_b64_omitted_reason: str | None = None
+            if audio_path is not None and audio_path.is_file():
+                self._last_audio_path = audio_path
+            if include_b64 and audio_path is not None and audio_path.is_file():
+                try:
+                    raw_bytes, audio_mime, audio_transport_format = media_probe.encode_audio_for_mcp(
+                        audio_path,
+                        max_bytes=MAX_AUDIO_BASE64_BYTES,
+                        preferred_format=str(args.get('audio_format') or 'auto'),
+                    )
+                    audio_transport_bytes = len(raw_bytes)
+                    audio_b64 = base64.b64encode(raw_bytes).decode('ascii')
+                except Exception as exc:
+                    audio_b64_omitted_reason = str(exc)
 
-        recommended_sid = media_probe.pick_default_subtitle_sid(tracks)
-        has_existing_cues = bool(report.get('relative_cues'))
-        has_synced_lrc = bool((lyrics_info or {}).get('synced_cues_in_window'))
-        has_plain_lyrics = bool((lyrics_info or {}).get('plain_lyrics'))
-        if has_existing_cues:
-            guide_mode = 'translate_existing_cues'
-        elif whisper_cues:
-            guide_mode = 'translate_whisper_transcript'
-        elif has_synced_lrc or has_plain_lyrics:
-            guide_mode = 'sync_with_audio_and_lyrics_reference'
-        else:
-            guide_mode = 'transcribe_audio'
+            copy_clip_arg = args.get('copy_to_clipboard')
+            should_copy_clipboard = bool(include_b64) if copy_clip_arg is None else bool(copy_clip_arg)
+            audio_copied_to_clipboard = False
+            clipboard_method: str | None = None
+            clipboard_error: str | None = None
+            if should_copy_clipboard and audio_path is not None and audio_path.is_file():
+                try:
+                    clip_res = app_control.copy_file_to_clipboard(audio_path, live_caller=self._call_live)
+                    audio_copied_to_clipboard = bool(clip_res.get('copied'))
+                    clipboard_method = clip_res.get('method')
+                except Exception as exc:
+                    clipboard_error = str(exc)
 
-        subtitling_guide = {
-            'mode': guide_mode,
-            'timing_base': 'relative_to_00:00:00,000',
-            'max_end_srt': report.get('duration') and media_probe.format_srt_timestamp(float(report['duration'])),
-            'op_ed_bilingual_rule': (
-                'Para cada verso, crie 2 entradas .srt com o mesmo timestamp: '
-                '1) `{\\an8}<letra original/romaji>` no topo e 2) `<tradução PT-BR>` embaixo.'
-            ),
-            'srt_example': (
-                '1\n00:00:04,000 --> 00:00:08,500\n{\\an8}Letra original / romaji\n\n'
-                '2\n00:00:04,000 --> 00:00:08,500\nTradução natural em Português (Brasil)'
-            ),
-            'audio_client_fallback': (
-                'O .wav já foi copiado para a área de transferência do usuário (Ctrl+V)! '
-                'Se o seu cliente MCP descartou o AudioContent e você não recebeu o áudio para ouvir, '
-                'peça ao usuário para pressionar Ctrl+V aqui no chat antes de sincronizar o .srt.'
-                if audio_copied_to_clipboard
-                else 'Se precisar que o usuário envie o .wav no chat (quando AudioContent é descartado e não há legenda embutida), '
-                'chame `copy_audio_to_clipboard` para copiar o arquivo ao clipboard dele e peça Ctrl+V.'
-            ),
-            'next_step': {
-                'tool': 'apply_custom_subtitle',
-                'segment_role': role,
+            recommended_sid = media_probe.pick_default_subtitle_sid(tracks)
+            has_existing_cues = bool(report.get('relative_cues'))
+            has_synced_lrc = bool((lyrics_info or {}).get('synced_cues_in_window'))
+            has_plain_lyrics = bool((lyrics_info or {}).get('plain_lyrics'))
+            if has_existing_cues:
+                guide_mode = 'translate_existing_cues'
+            elif whisper_cues:
+                guide_mode = 'translate_whisper_transcript'
+            elif has_synced_lrc or has_plain_lyrics:
+                guide_mode = 'sync_with_audio_and_lyrics_reference'
+            else:
+                guide_mode = 'transcribe_audio'
+
+            subtitling_guide = {
+                'mode': guide_mode,
+                'timing_base': 'relative_to_00:00:00,000',
+                'max_end_srt': report.get('duration') and media_probe.format_srt_timestamp(float(report['duration'])),
+                'op_ed_bilingual_rule': (
+                    'Para cada verso, crie 2 entradas .srt com o mesmo timestamp: '
+                    '1) `{\\an8}<letra original/romaji>` no topo e 2) `<tradução PT-BR>` embaixo.'
+                ),
+                'srt_example': (
+                    '1\n00:00:04,000 --> 00:00:08,500\n{\\an8}Letra original / romaji\n\n'
+                    '2\n00:00:04,000 --> 00:00:08,500\nTradução natural em Português (Brasil)'
+                ),
+                'audio_client_fallback': (
+                    'O .wav já foi copiado para a área de transferência do usuário (Ctrl+V)! '
+                    'Se o seu cliente MCP descartou o AudioContent e você não recebeu o áudio para ouvir, '
+                    'peça ao usuário para pressionar Ctrl+V aqui no chat antes de sincronizar o .srt.'
+                    if audio_copied_to_clipboard
+                    else 'Se precisar que o usuário envie o .wav no chat (quando AudioContent é descartado e não há legenda embutida), '
+                    'chame `copy_audio_to_clipboard` para copiar o arquivo ao clipboard dele e peça Ctrl+V.'
+                ),
+                'next_step': {
+                    'tool': 'apply_custom_subtitle',
+                    'segment_role': role,
+                    'recommended_subtitle_sid': recommended_sid,
+                    'note': 'Mantenha segment_role="op"|"ed" e auto_shift=true para preservar diálogos do episódio e mesclar OP+ED.',
+                },
+            }
+
+            payload: dict[str, Any] = {
+                'ready': True,
+                'role': role,
+                'segment_start': start_s,
+                'segment_end': end_s,
+                'duration': report.get('duration'),
+                'start_srt': report.get('start_srt'),
+                'end_srt': report.get('end_srt'),
                 'recommended_subtitle_sid': recommended_sid,
-                'note': 'Mantenha segment_role="op"|"ed" e auto_shift=true para preservar diálogos do episódio e mesclar OP+ED.',
-            },
-        }
+                'existing_sub_track': report.get('existing_sub_track'),
+                'relative_cues': report.get('relative_cues'),
+                'audio_segments': report.get('audio_segments'),
+                'srt_template': report.get('srt_text'),
+                'audio_path': str(audio_path) if audio_path else None,
+                'audio_included': bool(audio_b64),
+                'audio_mime_type': audio_mime,
+                'audio_transport_bytes': audio_transport_bytes,
+                'audio_transport_format': audio_transport_format,
+                'audio_copied_to_clipboard': audio_copied_to_clipboard,
+                'clipboard_method': clipboard_method,
+                'songrec': songrec_info,
+                'animethemes_summary': theme_summary or None,
+                'lyrics': lyrics_info,
+                'whisper_cues': whisper_cues,
+                'subtitling_guide': subtitling_guide,
+                'ai_prompt': ai_prompt,
+            }
+            if clipboard_error:
+                payload['clipboard_error'] = clipboard_error
+            if audio_b64_omitted_reason:
+                payload['audio_base64_note'] = audio_b64_omitted_reason
 
-        payload: dict[str, Any] = {
-            'role': role,
-            'segment_start': start_s,
-            'segment_end': end_s,
-            'duration': report.get('duration'),
-            'start_srt': report.get('start_srt'),
-            'end_srt': report.get('end_srt'),
-            'recommended_subtitle_sid': recommended_sid,
-            'existing_sub_track': report.get('existing_sub_track'),
-            'relative_cues': report.get('relative_cues'),
-            'audio_segments': report.get('audio_segments'),
-            'srt_template': report.get('srt_text'),
-            'audio_path': str(audio_path) if audio_path else None,
-            'audio_included': bool(audio_b64),
-            'audio_mime_type': audio_mime,
-            'audio_transport_bytes': audio_transport_bytes,
-            'audio_transport_format': audio_transport_format,
-            'audio_copied_to_clipboard': audio_copied_to_clipboard,
-            'clipboard_method': clipboard_method,
-            'songrec': songrec_info,
-            'animethemes_summary': theme_summary or None,
-            'lyrics': lyrics_info,
-            'whisper_cues': whisper_cues,
-            'subtitling_guide': subtitling_guide,
-            'ai_prompt': ai_prompt,
-        }
-        if clipboard_error:
-            payload['clipboard_error'] = clipboard_error
-        if audio_b64_omitted_reason:
-            payload['audio_base64_note'] = audio_b64_omitted_reason
+            result: dict[str, Any] = {'data': payload}
+            if audio_b64 and audio_mime:
+                result['_mcp_audio'] = {'data': audio_b64, 'mimeType': audio_mime}
+            return result
 
-        result: dict[str, Any] = {'data': payload}
-        if audio_b64 and audio_mime:
-            result['_mcp_audio'] = {'data': audio_b64, 'mimeType': audio_mime}
-        return result
+        if local_path is not None and _src_fast is not None:
+            return _extract_worker(lambda _s: None)
+
+        job_key = (
+            'extract_segment',
+            source_key,
+            role,
+            args.get('start'),
+            args.get('end'),
+            args.get('subtitle_index'),
+            bool(args.get('extract_audio', True)),
+            bool(args.get('identify_song', True)),
+            bool(args.get('include_audio_base64', False)),
+            str(args.get('audio_format') or 'auto'),
+            args.get('copy_to_clipboard'),
+        )
+        done, res = self._run_bounded_job(
+            job_key,
+            _extract_worker,
+            wait_seconds=wait_seconds,
+            pending_status='extracting',
+            pending_probed_via='background_job',
+            retry_note='A extração de áudio/legendas continua rodando em background para evitar timeout do cliente MCP. Aguarde ~15s e chame `extract_segment_for_ai` novamente.',
+            cache_ttl=0.0,
+        )
+        return res if done else {'data': res}
 
     def _tool_copy_audio_to_clipboard(self, args: dict[str, Any]) -> dict[str, Any]:
         raw_path = str(args.get('file_path') or '').strip()
@@ -797,23 +1061,51 @@ class AnimeMcpServer:
         return {'found': res is not None, 'lyrics': res}
 
     def _tool_extract_subtitle_cues(self, args: dict[str, Any]) -> dict[str, Any]:
-        _local_path, _direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=True)
-        if src is None:
-            ipc_check = self._probe_live_player_ipc(live_player)
-            if ipc_check and ipc_check[1]:
-                src = ipc_check[1]
-        if src is None:
-            raise ValueError('Fonte de mídia indisponível.')
+        wait_seconds = self._effective_wait_seconds(args.get('wait_seconds'), default=20.0)
+        local_path, _direct_url, _src_fast, live_player = self._resolve_episode_source(args, allow_torrent_stream=False)
+        source_key = self._source_cache_key(args, live_player)
         sub_idx = int(args.get('subtitle_index') or 0)
         start = float(args['start']) if args.get('start') is not None else None
         end = float(args['end']) if args.get('end') is not None else None
-        cues = media_probe.extract_subtitle_cues(src, subtitle_index=sub_idx, start=start, end=end)
-        return {
-            'subtitle_index': sub_idx,
-            'count': len(cues),
-            'cues': cues,
-            'srt_text': media_probe.cues_to_srt(cues),
-        }
+
+        if _src_fast is None and not (args.get('magnet') or (live_player and (live_player.get('magnet') or live_player.get('proxy_stream_url')))):
+            ipc_check = self._probe_live_player_ipc(live_player)
+            if not (ipc_check and ipc_check[1]):
+                raise ValueError('Fonte de mídia indisponível.')
+
+        def _cues_worker(set_stage: Callable[[str], None]) -> dict[str, Any]:
+            set_stage('Abrindo stream/fonte do episódio…')
+            _lp, _du, src, lp = self._resolve_episode_source(args, allow_torrent_stream=True)
+            if src is None:
+                ipc_check = self._probe_live_player_ipc(lp)
+                if ipc_check and ipc_check[1]:
+                    src = ipc_check[1]
+            if src is None:
+                raise ValueError('Fonte de mídia indisponível.')
+            set_stage(f'Extraindo falas da legenda #{sub_idx}…')
+            cues = media_probe.extract_subtitle_cues(src, subtitle_index=sub_idx, start=start, end=end)
+            return {
+                'ready': True,
+                'subtitle_index': sub_idx,
+                'count': len(cues),
+                'cues': cues,
+                'srt_text': media_probe.cues_to_srt(cues),
+            }
+
+        if local_path is not None and _src_fast is not None:
+            return _cues_worker(lambda _s: None)
+
+        job_key = ('extract_cues', source_key, sub_idx, start, end)
+        _done, res = self._run_bounded_job(
+            job_key,
+            _cues_worker,
+            wait_seconds=wait_seconds,
+            pending_status='extracting',
+            pending_probed_via='background_job',
+            retry_note='A extração da legenda continua em background para evitar timeout do cliente MCP. Aguarde ~15s e chame `extract_subtitle_cues` novamente.',
+            cache_ttl=0.0,
+        )
+        return res
 
     def _tool_apply_custom_subtitle(self, args: dict[str, Any]) -> dict[str, Any]:
         raw_text = media_probe.sanitize_ai_srt_response(str(args.get('srt_text') or '')).strip()
@@ -859,18 +1151,24 @@ class AnimeMcpServer:
         # Auto-resolve OP/ED chapter window and default embedded sid when available
         if role in {'op', 'ed'} and ((args.get('auto_shift', True) and start is None) or subtitle_sid is None):
             local_path, _direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=False)
+            source_key = self._source_cache_key(args, live_player)
             probe_data: dict[str, Any] = {}
             ipc_result = self._probe_live_player_ipc(live_player)
             if ipc_result is not None:
                 probe_data = ipc_result[0]
             else:
-                if src is None:
-                    local_path, _direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=True)
-                if src is not None and (local_path is not None or start is None or subtitle_sid is None):
-                    try:
-                        probe_data = media_probe.probe_media(src)
-                    except Exception:
-                        probe_data = {}
+                cached = self._get_cached_probe(source_key)
+                if cached is not None:
+                    probe_data = cached
+                else:
+                    if src is None:
+                        local_path, _direct_url, src, live_player = self._resolve_episode_source(args, allow_torrent_stream=True)
+                    if src is not None and (local_path is not None or start is None or subtitle_sid is None):
+                        try:
+                            probe_data = media_probe.probe_media(src)
+                            self._store_cached_probe(source_key, probe_data)
+                        except Exception:
+                            probe_data = {}
             if probe_data:
                 if start is None and end is None:
                     win = _pick_segment_window(probe_data, role, None, None)
@@ -1324,6 +1622,7 @@ class AnimeMcpServer:
                         'file_name': {'type': 'string'},
                         'anime_id': {'type': 'integer'},
                         'episode_number': {'type': 'integer'},
+                        'wait_seconds': {'type': 'number', 'minimum': 0, 'maximum': 25, 'default': 20, 'description': 'Limite de espera síncrona antes de retornar ready=false mantendo o job em background (evita DEADLINE_EXCEEDED).'},
                     },
                 },
             },
@@ -1351,6 +1650,7 @@ class AnimeMcpServer:
                         'anime_id': {'type': 'integer'},
                         'episode_number': {'type': 'integer'},
                         'anime_title': {'type': 'string'},
+                        'wait_seconds': {'type': 'number', 'minimum': 0, 'maximum': 25, 'default': 20},
                     },
                 },
             },
@@ -1369,6 +1669,7 @@ class AnimeMcpServer:
                         'subtitle_index': {'type': 'integer', 'default': 0},
                         'start': {'type': 'number'},
                         'end': {'type': 'number'},
+                        'wait_seconds': {'type': 'number', 'minimum': 0, 'maximum': 25, 'default': 20},
                     },
                 },
             },

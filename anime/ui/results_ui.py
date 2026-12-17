@@ -1447,6 +1447,8 @@ class ResultsUI:
         webtorrent = None
         node = None
         if not direct_target:
+            if item.get('magnet'):
+                torrent.release_torrent_stream(item['magnet'], file_index)
             streamer = torrent.find_streamer_executable()
             if not streamer:
                 webtorrent = shutil.which('webtorrent')

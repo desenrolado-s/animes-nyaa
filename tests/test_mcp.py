@@ -786,6 +786,95 @@ class McpServerTests(unittest.TestCase):
             mock_cues.assert_called_once_with(proxy_url, subtitle_index=0, start=2780.0, end=2990.0)
             mock_acq.assert_not_called()
 
+    def test_slow_torrent_probe_and_loading_mpv_avoid_deadline_exceeded(self):
+        import threading
+        import time
+
+        # 1) Live loading mpv without metadata returns pending_mpv_ipc instead of blocking on ffprobe
+        def _loading_live(action: str, _params: dict):
+            if action == 'get_state':
+                return {
+                    'players': [{
+                        'session_id': 1,
+                        'is_current': True,
+                        'process_alive': True,
+                        'ipc_ready': True,
+                        'ipc_socket': '/tmp/loading-ep22.sock',
+                        'phase': 'loading',
+                        'status_text': 'Buffer do torrent: 2 peer(s) · 180 KiB/s · 2.4 MiB baixados…',
+                        'elapsed_seconds': 24.5,
+                        'magnet': 'magnet:?xt=urn:btih:str22ep',
+                        'file_index': 21,
+                        'proxy_stream_url': 'http://127.0.0.1:40525/stream',
+                    }],
+                }
+            return {}
+
+        srv_loading = AnimeMcpServer(live_handler=_loading_live)
+        with (
+            patch('anime.services.app_control.probe_mpv_ipc', return_value={'duration': 0.0, 'subtitle_tracks': [], 'chapters': []}),
+            patch('anime.services.media_probe.probe_media') as mock_ffprobe,
+        ):
+            res_loading = json.loads(srv_loading.handle_message({
+                'jsonrpc': '2.0',
+                'id': 91,
+                'method': 'tools/call',
+                'params': {'name': 'probe_episode_media', 'arguments': {'session_id': 1, 'wait_seconds': 0.05}},
+            })['result']['content'][0]['text'])
+        self.assertFalse(res_loading['ready'])
+        self.assertEqual(res_loading['status'], 'loading')
+        self.assertEqual(res_loading['probed_via'], 'pending_mpv_ipc')
+        self.assertIn('2 peer(s)', res_loading['status_text'])
+        mock_ffprobe.assert_not_called()
+
+        # 2) Cold torrent probe exceeding wait_seconds continues in background and serves cached result on retry
+        release_worker = threading.Event()
+        magnet = 'magnet:?xt=urn:btih:1122334455667788990011223344556677889900'
+        fake_probe = {
+            'duration': 1420.0,
+            'subtitle_tracks': [
+                {'stream_index': 2, 'subtitle_index': 0, 'sid': 1, 'language': 'por', 'title': 'PT-BR', 'codec': 'ass', 'is_default': True, 'is_forced': False, 'is_text': True},
+            ],
+            'chapters': [
+                {'index': 0, 'title': 'Ending', 'start': 1320.0, 'end': 1410.0, 'duration': 90.0, 'role': 'ed'},
+            ],
+            'op_chapter': None,
+            'ed_chapter': {'index': 0, 'title': 'Ending', 'start': 1320.0, 'end': 1410.0, 'duration': 90.0, 'role': 'ed'},
+        }
+
+        def _slow_probe(_url):
+            release_worker.wait(timeout=3)
+            return fake_probe
+
+        srv_cold = AnimeMcpServer()
+        with (
+            patch('anime.services.torrent.acquire_torrent_stream_url', return_value='http://127.0.0.1:46001/stream') as mock_acq,
+            patch('anime.services.media_probe.probe_media', side_effect=_slow_probe),
+            patch('anime.services.lastfm.episode_themes_by_role', return_value={}),
+        ):
+            first = json.loads(srv_cold.handle_message({
+                'jsonrpc': '2.0',
+                'id': 92,
+                'method': 'tools/call',
+                'params': {'name': 'probe_episode_media', 'arguments': {'magnet': magnet, 'file_index': 21, 'wait_seconds': 0.05}},
+            })['result']['content'][0]['text'])
+            self.assertFalse(first['ready'])
+            self.assertEqual(first['status'], 'probing')
+            self.assertEqual(first['probed_via'], 'background_job')
+
+            release_worker.set()
+            time.sleep(0.05)
+
+            second = json.loads(srv_cold.handle_message({
+                'jsonrpc': '2.0',
+                'id': 93,
+                'method': 'tools/call',
+                'params': {'name': 'probe_episode_media', 'arguments': {'magnet': magnet, 'file_index': 21, 'wait_seconds': 2.0}},
+            })['result']['content'][0]['text'])
+            self.assertTrue(second['ready'])
+            self.assertEqual(second['ed_chapter']['start'], 1320.0)
+            mock_acq.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()

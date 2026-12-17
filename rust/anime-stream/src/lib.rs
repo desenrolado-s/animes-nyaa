@@ -7,6 +7,7 @@ use std::io::{Read, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
@@ -174,7 +175,8 @@ async fn start_torrent_http_server(
     session: &Arc<Session>,
     magnet: &str,
     file_index: Option<usize>,
-) -> Result<StreamServer> {
+    prefetch_tail: bool,
+) -> Result<(StreamServer, Arc<librqbit::ManagedTorrent>)> {
     let explicit_only_files = file_index.map(|idx| vec![idx]);
     let response = session
         .add_torrent(
@@ -241,8 +243,8 @@ async fn start_torrent_http_server(
     })
     .await?;
 
-    spawn_head_tail_prefetch(&server, Arc::clone(&handle), selected_index, file_len);
-    Ok(server)
+    spawn_head_tail_prefetch(&server, Arc::clone(&handle), selected_index, file_len, prefetch_tail);
+    Ok((server, handle))
 }
 
 fn spawn_head_tail_prefetch(
@@ -250,13 +252,17 @@ fn spawn_head_tail_prefetch(
     handle: Arc<librqbit::ManagedTorrent>,
     file_index: usize,
     file_len: u64,
+    prefetch_tail: bool,
 ) {
-    const PREFETCH_BYTES: u64 = 2 * 1024 * 1024;
+    const HEAD_PREFETCH_BYTES: u64 = 2 * 1024 * 1024;
+    const LIGHT_HEAD_BYTES: u64 = 256 * 1024;
+    const TAIL_PREFETCH_BYTES: u64 = 2 * 1024 * 1024;
     if file_len == 0 {
         return;
     }
 
-    let head_len = file_len.min(PREFETCH_BYTES);
+    let head_cap = if prefetch_tail { HEAD_PREFETCH_BYTES } else { LIGHT_HEAD_BYTES };
+    let head_len = file_len.min(head_cap);
     let head_handle = Arc::clone(&handle);
     let head_task = tokio::spawn(async move {
         if let Ok(stream) = head_handle.stream(file_index) {
@@ -267,8 +273,8 @@ fn spawn_head_tail_prefetch(
     });
     server.attach_task(head_task.abort_handle());
 
-    if file_len > PREFETCH_BYTES {
-        let tail_start = file_len.saturating_sub(PREFETCH_BYTES);
+    if prefetch_tail && file_len > TAIL_PREFETCH_BYTES {
+        let tail_start = file_len.saturating_sub(TAIL_PREFETCH_BYTES);
         let tail_handle = Arc::clone(&handle);
         let tail_task = tokio::spawn(async move {
             if let Ok(mut stream) = tail_handle.stream(file_index)
@@ -297,7 +303,7 @@ async fn run_serve(args: ServeArgs) -> Result<i32> {
         .context("failed to initialize BitTorrent session")?;
 
     let outcome = async {
-        let server = start_torrent_http_server(&session, &args.magnet, args.file_index).await?;
+        let (server, _handle) = start_torrent_http_server(&session, &args.magnet, args.file_index, true).await?;
         let stream_url = server.stream_url();
         {
             let mut stdout = std::io::stdout().lock();
@@ -340,7 +346,7 @@ async fn stream_with_session(
     args: &StreamArgs,
     ipc_socket: &Path,
 ) -> Result<i32> {
-    let server = start_torrent_http_server(&session, &args.magnet, args.file_index).await?;
+    let (server, handle) = start_torrent_http_server(&session, &args.magnet, args.file_index, false).await?;
     let stream_url = server.stream_url();
     {
         let mut stdout = std::io::stdout().lock();
@@ -353,6 +359,7 @@ async fn stream_with_session(
     let mut mpv_cmd = TokioCommand::new(&args.mpv_path);
     mpv_cmd
         .arg("--really-quiet")
+        .arg("--no-ytdl")
         .arg("--loop=no")
         .arg("--ontop")
         .arg(format!("--input-ipc-server={}", ipc_socket.display()));
@@ -404,9 +411,49 @@ async fn stream_with_session(
         .spawn()
         .with_context(|| format!("failed to launch mpv at {}", args.mpv_path.display()))?;
 
+    let playback_started = Arc::new(AtomicBool::new(false));
+    let started_for_ipc = Arc::clone(&playback_started);
     let ipc_path_owned = ipc_socket.to_path_buf();
     let ipc_task = tokio::spawn(async move {
-        watch_playback(&ipc_path_owned, emit_playing, emit_progress, emit_eof).await;
+        watch_playback(
+            &ipc_path_owned,
+            move || {
+                started_for_ipc.store(true, Ordering::Relaxed);
+                emit_playing();
+            },
+            emit_progress,
+            emit_eof,
+        )
+        .await;
+    });
+
+    let started_for_stats = Arc::clone(&playback_started);
+    let stats_handle = Arc::clone(&handle);
+    let stats_task = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(Duration::from_secs(2));
+        ticker.tick().await;
+        while !started_for_stats.load(Ordering::Relaxed) {
+            ticker.tick().await;
+            if started_for_stats.load(Ordering::Relaxed) {
+                break;
+            }
+            let st = stats_handle.stats();
+            if let Some(live) = st.live.as_ref() {
+                let p = &live.snapshot.peer_stats;
+                let fetched = format_size(live.snapshot.fetched_bytes.max(st.progress_bytes));
+                if p.live == 0 {
+                    emit_status(&format!(
+                        "Conectando aos peers do torrent ({} conectando, {} vistos)…",
+                        p.connecting, p.seen
+                    ));
+                } else {
+                    emit_status(&format!(
+                        "Buffer do torrent: {} peer(s) · {} · {} baixados…",
+                        p.live, live.download_speed, fetched
+                    ));
+                }
+            }
+        }
     });
 
     let mut sigint = signal(SignalKind::interrupt()).context("failed to bind SIGINT")?;
@@ -432,6 +479,8 @@ async fn stream_with_session(
         }
     };
 
+    playback_started.store(true, Ordering::Relaxed);
+    stats_task.abort();
     ipc_task.abort();
     server.shutdown();
     Ok(exit_code)
