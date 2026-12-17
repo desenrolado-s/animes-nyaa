@@ -23,7 +23,8 @@ if (!cliPath || !magnet || !Number.isInteger(index) || index < -1 || !outputPath
 // Usar tmpdir() com um token aleatório por sessão garante tamanho curto (<35 bytes),
 // unicidade por execução e previne conflitos caso um PID antigo seja reutilizado.
 const sessionToken = randomBytes(4).toString('hex')
-const ipcSocketPath = join(tmpdir(), `nyaa-mpv-${process.pid}-${sessionToken}.sock`)
+const envIpcSocket = (process.env.ANIME_NYAA_IPC_SOCKET || '').trim()
+const ipcSocketPath = envIpcSocket || join(tmpdir(), `nyaa-mpv-${process.pid}-${sessionToken}.sock`)
 try { unlinkSync(ipcSocketPath) } catch {}
 try {
   const { writeFileSync } = await import('node:fs')
@@ -167,6 +168,23 @@ try {
 
   const url = `http://127.0.0.1:${server.address().port}${file.streamURL}`
 
+  if (process.env.ANIME_NYAA_SERVE_ONLY === '1') {
+    console.log(`STREAM_URL:${url}`)
+    await new Promise(resolve => {
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        resolve()
+      }
+      process.stdin.resume()
+      process.stdin.on('end', finish)
+      process.stdin.on('close', finish)
+      process.on('SIGINT', finish)
+      process.on('SIGTERM', finish)
+    })
+    exitCode = 0
+  } else {
   try { unlinkSync(ipcSocketPath) } catch {}
   console.log('STATUS: Abrindo o reprodutor mpv…')
   const mpvArgs = [
@@ -362,6 +380,7 @@ try {
       resolve(code ?? (signal ? 1 : 0))
     })
   })
+  }
   }
 } catch (error) {
   console.error(error?.stack || String(error))

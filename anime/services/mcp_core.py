@@ -16,6 +16,7 @@ from . import (
     archive,
     downloader,
     lastfm,
+    lyrics,
     media_probe,
     nyaa,
     torrent,
@@ -25,6 +26,33 @@ MCP_PROTOCOL_VERSION = '2025-03-26'
 SERVER_NAME = 'anime-nyaa'
 SERVER_VERSION = '1.4.0'
 MAX_AUDIO_BASE64_BYTES = 16 * 1024 * 1024
+
+SERVER_INSTRUCTIONS = (
+    'Guia rápido para buscar episódios, traduzir/legendar OP/ED ou diálogos e controlar o player no Anime Nyaa:\n'
+    '1. LOCALIZAR EPISÓDIO:\n'
+    '   - Se o app já estiver aberto, chame `get_app_state` para ver anime, batch e episódio atuais.\n'
+    '   - Caso contrário, use `search_anime` -> `search_batches` -> `list_batch_episodes` (suporta Internet Archive HTTP e torrents Nyaa `magnet:`).\n'
+    '2. INSPECIONAR MÍDIA PRIMEIRO (`probe_episode_media`):\n'
+    '   - Sempre chame `probe_episode_media` antes de legendar: ele detecta capítulos de Opening (`op_chapter`) e Ending (`ed_chapter`) e lista todas as faixas de legenda embutidas (`subtitle_tracks`).\n'
+    '   - Verifique se já existe legenda em Português (`por`/`pt-br`) ou Inglês/Espanhol nos diálogos.\n'
+    '3. PREPARAR OPENING OU ENDING (`extract_segment_for_ai`):\n'
+    '   - Chame `extract_segment_for_ai` com `segment_role="op"` ou `"ed"`.\n'
+    '   - O servidor entrega EM TEXTO PURO (JSON): `relative_cues` (se houver legenda embutida no trecho), `songrec` / `animethemes_summary`, `lyrics` (letra de referência via LRCLIB), `whisper_cues` (se Whisper local existir) e `audio_segments`.\n'
+    '   - Se `relative_cues` vier vazio e você precisar OUVIR o áudio para sincronizar o timing com precisão: passe `include_audio_base64=true` (ou `copy_to_clipboard=true`). Quando `include_audio_base64=true`, o servidor compacta para WAV 16kHz mono e TAMBÉM já copia automaticamente o `.wav` para o clipboard do usuário (`audio_copied_to_clipboard=true`).\n'
+    '   - IMPORTANTE SOBRE SINCRONIZAÇÃO: Clientes MCP como o ChatGPT descartam blocos `AudioContent`. Se você não recebeu o áudio no contexto, NÃO chute timestamps apenas pela letra do LRCLIB (versão TV-Size e Full costumam divergir) — basta avisar ao usuário que o `.wav` já está no clipboard dele para ele dar `Ctrl+V` aqui no chat (ou chame `copy_audio_to_clipboard`), e use `lyrics` como apoio ortográfico!\n'
+    '4. COMO FORMATAR O `.srt` PARA `apply_custom_subtitle`:\n'
+    '   - Use timestamps RELATIVOS ao início do trecho (`00:00:00,000` até `duration`), no padrão SubRip (`HH:MM:SS,mmm --> HH:MM:SS,mmm`).\n'
+    '   - Para Opening (`op`) e Ending (`ed`), gere DUAS entradas no mesmo timestamp para cada verso:\n'
+    '     • 1ª entrada (topo): comece com `{\\an8}` + letra original (em romaji se japonês, ou idioma original)\n'
+    '     • 2ª entrada (base, sem `{\\an8}`): tradução natural em Português (Brasil)\n'
+    '   - Se estiver traduzindo um episódio inteiro/diálogo sem OP/ED, gere 1 entrada por fala sem `{\\an8}` e use `segment_role="episode"`.\n'
+    '5. APLICAR PRESERVANDO OS DIÁLOGOS (`apply_custom_subtitle`):\n'
+    '   - Para OP/ED, passe `segment_role="op"` ou `"ed"` (NUNCA `"episode"`), `srt_text`, os identificadores do episódio (`stream_url` ou `magnet`+`file_index`/`file_name`) e `subtitle_sid` (ou omita para usar `recommended_subtitle_sid`).\n'
+    '   - O servidor desloca timestamps automaticamente (`auto_shift=true`), mescla OP + ED sem apagar o outro trecho e mantém os diálogos embutidos do episódio como legenda primária no mpv.\n'
+    '6. REPRODUZIR E CONTROLAR MÚLTIPLOS PLAYERS (`play_episode`, `get_app_state`, `player_control`):\n'
+    '   - ATENÇÃO À LATÊNCIA DE ABERTURA: streams de torrent (Nyaa) e Internet Archive frequentemente levam **10 a 60+ segundos** para conectar aos peers, fazer buffer e abrir o mpv. NÃO desista nem interprete como erro enquanto `get_app_state` mostrar `phase="loading"` e `ipc_ready=false` — o vídeo está carregando em background!\n'
+    '   - O app suporta **múltiplos `mpv` simultâneos (`players`)** com IPCs independentes: `play_episode` abre uma nova sessão (ou passe `close_existing=true` para substituir as anteriores), `get_app_state` lista todas em `players` (com `session_id`, `phase`, `status_text`, `elapsed_seconds`, `ipc_ready`), e `player_control` aceita `session_id` específico, `wait_seconds` (até 30s aguardando IPC abrir), `stop` (fecha um) ou `stop_all` (fecha todos).'
+)
 
 LiveHandler = Callable[[str, dict[str, Any]], dict[str, Any]]
 
@@ -78,6 +106,7 @@ def _resolve_source(
     magnet: str | None = None,
     file_index: int | None = None,
     file_name: str | None = None,
+    allow_torrent_stream: bool = False,
 ) -> tuple[Path | None, str | None, str | Path | None]:
     """Return (local_path, direct_url, effective_source) for an episode."""
     local_path: Path | None = None
@@ -94,7 +123,12 @@ def _resolve_source(
             stream_url=stream_url,
         )
     direct_url = str(stream_url).strip() if stream_url else None
-    effective = local_path if local_path is not None else direct_url
+    effective: str | Path | None = local_path if local_path is not None else direct_url
+    if effective is None and allow_torrent_stream and magnet:
+        effective = torrent.acquire_torrent_stream_url(
+            magnet,
+            int(file_index) if file_index is not None else None,
+        )
     return local_path, direct_url, effective
 
 
@@ -125,6 +159,7 @@ class AnimeMcpServer:
 
     def __init__(self, live_handler: LiveHandler | None = None) -> None:
         self._live_handler = live_handler
+        self._last_audio_path: Path | None = None
 
     def _call_live(self, action: str, params: dict[str, Any] | None = None, *, timeout: float = 10.0) -> dict[str, Any] | None:
         if self._live_handler is not None:
@@ -246,7 +281,7 @@ class AnimeMcpServer:
 
         if archive_url:
             item = archive.fetch_item(archive_url)
-            raw_files = item.get('files') or []
+            raw_files = item.get('archive_files') or item.get('files') or []
             batch_magnet = item.get('magnet') or archive_url
             source_type = 'archive'
         elif magnet or torrent_url:
@@ -261,7 +296,7 @@ class AnimeMcpServer:
             fname = str(entry.get('name') or '')
             ep_info = torrent.parse_episode_info(fname)
             fidx = entry.get('index')
-            s_url = entry.get('stream_url')
+            s_url = entry.get('stream_url') or entry.get('url')
             dl_path = downloader.find_existing_download(
                 magnet=batch_magnet,
                 file_index=fidx,
@@ -320,9 +355,10 @@ class AnimeMcpServer:
             magnet=args.get('magnet'),
             file_index=args.get('file_index'),
             file_name=args.get('file_name'),
+            allow_torrent_stream=True,
         )
         if src is None:
-            raise ValueError('Fonte de mídia não disponível localmente nem via stream_url HTTP. Baixe o episódio primeiro.')
+            raise ValueError('Fonte de mídia indisponível. Informe file_path, stream_url ou magnet.')
         probe_data = media_probe.probe_media(src)
         recommended_sid = media_probe.pick_default_subtitle_sid(probe_data.get('subtitle_tracks'))
         themes: dict[str, Any] = {}
@@ -337,8 +373,13 @@ class AnimeMcpServer:
             'source': str(src),
             'is_local': local_path is not None,
             'is_remote': media_probe.is_remote_source(src),
+            'is_torrent_stream': bool(local_path is None and direct_url is None and args.get('magnet')),
             'recommended_subtitle_sid': recommended_sid,
             'themes': themes,
+            'subtitle_workflow_hint': {
+                'op_or_ed': 'Chame `extract_segment_for_ai(segment_role="op"|"ed", include_audio_base64=true)` e aplique com `apply_custom_subtitle(segment_role="op"|"ed", subtitle_sid=recommended_subtitle_sid)`.',
+                'full_episode_dialogue': 'Chame `extract_subtitle_cues(subtitle_index=...)`, traduza mantendo os timestamps e aplique com `apply_custom_subtitle(segment_role="episode")`.',
+            },
             **probe_data,
         }
 
@@ -351,9 +392,10 @@ class AnimeMcpServer:
             magnet=args.get('magnet'),
             file_index=args.get('file_index'),
             file_name=args.get('file_name'),
+            allow_torrent_stream=True,
         )
         if src is None:
-            raise ValueError('Fonte de mídia indisponível. Baixe o episódio ou passe stream_url / file_path.')
+            raise ValueError('Fonte de mídia indisponível. Informe file_path, stream_url ou magnet.')
 
         need_probe = args.get('start') is None or args.get('end') is None or args.get('subtitle_index') is None
         probe_data = media_probe.probe_media(src) if need_probe else {}
@@ -389,6 +431,7 @@ class AnimeMcpServer:
             songrec_info = media_probe.identify_song_with_songrec(audio_path)
 
         theme_summary = ''
+        role_theme: dict[str, Any] = {}
         if args.get('anime_id') is not None and args.get('episode_number') is not None:
             try:
                 by_role = lastfm.episode_themes_by_role(int(args['anime_id']), int(args['episode_number']))
@@ -397,6 +440,7 @@ class AnimeMcpServer:
                     art = str(role_theme.get('artist') or '').strip()
                     theme_summary = f"{role_theme['track']} ({art})" if art else str(role_theme['track'])
             except Exception:
+                role_theme = {}
                 theme_summary = ''
 
         tracks = probe_data.get('subtitle_tracks') or []
@@ -411,6 +455,25 @@ class AnimeMcpServer:
             selected_sub_index=int(sub_idx) if sub_idx is not None else None,
             strict_track=sub_idx is not None,
         )
+        lyrics_info: dict[str, Any] | None = None
+        if not report.get('relative_cues') and (songrec_info or role_theme):
+            try:
+                lyrics_info = lyrics.lookup_segment_lyrics(
+                    songrec=songrec_info,
+                    animethemes=role_theme,
+                    anime_title=anime_title,
+                    duration_seconds=float(report.get('duration') or (end_s - start_s)),
+                )
+            except Exception:
+                lyrics_info = None
+
+        whisper_cues: list[dict[str, Any]] | None = None
+        if not report.get('relative_cues') and audio_path is not None and audio_path.is_file():
+            try:
+                whisper_cues = lyrics.transcribe_audio_optional(audio_path)
+            except Exception:
+                whisper_cues = None
+
         song_label = (songrec_info or {}).get('label') or ''
         ai_prompt = media_probe.build_ai_translation_prompt(
             anime_title=anime_title,
@@ -421,18 +484,81 @@ class AnimeMcpServer:
             audio_filename=audio_path.name if audio_path else None,
             segment_start=start_s,
             segment_end=end_s,
+            lyrics_info=lyrics_info,
         )
 
         audio_b64: str | None = None
         audio_mime: str | None = None
+        audio_transport_bytes: int | None = None
+        audio_transport_format: str | None = None
         audio_b64_omitted_reason: str | None = None
+        if audio_path is not None and audio_path.is_file():
+            self._last_audio_path = audio_path
         if include_b64 and audio_path is not None and audio_path.is_file():
-            size_bytes = audio_path.stat().st_size
-            if size_bytes <= MAX_AUDIO_BASE64_BYTES:
-                audio_b64 = base64.b64encode(audio_path.read_bytes()).decode('ascii')
-                audio_mime = 'audio/x-matroska' if audio_path.suffix.lower() == '.mka' else 'audio/wav'
-            else:
-                audio_b64_omitted_reason = f'Audio file ({size_bytes} bytes) exceeds 16 MiB base64 limit; read directly from audio_path.'
+            try:
+                raw_bytes, audio_mime, audio_transport_format = media_probe.encode_audio_for_mcp(
+                    audio_path,
+                    max_bytes=MAX_AUDIO_BASE64_BYTES,
+                    preferred_format=str(args.get('audio_format') or 'auto'),
+                )
+                audio_transport_bytes = len(raw_bytes)
+                audio_b64 = base64.b64encode(raw_bytes).decode('ascii')
+            except Exception as exc:
+                audio_b64_omitted_reason = str(exc)
+
+        copy_clip_arg = args.get('copy_to_clipboard')
+        should_copy_clipboard = bool(include_b64) if copy_clip_arg is None else bool(copy_clip_arg)
+        audio_copied_to_clipboard = False
+        clipboard_method: str | None = None
+        clipboard_error: str | None = None
+        if should_copy_clipboard and audio_path is not None and audio_path.is_file():
+            try:
+                clip_res = app_control.copy_file_to_clipboard(audio_path, live_caller=self._call_live)
+                audio_copied_to_clipboard = bool(clip_res.get('copied'))
+                clipboard_method = clip_res.get('method')
+            except Exception as exc:
+                clipboard_error = str(exc)
+
+        recommended_sid = media_probe.pick_default_subtitle_sid(tracks)
+        has_existing_cues = bool(report.get('relative_cues'))
+        has_synced_lrc = bool((lyrics_info or {}).get('synced_cues_in_window'))
+        has_plain_lyrics = bool((lyrics_info or {}).get('plain_lyrics'))
+        if has_existing_cues:
+            guide_mode = 'translate_existing_cues'
+        elif whisper_cues:
+            guide_mode = 'translate_whisper_transcript'
+        elif has_synced_lrc or has_plain_lyrics:
+            guide_mode = 'sync_with_audio_and_lyrics_reference'
+        else:
+            guide_mode = 'transcribe_audio'
+
+        subtitling_guide = {
+            'mode': guide_mode,
+            'timing_base': 'relative_to_00:00:00,000',
+            'max_end_srt': report.get('duration') and media_probe.format_srt_timestamp(float(report['duration'])),
+            'op_ed_bilingual_rule': (
+                'Para cada verso, crie 2 entradas .srt com o mesmo timestamp: '
+                '1) `{\\an8}<letra original/romaji>` no topo e 2) `<tradução PT-BR>` embaixo.'
+            ),
+            'srt_example': (
+                '1\n00:00:04,000 --> 00:00:08,500\n{\\an8}Letra original / romaji\n\n'
+                '2\n00:00:04,000 --> 00:00:08,500\nTradução natural em Português (Brasil)'
+            ),
+            'audio_client_fallback': (
+                'O .wav já foi copiado para a área de transferência do usuário (Ctrl+V)! '
+                'Se o seu cliente MCP descartou o AudioContent e você não recebeu o áudio para ouvir, '
+                'peça ao usuário para pressionar Ctrl+V aqui no chat antes de sincronizar o .srt.'
+                if audio_copied_to_clipboard
+                else 'Se precisar que o usuário envie o .wav no chat (quando AudioContent é descartado e não há legenda embutida), '
+                'chame `copy_audio_to_clipboard` para copiar o arquivo ao clipboard dele e peça Ctrl+V.'
+            ),
+            'next_step': {
+                'tool': 'apply_custom_subtitle',
+                'segment_role': role,
+                'recommended_subtitle_sid': recommended_sid,
+                'note': 'Mantenha segment_role="op"|"ed" e auto_shift=true para preservar diálogos do episódio e mesclar OP+ED.',
+            },
+        }
 
         payload: dict[str, Any] = {
             'role': role,
@@ -441,16 +567,27 @@ class AnimeMcpServer:
             'duration': report.get('duration'),
             'start_srt': report.get('start_srt'),
             'end_srt': report.get('end_srt'),
-            'recommended_subtitle_sid': media_probe.pick_default_subtitle_sid(tracks),
+            'recommended_subtitle_sid': recommended_sid,
             'existing_sub_track': report.get('existing_sub_track'),
             'relative_cues': report.get('relative_cues'),
             'audio_segments': report.get('audio_segments'),
             'srt_template': report.get('srt_text'),
             'audio_path': str(audio_path) if audio_path else None,
+            'audio_included': bool(audio_b64),
+            'audio_mime_type': audio_mime,
+            'audio_transport_bytes': audio_transport_bytes,
+            'audio_transport_format': audio_transport_format,
+            'audio_copied_to_clipboard': audio_copied_to_clipboard,
+            'clipboard_method': clipboard_method,
             'songrec': songrec_info,
             'animethemes_summary': theme_summary or None,
+            'lyrics': lyrics_info,
+            'whisper_cues': whisper_cues,
+            'subtitling_guide': subtitling_guide,
             'ai_prompt': ai_prompt,
         }
+        if clipboard_error:
+            payload['clipboard_error'] = clipboard_error
         if audio_b64_omitted_reason:
             payload['audio_base64_note'] = audio_b64_omitted_reason
 
@@ -459,6 +596,32 @@ class AnimeMcpServer:
             result['_mcp_audio'] = {'data': audio_b64, 'mimeType': audio_mime}
         return result
 
+    def _tool_copy_audio_to_clipboard(self, args: dict[str, Any]) -> dict[str, Any]:
+        raw_path = str(args.get('file_path') or '').strip()
+        target = Path(raw_path).expanduser() if raw_path else self._last_audio_path
+        if target is None:
+            raise ValueError('Nenhum arquivo de áudio informado nem extraído recentemente. Chame extract_segment_for_ai primeiro ou passe file_path.')
+        res = app_control.copy_file_to_clipboard(target, live_caller=self._call_live)
+        return {
+            **res,
+            'hint': 'Arquivo copiado para a área de transferência do usuário. Peça para ele pressionar Ctrl+V no chat.',
+        }
+
+    def _tool_search_song_lyrics(self, args: dict[str, Any]) -> dict[str, Any]:
+        artist = str(args.get('artist') or '').strip() or None
+        track = str(args.get('track') or '').strip() or None
+        query = str(args.get('query') or '').strip() or None
+        if not any((artist, track, query)):
+            raise ValueError('Informe artist, track ou query para buscar a letra da música.')
+        dur = float(args['duration_seconds']) if args.get('duration_seconds') is not None else None
+        res = lyrics.search_lrclib_lyrics(
+            artist=artist,
+            track=track,
+            query=query,
+            duration_seconds=dur,
+        )
+        return {'found': res is not None, 'lyrics': res}
+
     def _tool_extract_subtitle_cues(self, args: dict[str, Any]) -> dict[str, Any]:
         _local_path, _direct_url, src = _resolve_source(
             file_path=args.get('file_path'),
@@ -466,6 +629,7 @@ class AnimeMcpServer:
             magnet=args.get('magnet'),
             file_index=args.get('file_index'),
             file_name=args.get('file_name'),
+            allow_torrent_stream=True,
         )
         if src is None:
             raise ValueError('Fonte de mídia indisponível.')
@@ -490,7 +654,8 @@ class AnimeMcpServer:
 
         magnet = args.get('magnet')
         file_index = int(args['file_index']) if args.get('file_index') is not None else None
-        file_name = args.get('file_name')
+        raw_file_path = args.get('file_path')
+        file_name = args.get('file_name') or (Path(raw_file_path).name if raw_file_path else None)
         stream_url = args.get('stream_url')
         if not (stream_url or (magnet and (file_index is not None or file_name)) or file_name):
             raise ValueError('Informe identificadores do episódio (stream_url, ou magnet + file_index/file_name).')
@@ -528,6 +693,7 @@ class AnimeMcpServer:
                 magnet=magnet,
                 file_index=file_index,
                 file_name=file_name,
+                allow_torrent_stream=True,
             )
             if src is not None and (local_path is not None or start is None or subtitle_sid is None):
                 try:
@@ -593,10 +759,12 @@ class AnimeMcpServer:
         }
 
     def _tool_get_custom_subtitle_status(self, args: dict[str, Any]) -> dict[str, Any]:
+        raw_file_path = args.get('file_path')
+        eff_name = args.get('file_name') or (Path(raw_file_path).name if raw_file_path else None)
         rec = downloader.find_custom_subtitle_record(
             magnet=args.get('magnet'),
             file_index=args.get('file_index'),
-            file_name=args.get('file_name'),
+            file_name=eff_name,
             stream_url=args.get('stream_url'),
         )
         if rec is None:
@@ -805,6 +973,7 @@ class AnimeMcpServer:
         return {'opened': _summarize_anime(media), **live_res}
 
     def _tool_play_episode(self, args: dict[str, Any]) -> dict[str, Any]:
+        is_remote_or_torrent = bool(args.get('magnet') or (args.get('stream_url') and not args.get('file_path')))
         play_params = {
             'file_path': args.get('file_path'),
             'stream_url': args.get('stream_url'),
@@ -816,10 +985,20 @@ class AnimeMcpServer:
             'anime_title': args.get('anime_title'),
             'subtitle_sid': args.get('subtitle_sid'),
             'use_local': bool(args.get('use_local', True)),
+            'close_existing': bool(args.get('close_existing', False)),
         }
         live_res = self._call_live('play_episode', play_params)
         if live_res is not None:
-            return {'launched_in': 'gui_app', **live_res}
+            return {
+                'launched_in': 'gui_app',
+                **live_res,
+                'startup_hint': (
+                    'Streams de torrent / Internet Archive normalmente levam 10–60s para conectar peers/buffer antes de o mpv abrir o IPC. '
+                    'Se `player_control` ou `get_app_state` indicar `phase="loading"` / `ipc_ready=false`, NÃO é erro — aguarde ou passe `wait_seconds` ao `player_control`.'
+                    if is_remote_or_torrent
+                    else 'Arquivo local iniciando no mpv (1–3s para IPC ficar pronto).'
+                ),
+            }
 
         # Headless fallback when GUI app is not open (local file or direct stream_url)
         _local_path, direct_url, src = _resolve_source(
@@ -867,7 +1046,23 @@ class AnimeMcpServer:
 
     def _tool_player_control(self, args: dict[str, Any]) -> dict[str, Any]:
         action = str(args.get('action') or 'get_status').strip()
-        live_res = self._call_live('player_control', {'action': action, 'value': args.get('value')})
+        wait_seconds = args.get('wait_seconds')
+        rpc_timeout = 10.0
+        if wait_seconds is not None:
+            try:
+                rpc_timeout = max(10.0, min(35.0, float(wait_seconds) + 5.0))
+            except (TypeError, ValueError):
+                pass
+        live_res = self._call_live(
+            'player_control',
+            {
+                'action': action,
+                'value': args.get('value'),
+                'session_id': args.get('session_id'),
+                'wait_seconds': wait_seconds,
+            },
+            timeout=rpc_timeout,
+        )
         if live_res is None:
             raise RuntimeError('A janela do Anime Nyaa não está aberta ou nenhum mpv ativo foi iniciado por ela.')
         return live_res
@@ -945,7 +1140,7 @@ class AnimeMcpServer:
             },
             {
                 'name': 'probe_episode_media',
-                'description': 'Inspeciona capítulos, Opening/Ending detectadas automaticamente, faixas de legenda (Multi-Subs) e temas do AnimeThemes.',
+                'description': 'Chame PRIMEIRO antes de legendar: inspeciona capítulos (op_chapter/ed_chapter), todas as faixas de legenda embutidas (Multi-Subs e subtitle_index/sid) e temas do AnimeThemes. Funciona em arquivo local, HTTP ou torrent magnet.',
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
@@ -961,7 +1156,7 @@ class AnimeMcpServer:
             },
             {
                 'name': 'extract_segment_for_ai',
-                'description': 'Prepara Opening (op) ou Ending (ed) para tradução/legendagem por IA: extrai áudio .wav (opcional base64), identifica música via SongRec + AnimeThemes, extrai falas/timings sincronizados a partir de 00:00 e devolve template .srt + metadados.',
+                'description': 'Prepara Opening (op) ou Ending (ed) para tradução/legendagem por IA: verifica falas embutidas no trecho (relative_cues), detecta voz/silêncio (audio_segments), identifica música (SongRec + AnimeThemes) e extrai áudio. Se include_audio_base64=true, compacta automaticamente (WAV 16kHz mono ~2,8 MiB para 90s ou MP3) para nunca exceder o limite base64.',
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
@@ -973,10 +1168,12 @@ class AnimeMcpServer:
                         'file_name': {'type': 'string'},
                         'start': {'type': 'number', 'description': 'Início opcional em segundos (se omitido usa capítulo OP/ED detectado)'},
                         'end': {'type': 'number', 'description': 'Fim opcional em segundos'},
-                        'subtitle_index': {'type': 'integer', 'description': 'Índice da faixa de legenda fonte'},
+                        'subtitle_index': {'type': 'integer', 'description': 'Índice da faixa de legenda fonte (subtitle_index de probe_episode_media)'},
                         'extract_audio': {'type': 'boolean', 'default': True},
                         'identify_song': {'type': 'boolean', 'default': True},
-                        'include_audio_base64': {'type': 'boolean', 'default': False},
+                        'include_audio_base64': {'type': 'boolean', 'default': False, 'description': 'Anexa bloco de áudio em base64 (auto-compactado para caber no limite MCP). Quando true e copy_to_clipboard for omitido, também copia o .wav ao clipboard do usuário.'},
+                        'audio_format': {'type': 'string', 'enum': ['auto', 'wav', 'mp3', 'raw'], 'default': 'auto', 'description': 'Formato do áudio base64: auto (WAV 16kHz mono / MP3 fallback), wav, mp3 ou raw.'},
+                        'copy_to_clipboard': {'type': 'boolean', 'description': 'Copia o .wav extraído para o clipboard do usuário (Ctrl+V). Útil quando o cliente MCP descarta blocos AudioContent.'},
                         'anime_id': {'type': 'integer'},
                         'episode_number': {'type': 'integer'},
                         'anime_title': {'type': 'string'},
@@ -985,7 +1182,7 @@ class AnimeMcpServer:
             },
             {
                 'name': 'extract_subtitle_cues',
-                'description': 'Extrai falas em formato JSON e .srt de qualquer faixa de legenda embutida (episódio inteiro ou janela start/end).',
+                'description': 'Extrai falas em JSON e .srt de uma faixa de legenda embutida (episódio inteiro ou intervalo start/end em segundos). Útil para traduzir diálogos do episódio.',
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
@@ -1002,12 +1199,12 @@ class AnimeMcpServer:
             },
             {
                 'name': 'apply_custom_subtitle',
-                'description': 'Salva a legenda .srt gerada pela IA e vincula ao episódio no mpv. Faz auto-shift de 00:00 para o tempo real no episódio, combina OP e ED separadamente sem apagar o outro trecho e preserva a legenda embutida dos diálogos do episódio como faixa primária.',
+                'description': 'Salva a legenda .srt gerada pela IA e vincula ao episódio no mpv. Para OP/ED: envie timestamps relativos a 00:00:00,000 com 2 entradas por verso ({\\an8}letra original no topo + tradução PT-BR embaixo) e segment_role="op"|"ed"; o servidor faz auto-shift para o capítulo e preserva os diálogos embutidos (subtitle_sid) como legenda primária.',
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
-                        'srt_text': {'type': 'string'},
-                        'segment_role': {'type': 'string', 'enum': ['op', 'ed', 'episode'], 'default': 'ed'},
+                        'srt_text': {'type': 'string', 'description': 'Conteúdo SubRip (.srt). Em OP/ED, comece em 00:00:00,000 e use {\\an8} na linha da letra original.'},
+                        'segment_role': {'type': 'string', 'enum': ['op', 'ed', 'episode'], 'default': 'ed', 'description': '"op" ou "ed" mesclam sem apagar diálogos do episódio; use "episode" apenas para substituir a legenda do episódio inteiro.'},
                         'anime_title': {'type': 'string'},
                         'anime_id': {'type': 'integer'},
                         'episode_number': {'type': 'integer'},
@@ -1018,7 +1215,7 @@ class AnimeMcpServer:
                         'file_index': {'type': 'integer'},
                         'start': {'type': 'number'},
                         'end': {'type': 'number'},
-                        'subtitle_sid': {'type': 'integer'},
+                        'subtitle_sid': {'type': 'integer', 'description': 'SID da faixa embutida para manter nos diálogos (ver recommended_subtitle_sid).'},
                         'auto_shift': {'type': 'boolean', 'default': True},
                     },
                     'required': ['srt_text'],
@@ -1034,6 +1231,29 @@ class AnimeMcpServer:
                         'stream_url': {'type': 'string'},
                         'magnet': {'type': 'string'},
                         'file_index': {'type': 'integer'},
+                    },
+                },
+            },
+            {
+                'name': 'copy_audio_to_clipboard',
+                'description': 'Copia o arquivo de áudio (.wav/.mka) recém-extraído (ou um file_path específico) para a área de transferência do usuário (Ctrl+V), permitindo colar direto em clientes MCP como o ChatGPT que não recebem AudioContent.',
+                'inputSchema': {
+                    'type': 'object',
+                    'properties': {
+                        'file_path': {'type': 'string', 'description': 'Caminho do arquivo .wav (opcional: se omitido usa o último áudio extraído por extract_segment_for_ai).'},
+                    },
+                },
+            },
+            {
+                'name': 'search_song_lyrics',
+                'description': 'Busca letras sincronizadas (.lrc -> JSON + .srt) e letra pura no LRCLIB usando artista/título (ideal quando o cliente MCP não recebe blocos de áudio).',
+                'inputSchema': {
+                    'type': 'object',
+                    'properties': {
+                        'artist': {'type': 'string', 'description': 'Artista ou banda (ex.: BiSH)'},
+                        'track': {'type': 'string', 'description': 'Nome da música (ex.: innocent arrogance)'},
+                        'query': {'type': 'string', 'description': 'Busca livre combinada (opcional)'},
+                        'duration_seconds': {'type': 'number', 'description': 'Duração do trecho (~90s) para priorizar versão TV Size quando existir'},
                     },
                 },
             },
@@ -1130,7 +1350,7 @@ class AnimeMcpServer:
             },
             {
                 'name': 'get_app_state',
-                'description': 'Inspeciona se a janela gráfica está aberta, anime atual, status do mpv ao vivo (posição, duração, faixas) e downloads ativos.',
+                'description': 'Inspeciona se a janela gráfica está aberta, anime atual, lista `players` com TODAS as instâncias ativas do mpv (session_id, phase loading/playing, status_text, elapsed_seconds, ipc_ready, posição, faixas) e downloads ativos.',
                 'inputSchema': {'type': 'object', 'properties': {}},
             },
             {
@@ -1148,7 +1368,7 @@ class AnimeMcpServer:
             },
             {
                 'name': 'play_episode',
-                'description': 'Reproduz um episódio no mpv (usando o app GTK aberto com histórico/progresso/resume ou mpv direto em modo headless) já aplicando legendas OP/ED vinculadas.',
+                'description': 'Reproduz um episódio no mpv (suporta N instâncias simultâneas em paralelo com IPCs próprios; passe close_existing=true se quiser fechar os anteriores). Torrents e links remotos podem levar 10–60s para abrir o mpv após o retorno.',
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
@@ -1162,21 +1382,24 @@ class AnimeMcpServer:
                         'anime_title': {'type': 'string'},
                         'subtitle_sid': {'type': 'integer'},
                         'use_local': {'type': 'boolean', 'default': True},
+                        'close_existing': {'type': 'boolean', 'default': False, 'description': 'Se true, fecha os MPVs já abertos antes de iniciar este episódio.'},
                     },
                 },
             },
             {
                 'name': 'player_control',
-                'description': 'Controla a reprodução ativa do mpv via IPC JSON (get_status, pause, resume, toggle_pause, seek, seek_absolute, set_subtitle_sid, set_secondary_sid, stop).',
+                'description': 'Controla qualquer instância ativa do mpv via IPC JSON (get_status, pause, resume, toggle_pause, seek, seek_absolute, set_subtitle_sid, set_secondary_sid, stop para fechar uma sessão ou stop_all para fechar todos os MPVs). Aceita session_id e wait_seconds para aguardar streams ainda carregando.',
                 'inputSchema': {
                     'type': 'object',
                     'properties': {
                         'action': {
                             'type': 'string',
-                            'enum': ['get_status', 'pause', 'resume', 'toggle_pause', 'seek', 'seek_absolute', 'set_subtitle_sid', 'set_secondary_sid', 'stop'],
+                            'enum': ['get_status', 'pause', 'resume', 'toggle_pause', 'seek', 'seek_absolute', 'set_subtitle_sid', 'set_secondary_sid', 'stop', 'stop_all'],
                             'default': 'get_status',
                         },
                         'value': {'description': 'Segundos para seek/seek_absolute ou ID da faixa para set_subtitle_sid / set_secondary_sid'},
+                        'session_id': {'type': ['integer', 'string'], 'description': 'ID da sessão retornada em get_app_state/play_episode (padrão: mais recente; ou "all" com action="stop").'},
+                        'wait_seconds': {'type': 'number', 'minimum': 0, 'maximum': 30, 'description': 'Segundos para aguardar o socket IPC abrir se o torrent/stream ainda estiver carregando.'},
                     },
                     'required': ['action'],
                 },
@@ -1192,6 +1415,8 @@ class AnimeMcpServer:
             'toggle_favorite_batch': self._tool_toggle_favorite_batch,
             'probe_episode_media': self._tool_probe_episode_media,
             'extract_segment_for_ai': self._tool_extract_segment_for_ai,
+            'copy_audio_to_clipboard': self._tool_copy_audio_to_clipboard,
+            'search_song_lyrics': self._tool_search_song_lyrics,
             'extract_subtitle_cues': self._tool_extract_subtitle_cues,
             'apply_custom_subtitle': self._tool_apply_custom_subtitle,
             'get_custom_subtitle_status': self._tool_get_custom_subtitle_status,
@@ -1229,9 +1454,23 @@ class AnimeMcpServer:
                 'mimeType': 'application/json',
                 'description': 'Histórico recente de episódios assistidos.',
             },
+            {
+                'uri': 'anime://guide',
+                'name': 'Subtitling & Workflow Guide',
+                'mimeType': 'text/plain',
+                'description': 'Instruções completas de legendagem OP/ED (\\an8), áudio via clipboard (Ctrl+V) e aplicação no mpv.',
+            },
         ]
 
     def read_resource(self, uri: str) -> dict[str, Any]:
+        if uri == 'anime://guide':
+            return {
+                'contents': [{
+                    'uri': uri,
+                    'mimeType': 'text/plain',
+                    'text': SERVER_INSTRUCTIONS,
+                }],
+            }
         if uri == 'anime://state':
             data = self._tool_get_app_state({})
         elif uri == 'anime://library':
@@ -1316,6 +1555,7 @@ class AnimeMcpServer:
                     'prompts': {'listChanged': False},
                 },
                 'serverInfo': {'name': SERVER_NAME, 'version': SERVER_VERSION},
+                'instructions': SERVER_INSTRUCTIONS,
             })
         if method in ('notifications/initialized', 'notifications/cancelled'):
             return None

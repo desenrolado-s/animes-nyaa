@@ -505,12 +505,16 @@ class EpisodeOptionsUI:
             'songrec_by_role': {},
             'probe': None,
             'last_probed_source': None,
+            'torrent_stream_url': None,
+            'bridge_owner': '',
+            'bridge_cancel': threading.Event(),
             'editor_loading': False,
             'editor_loading_started_at': 0.0,
             'editor_loading_tick_source': 0,
             'editor_loading_is_remote': False,
             'editor_loading_note': '',
         }
+        state['bridge_owner'] = f'episode-options-{id(state)}'
 
         def clear_group_rows(group: Adw.PreferencesGroup, row_list: list[Any]) -> None:
             for old_row in row_list:
@@ -844,27 +848,41 @@ class EpisodeOptionsUI:
                 refresh_chapter_selections()
             return False
 
+        def release_torrent_bridge() -> None:
+            state['bridge_cancel'].set()
+            magnet_link = str(item.get('magnet') or '').strip()
+            if magnet_link and not direct_url and state.get('torrent_stream_url'):
+                torrent.release_torrent_stream(magnet_link, file_index, owner=state['bridge_owner'])
+            state['torrent_stream_url'] = None
+
         def start_probe_if_needed() -> None:
             local_file = self.find_downloaded_episode(
                 item, file_index=file_index, file_name=file_name, stream_url=direct_url,
             )
-            probe_target: str | Path | None = local_file if local_file else direct_url
-            if probe_target is None:
+            magnet_link = str(item.get('magnet') or '').strip()
+            probe_target: str | Path | None = local_file if local_file else (direct_url or state.get('torrent_stream_url'))
+            if probe_target is None and not magnet_link:
                 state['last_probed_source'] = None
                 populate_probe_results(
                     None,
-                    tr('Para torrents, baixe o episódio primeiro para listar faixas de legenda e capítulos.'),
+                    tr('Para torrents, informe um link magnet válido ou baixe o episódio.'),
                 )
                 return
-            source_key = str(probe_target)
+            source_key = str(probe_target) if probe_target is not None else f'magnet:{magnet_link}:{file_index}'
             if source_key == state['last_probed_source']:
                 return
             state['last_probed_source'] = source_key
+            state['bridge_cancel'].clear()
 
             clear_group_rows(subtitles_group, state['subtitle_rows'])
+            initial_sub = (
+                str(probe_target.name)
+                if isinstance(probe_target, Path)
+                else tr('Conectando aos peers do torrent…' if (probe_target is None and magnet_link) else 'Consultando cabeçalho do vídeo…')
+            )
             loading_row = Adw.ActionRow(
                 title=tr('Analisando faixas de legenda e capítulos…'),
-                subtitle=str(Path(probe_target).name if isinstance(probe_target, Path) else tr('Consultando cabeçalho do vídeo…')),
+                subtitle=initial_sub,
             )
             subtitles_group.add(loading_row)
             state['subtitle_rows'].append(loading_row)
@@ -873,7 +891,29 @@ class EpisodeOptionsUI:
 
             def probe_worker() -> None:
                 try:
-                    data = media_probe.probe_media(probe_target)
+                    target = probe_target
+                    if target is None and magnet_link:
+                        def _on_bridge_status(msg: str) -> None:
+                            if state['closed']:
+                                return
+                            GLib.idle_add(lambda m=msg: (loading_row.set_subtitle(tr(m)), False)[1])
+
+                        bridge_url = torrent.acquire_torrent_stream_url(
+                            magnet_link,
+                            file_index,
+                            owner=state['bridge_owner'],
+                            on_status=_on_bridge_status,
+                            cancel_event=state['bridge_cancel'],
+                        )
+                        if state['closed']:
+                            torrent.release_torrent_stream(magnet_link, file_index, owner=state['bridge_owner'])
+                            return
+                        state['torrent_stream_url'] = bridge_url
+                        target = bridge_url
+                        GLib.idle_add(lambda: (loading_row.set_subtitle(tr('Consultando cabeçalho do vídeo…')), False)[1])
+                    if target is None:
+                        raise RuntimeError(tr('Fonte de mídia indisponível.'))
+                    data = media_probe.probe_media(target)
                     GLib.idle_add(populate_probe_results, data, None, source_key)
                 except Exception as exc:
                     GLib.idle_add(populate_probe_results, None, str(exc), source_key)
@@ -1142,10 +1182,7 @@ class EpisodeOptionsUI:
                 )
                 return
 
-            local_file = self.find_downloaded_episode(
-                item, file_index=file_index, file_name=file_name, stream_url=direct_url,
-            )
-            src = local_file if local_file else direct_url
+            src = active_media_source()
             if src is None:
                 return
 
@@ -1253,7 +1290,41 @@ class EpisodeOptionsUI:
             local_file = self.find_downloaded_episode(
                 item, file_index=file_index, file_name=file_name, stream_url=direct_url,
             )
-            return local_file if local_file else direct_url
+            if local_file:
+                return local_file
+            return direct_url or state.get('torrent_stream_url')
+
+        def can_stream_torrent_source() -> bool:
+            return bool(
+                str(item.get('magnet') or '').strip()
+                and not direct_url
+                and self.find_downloaded_episode(
+                    item, file_index=file_index, file_name=file_name, stream_url=direct_url,
+                ) is None
+            )
+
+        def resolve_source_in_worker(src_initial: str | Path | None) -> str | Path | None:
+            if src_initial is not None:
+                return src_initial
+            magnet_link = str(item.get('magnet') or '').strip()
+            if not magnet_link or direct_url:
+                return None
+            GLib.idle_add(
+                update_editor_loading,
+                None,
+                tr('Conectando aos peers do torrent para acessar o trecho…'),
+            )
+            bridge_url = torrent.acquire_torrent_stream_url(
+                magnet_link,
+                file_index,
+                owner=state['bridge_owner'],
+                cancel_event=state['bridge_cancel'],
+            )
+            if state['closed']:
+                torrent.release_torrent_stream(magnet_link, file_index, owner=state['bridge_owner'])
+                return None
+            state['torrent_stream_url'] = bridge_url
+            return bridge_url
 
         def segment_output_base_path(role: str, start_sec: float, end_sec: float) -> Path:
             anime_title = self._resolve_anime_title(
@@ -1307,15 +1378,16 @@ class EpisodeOptionsUI:
                 show_timing_info(tr(f'Selecione um capítulo {role_tag} ou informe Início e Fim da {role_name}.'))
                 return
             src = active_media_source()
-            if src is None:
+            can_torrent = can_stream_torrent_source()
+            if src is None and not can_torrent:
                 show_timing_info(tr(f'Para torrents, baixe o episódio primeiro para extrair o áudio da {role_name}.'))
                 return
             start_sec, end_sec = win
             dest_wav = segment_output_base_path(role, start_sec, end_sec).with_suffix('.wav')
-            is_remote = media_probe.is_remote_source(src)
+            is_remote = bool(can_torrent or (src is not None and media_probe.is_remote_source(src)))
             begin_editor_loading(
                 tr(f'Extraindo áudio da {role_name}…'),
-                note=tr('Baixando apenas o trecho selecionado (.wav)…' if is_remote else 'Convertendo trecho para .wav…'),
+                note=tr('Conectando ao torrent / baixando apenas o trecho (.wav)…' if is_remote else 'Convertendo trecho para .wav…'),
                 is_remote=is_remote,
             )
 
@@ -1324,7 +1396,10 @@ class EpisodeOptionsUI:
                 saved_path: Path | None = None
                 songrec_label = ''
                 try:
-                    saved_path = media_probe.extract_audio_segment(src, start_sec, end_sec, dest_wav)
+                    resolved_src = resolve_source_in_worker(src)
+                    if resolved_src is None:
+                        raise RuntimeError(tr('Fonte de mídia indisponível.'))
+                    saved_path = media_probe.extract_audio_segment(resolved_src, start_sec, end_sec, dest_wav)
                     if saved_path is not None and media_probe.find_songrec():
                         GLib.idle_add(
                             update_editor_loading,
@@ -1387,7 +1462,7 @@ class EpisodeOptionsUI:
             sub_idx, strict_sub = selected_text_subtitle_index()
             extracted_audio = state['extracted_audio_paths'].get(role)
 
-            is_remote = bool(src is not None and media_probe.is_remote_source(src))
+            is_remote = bool(can_stream_torrent_source() or (src is not None and media_probe.is_remote_source(src)))
             begin_editor_loading(
                 tr(f'Gerando timing da {role_name}…'),
                 note=tr('Analisando legendas ou pausas do áudio…'),
@@ -1396,9 +1471,10 @@ class EpisodeOptionsUI:
 
             def worker() -> None:
                 try:
-                    if src is not None:
+                    resolved_src = resolve_source_in_worker(src)
+                    if resolved_src is not None:
                         report = media_probe.build_segment_timing_report(
-                            src,
+                            resolved_src,
                             start_sec,
                             end_sec,
                             segment_role=role,
@@ -1511,10 +1587,12 @@ class EpisodeOptionsUI:
             existing_audio = Path(extracted) if extracted and Path(extracted).is_file() else None
             win = current_segment_window(role)
             src = active_media_source()
+            can_torrent = can_stream_torrent_source()
+            has_streamable_src = src is not None or can_torrent
             is_placeholder = media_probe.is_placeholder_srt(editor_txt)
 
-            need_audio = bool(is_placeholder and win is not None and role in {'op', 'ed'} and existing_audio is None and src is not None)
-            need_timing = bool(is_placeholder and win is not None and (src is not None or existing_audio is not None))
+            need_audio = bool(is_placeholder and win is not None and role in {'op', 'ed'} and existing_audio is None and has_streamable_src)
+            need_timing = bool(is_placeholder and win is not None and (has_streamable_src or existing_audio is not None))
             has_songrec = bool(media_probe.find_songrec())
             need_songrec = bool(
                 has_songrec
@@ -1523,12 +1601,12 @@ class EpisodeOptionsUI:
             )
 
             if not (need_audio or need_songrec or need_timing):
-                missing_torrent = bool(src is None and existing_audio is None and is_placeholder and role in {'op', 'ed'})
+                missing_torrent = bool(not has_streamable_src and existing_audio is None and is_placeholder and role in {'op', 'ed'})
                 _copy_prompt_with_audio(existing_audio, missing_torrent_media=missing_torrent)
                 return
 
             total_steps = int(need_audio) + int(need_songrec) + int(need_timing)
-            is_remote = bool(src is not None and media_probe.is_remote_source(src))
+            is_remote = bool(can_torrent or (src is not None and media_probe.is_remote_source(src)))
             probe_data = state.get('probe') or {}
             tracks = probe_data.get('subtitle_tracks') or []
             sub_idx, strict_sub = selected_text_subtitle_index()
@@ -1560,11 +1638,19 @@ class EpisodeOptionsUI:
                 srt_out = ''
                 err_msg: str | None = None
                 step_num = 0
+                resolved_src = src
 
-                if need_audio and win is not None and dest_wav is not None and src is not None:
+                if need_audio or need_timing:
+                    try:
+                        resolved_src = resolve_source_in_worker(src)
+                    except Exception as exc:
+                        err_msg = str(exc)
+                        resolved_src = None
+
+                if err_msg is None and need_audio and win is not None and dest_wav is not None and resolved_src is not None:
                     step_num += 1
                     try:
-                        saved = media_probe.extract_audio_segment(src, win[0], win[1], dest_wav)
+                        saved = media_probe.extract_audio_segment(resolved_src, win[0], win[1], dest_wav)
                         audio_file = saved
                     except Exception as exc:
                         err_msg = str(exc)
@@ -1603,7 +1689,7 @@ class EpisodeOptionsUI:
                     )
                     try:
                         report = media_probe.build_segment_timing_report(
-                            src if src is not None else audio_file,
+                            resolved_src if resolved_src is not None else audio_file,
                             win[0],
                             win[1],
                             segment_role=role,
@@ -1643,12 +1729,15 @@ class EpisodeOptionsUI:
                 show_timing_info(tr('Extraia o áudio primeiro clicando em “Extrair áudio”.'))
                 return
             path_obj = Path(target)
-            gfile = Gio.File.new_for_path(str(path_obj))
-            file_val = GObject.Value(Gio.File, gfile)
-            file_provider = Gdk.ContentProvider.new_for_value(file_val)
-            uri_bytes = GLib.Bytes.new(f'{gfile.get_uri()}\r\n'.encode('utf-8'))
-            uri_provider = Gdk.ContentProvider.new_for_bytes('text/uri-list', uri_bytes)
-            window.get_clipboard().set_content(Gdk.ContentProvider.new_union([file_provider, uri_provider]))
+            if hasattr(self, 'copy_file_to_clipboard'):
+                self.copy_file_to_clipboard(path_obj, show_toast=False)
+            else:
+                gfile = Gio.File.new_for_path(str(path_obj))
+                file_val = GObject.Value(Gio.File, gfile)
+                file_provider = Gdk.ContentProvider.new_for_value(file_val)
+                uri_bytes = GLib.Bytes.new(f'{gfile.get_uri()}\r\n'.encode('utf-8'))
+                uri_provider = Gdk.ContentProvider.new_for_bytes('text/uri-list', uri_bytes)
+                window.get_clipboard().set_content(Gdk.ContentProvider.new_union([file_provider, uri_provider]))
             show_timing_info(tr(f'Arquivo de áudio copiado ({path_obj.name}). Cole no chat da IA ou use “Abrir pasta”.'))
             self.show_notice(tr(f'Áudio copiado: {path_obj.name}'))
 
@@ -1792,6 +1881,7 @@ class EpisodeOptionsUI:
                     (state.get('probe') or {}).get('subtitle_tracks')
                 )
             window.close()
+            release_torrent_bridge()
             self.play_item(
                 item,
                 use_current_anime=use_current_anime,
@@ -1848,6 +1938,7 @@ class EpisodeOptionsUI:
         def on_close(*_args) -> bool:
             state['closed'] = True
             stop_editor_loading_timer()
+            release_torrent_bridge()
             self._active_episode_options_refresh = None
             return False
 

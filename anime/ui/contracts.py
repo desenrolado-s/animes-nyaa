@@ -31,6 +31,9 @@ class AnimeAppProtocol(Protocol):
     current_playback_session_id: int | None
     cancelled_playback_sessions: set[int]
     _loading_direct_url: str | None
+    _active_mpv_ipc_socket: str | None
+    _active_playback_info: dict[str, Any] | None
+    _playback_sessions: dict[int, dict[str, Any]]
     playback_process: subprocess.Popen[str] | None
     playback_dismiss_timeout: int
     notification_timeout: int
@@ -557,7 +560,10 @@ class AnimeAppProtocol(Protocol):
         subtitle_sid: int | None = None,
         subtitle_file: str | Path | None = None,
         use_local: bool = True,
-    ) -> None: ...
+    ) -> dict[str, Any] | None: ...
+    def _register_playback_session(self, session_id: int, entry: dict[str, Any]) -> None: ...
+    def _update_playback_session(self, session_id: int | None, **fields: Any) -> None: ...
+    def _unregister_playback_session(self, session_id: int | None) -> dict[str, Any] | None: ...
     def scrobble_episode_themes(
         self,
         anime_id: Any,

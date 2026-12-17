@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
     Stream(StreamArgs),
+    Serve(ServeArgs),
     Download(DownloadArgs),
     List { magnet: String },
 }
@@ -15,6 +16,13 @@ pub struct StreamArgs {
     pub file_index: Option<usize>,
     pub output_dir: PathBuf,
     pub mpv_path: PathBuf,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServeArgs {
+    pub magnet: String,
+    pub file_index: Option<usize>,
+    pub output_dir: PathBuf,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -40,6 +48,7 @@ where
 
     match subcommand {
         "stream" => parse_stream_args(&items[1..]),
+        "serve" => parse_serve_args(&items[1..]),
         "download" => parse_download_args(&items[1..]),
         "list" => parse_list_args(&items[1..]),
         "--help" | "-h" | "help" => bail!(usage()),
@@ -89,6 +98,29 @@ fn parse_stream_args(args: &[String]) -> Result<Command> {
     }))
 }
 
+fn parse_serve_args(args: &[String]) -> Result<Command> {
+    if args.len() != 3 {
+        bail!("usage: anime-stream serve <magnet> <index|-1> <output_dir>");
+    }
+
+    let magnet = args[0].trim();
+    if magnet.is_empty() {
+        bail!("magnet link must not be empty");
+    }
+
+    let file_index = parse_index(&args[1])?;
+
+    if args[2].trim().is_empty() {
+        bail!("output directory must not be empty");
+    }
+
+    Ok(Command::Serve(ServeArgs {
+        magnet: magnet.to_owned(),
+        file_index,
+        output_dir: PathBuf::from(&args[2]),
+    }))
+}
+
 fn parse_download_args(args: &[String]) -> Result<Command> {
     if args.len() != 4 {
         bail!("usage: anime-stream download <magnet> <index|-1> <temp_dir> <dest_path>");
@@ -127,7 +159,7 @@ fn parse_list_args(args: &[String]) -> Result<Command> {
 
 #[must_use]
 pub const fn usage() -> &'static str {
-    "Usage:\n  anime-stream stream <magnet> <index|-1> <output_dir> <mpv>\n  anime-stream download <magnet> <index|-1> <temp_dir> <dest_path>\n  anime-stream list <magnet>"
+    "Usage:\n  anime-stream stream <magnet> <index|-1> <output_dir> <mpv>\n  anime-stream serve <magnet> <index|-1> <output_dir>\n  anime-stream download <magnet> <index|-1> <temp_dir> <dest_path>\n  anime-stream list <magnet>"
 }
 
 #[must_use]
@@ -193,6 +225,20 @@ mod tests {
                 file_index: Some(3),
                 output_dir: PathBuf::from("/tmp/anime-nyaa-2"),
                 mpv_path: PathBuf::from("/usr/bin/mpv"),
+            })
+        );
+    }
+
+    #[test]
+    fn parses_serve_command() {
+        let cmd = parse_args(["serve", "magnet:?xt=urn:btih:abc", "2", "/tmp/anime-nyaa-srv"])
+            .expect("valid serve args");
+        assert_eq!(
+            cmd,
+            Command::Serve(ServeArgs {
+                magnet: "magnet:?xt=urn:btih:abc".to_owned(),
+                file_index: Some(2),
+                output_dir: PathBuf::from("/tmp/anime-nyaa-srv"),
             })
         );
     }

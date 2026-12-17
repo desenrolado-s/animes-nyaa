@@ -5,9 +5,12 @@ from collections.abc import Callable
 import json
 import os
 from pathlib import Path
+import shutil
 import socket
+import subprocess
 import tempfile
 import threading
+import time
 from typing import Any
 
 
@@ -236,3 +239,65 @@ def query_mpv_status(ipc_socket_path: str | Path) -> dict[str, Any]:
         'secondary_sid': props.get('secondary-sid'),
         'subtitle_tracks': sub_tracks,
     }
+
+
+def copy_file_to_clipboard(
+    file_path: str | Path,
+    *,
+    live_caller: Callable[[str, dict[str, Any]], dict[str, Any] | None] | None = None,
+) -> dict[str, Any]:
+    """Copy a local file onto the desktop clipboard via the live GTK app or wl-copy/xclip."""
+    target = Path(file_path).expanduser()
+    if not target.is_file():
+        raise FileNotFoundError(f'Arquivo não encontrado: {target}')
+    resolved = target.resolve()
+
+    if live_caller is not None:
+        live_res = live_caller('copy_file_to_clipboard', {'file_path': str(resolved)})
+        if isinstance(live_res, dict) and live_res.get('copied'):
+            return live_res
+    else:
+        live_res = send_control_command('copy_file_to_clipboard', {'file_path': str(resolved)}, timeout=5.0)
+        if isinstance(live_res, dict) and live_res.get('ok'):
+            data = live_res.get('result')
+            if isinstance(data, dict) and data.get('copied'):
+                return data
+
+    uri_payload = f'{resolved.as_uri()}\r\n'.encode('utf-8')
+    wl_copy = shutil.which('wl-copy')
+    if os.environ.get('WAYLAND_DISPLAY') and wl_copy:
+        proc = subprocess.Popen(
+            [wl_copy, '--type', 'text/uri-list'],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        assert proc.stdin is not None
+        proc.stdin.write(uri_payload)
+        proc.stdin.close()
+        time.sleep(0.05)
+        rc = proc.poll()
+        if rc in (None, 0):
+            return {'copied': True, 'method': 'wl-copy', 'file_path': str(resolved), 'file_name': resolved.name}
+
+    xclip = shutil.which('xclip')
+    if os.environ.get('DISPLAY') and xclip:
+        proc = subprocess.Popen(
+            [xclip, '-selection', 'clipboard', '-t', 'text/uri-list', '-i'],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+        assert proc.stdin is not None
+        proc.stdin.write(uri_payload)
+        proc.stdin.close()
+        time.sleep(0.05)
+        rc = proc.poll()
+        if rc in (None, 0):
+            return {'copied': True, 'method': 'xclip', 'file_path': str(resolved), 'file_name': resolved.name}
+
+    raise RuntimeError(
+        'Não foi possível acessar a área de transferência (abra o app Anime Nyaa ou instale wl-copy/xclip).'
+    )

@@ -3,7 +3,7 @@ pub mod http_stream;
 pub mod mpv_ipc;
 
 use std::collections::HashSet;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
@@ -17,7 +17,8 @@ use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::timeout;
 
 use crate::cli::{
-    Command, DownloadArgs, StreamArgs, format_size, is_safe_playback_dir, select_largest_file,
+    Command, DownloadArgs, ServeArgs, StreamArgs, format_size, is_safe_playback_dir,
+    select_largest_file,
 };
 use crate::http_stream::StreamServer;
 use crate::mpv_ipc::{make_ipc_socket_path, watch_playback};
@@ -25,6 +26,7 @@ use crate::mpv_ipc::{make_ipc_socket_path, watch_playback};
 pub async fn run(command: Command) -> Result<i32> {
     match command {
         Command::Stream(args) => run_stream(args).await,
+        Command::Serve(args) => run_serve(args).await,
         Command::Download(args) => run_download(args).await,
         Command::List { magnet } => {
             run_list(&magnet).await?;
@@ -130,6 +132,18 @@ async fn run_list(magnet: &str) -> Result<()> {
     result
 }
 
+fn resolve_stream_ipc_socket_from(raw: Option<&str>) -> PathBuf {
+    if let Some(trimmed) = raw.map(str::trim).filter(|val| !val.is_empty()) {
+        return PathBuf::from(trimmed);
+    }
+    make_ipc_socket_path()
+}
+
+fn resolve_stream_ipc_socket() -> PathBuf {
+    let raw = std::env::var("ANIME_NYAA_IPC_SOCKET").ok();
+    resolve_stream_ipc_socket_from(raw.as_deref())
+}
+
 async fn run_stream(args: StreamArgs) -> Result<i32> {
     tokio::fs::create_dir_all(&args.output_dir)
         .await
@@ -138,7 +152,7 @@ async fn run_stream(args: StreamArgs) -> Result<i32> {
     let pid_file = args.output_dir.join("session.pid");
     let _ = tokio::fs::write(&pid_file, std::process::id().to_string()).await;
 
-    let ipc_socket = make_ipc_socket_path();
+    let ipc_socket = resolve_stream_ipc_socket();
     let _ = tokio::fs::remove_file(&ipc_socket).await;
 
     emit_status("Conectando aos peers do torrent…");
@@ -156,15 +170,15 @@ async fn run_stream(args: StreamArgs) -> Result<i32> {
     outcome
 }
 
-async fn stream_with_session(
-    session: Arc<Session>,
-    args: &StreamArgs,
-    ipc_socket: &Path,
-) -> Result<i32> {
-    let explicit_only_files = args.file_index.map(|idx| vec![idx]);
+async fn start_torrent_http_server(
+    session: &Arc<Session>,
+    magnet: &str,
+    file_index: Option<usize>,
+) -> Result<StreamServer> {
+    let explicit_only_files = file_index.map(|idx| vec![idx]);
     let response = session
         .add_torrent(
-            AddTorrent::from_url(args.magnet.as_str()),
+            AddTorrent::from_url(magnet),
             Some(AddTorrentOptions {
                 overwrite: true,
                 paused: explicit_only_files.is_none(),
@@ -193,7 +207,7 @@ async fn stream_with_session(
         })
         .context("failed to read torrent file metadata")?;
 
-    let selected_index = match args.file_index {
+    let selected_index = match file_index {
         Some(idx) => idx,
         None => select_largest_file(&file_lengths)
             .context("torrent contains no files to stream")?,
@@ -222,10 +236,71 @@ async fn stream_with_session(
     }
 
     let handle_for_server = Arc::clone(&handle);
-    let server = StreamServer::start(file_len, move || {
+    StreamServer::start(file_len, move || {
         Arc::clone(&handle_for_server).stream(selected_index)
     })
-    .await?;
+    .await
+}
+
+async fn run_serve(args: ServeArgs) -> Result<i32> {
+    tokio::fs::create_dir_all(&args.output_dir)
+        .await
+        .with_context(|| format!("failed to create output directory {}", args.output_dir.display()))?;
+
+    let pid_file = args.output_dir.join("session.pid");
+    let _ = tokio::fs::write(&pid_file, std::process::id().to_string()).await;
+
+    emit_status("Conectando aos peers do torrent…");
+
+    let session = Session::new_with_opts(args.output_dir.clone(), ephemeral_session_options())
+        .await
+        .context("failed to initialize BitTorrent session")?;
+
+    let outcome = async {
+        let server = start_torrent_http_server(&session, &args.magnet, args.file_index).await?;
+        let stream_url = server.stream_url();
+        {
+            let mut stdout = std::io::stdout().lock();
+            let _ = writeln!(stdout, "STREAM_URL:{stream_url}");
+            let _ = stdout.flush();
+        }
+        let mut sigint = signal(SignalKind::interrupt()).context("failed to bind SIGINT")?;
+        let mut sigterm = signal(SignalKind::terminate()).context("failed to bind SIGTERM")?;
+        let mut sighup = signal(SignalKind::hangup()).context("failed to bind SIGHUP")?;
+        let (stdin_tx, stdin_rx) = tokio::sync::oneshot::channel::<()>();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 64];
+            let mut handle = std::io::stdin().lock();
+            loop {
+                match handle.read(&mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+            let _ = stdin_tx.send(());
+        });
+        tokio::select! {
+            _ = stdin_rx => {}
+            _ = sigint.recv() => {}
+            _ = sigterm.recv() => {}
+            _ = sighup.recv() => {}
+        }
+        server.shutdown();
+        Ok(0)
+    }
+    .await;
+
+    session.stop().await;
+    cleanup_output_dir(&args.output_dir).await;
+    outcome
+}
+
+async fn stream_with_session(
+    session: Arc<Session>,
+    args: &StreamArgs,
+    ipc_socket: &Path,
+) -> Result<i32> {
+    let server = start_torrent_http_server(&session, &args.magnet, args.file_index).await?;
     let stream_url = server.stream_url();
 
     emit_status("Abrindo o reprodutor mpv…");
@@ -504,4 +579,25 @@ async fn download_with_session(
             )
         })?;
     Ok(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_stream_ipc_socket_from;
+    use std::path::Path;
+
+    #[test]
+    fn honors_ipc_socket_override_and_falls_back_when_blank() {
+        let overridden = resolve_stream_ipc_socket_from(Some("  /tmp/custom-nyaa-1.sock \n"));
+        assert_eq!(overridden, Path::new("/tmp/custom-nyaa-1.sock"));
+
+        let fallback = resolve_stream_ipc_socket_from(Some("   "));
+        assert!(
+            fallback
+                .file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with("nyaa-mpv-") && n.ends_with(".sock"))
+        );
+        assert_eq!(resolve_stream_ipc_socket_from(None).extension().and_then(|e| e.to_str()), Some("sock"));
+    }
 }

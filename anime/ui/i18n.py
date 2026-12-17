@@ -391,6 +391,9 @@ _PT_TO_EN = {
     'Comando MCP (stdio)': 'MCP command (stdio)',
     'Copiar config': 'Copy config',
     'Configuração MCP stdio copiada para a área de transferência.': 'MCP stdio config copied to clipboard.',
+    'Conectando aos peers do torrent para acessar o trecho…': 'Connecting to torrent peers to access segment…',
+    'Conectando ao torrent / baixando apenas o trecho (.wav)…': 'Connecting to torrent / fetching segment (.wav)…',
+    'Para torrents, informe um link magnet válido ou baixe o episódio.': 'For torrents, provide a valid magnet link or download the episode.',
 }
 
 _PT_PATTERNS = (
@@ -413,6 +416,7 @@ _PT_PATTERNS = (
     (re.compile(r'Prompt copiado!(.+) Envie junto com o áudio \((.+)\) usando “Copiar \.wav” ou “Abrir pasta” e depois clique em “Colar da IA”\.'), 'Prompt copied!{} Send with audio ({}) using “Copy .wav” or “Open folder”, then click “Paste from AI”.'),
     (re.compile(r'Prompt copiado! Envie junto com o áudio \((.+)\) usando “Copiar \.wav” ou “Abrir pasta” e depois clique em “Colar da IA”\.'), 'Prompt copied! Send with audio ({}) using “Copy .wav” or “Open folder”, then click “Paste from AI”.'),
     (re.compile(r'Arquivo de áudio copiado \((.+)\)\. Cole no chat da IA ou use “Abrir pasta”\.'), 'Audio file copied ({}). Paste in the AI chat or use “Open folder”.'),
+    (re.compile(r'Áudio copiado \(Ctrl\+V\): (.+)'), 'Audio copied (Ctrl+V): {}'),
     (re.compile(r'Áudio copiado: (.+)'), 'Audio copied: {}'),
     (re.compile(r'Timings extraídos da faixa (.+) \(ajustados para 00:00\)\.'), 'Timings extracted from track {} (shifted to 00:00).'),
     (re.compile(r'Prompt copiado! Cole na IA junto com o áudio \((.+)\) e depois clique em “Colar da IA”\.'), 'Prompt copied! Paste into AI with the audio ({}) and then click “Paste from AI”.'),

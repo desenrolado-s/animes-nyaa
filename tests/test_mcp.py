@@ -40,6 +40,10 @@ class McpServerTests(unittest.TestCase):
             responses = [json.loads(line) for line in out_buf.getvalue().strip().splitlines()]
             self.assertEqual([r['id'] for r in responses], [1, 2, 3, 4, 5])
             self.assertEqual(responses[0]['result']['serverInfo']['name'], 'anime-nyaa')
+            init_instructions = responses[0]['result'].get('instructions', '')
+            self.assertIn('probe_episode_media', init_instructions)
+            self.assertIn('{\\an8}', init_instructions)
+            self.assertIn('apply_custom_subtitle', init_instructions)
             tool_names = {t['name'] for t in responses[2]['result']['tools']}
             self.assertIn('search_batches', tool_names)
             self.assertIn('list_batch_episodes', tool_names)
@@ -100,6 +104,42 @@ class McpServerTests(unittest.TestCase):
                 })
             ep_body = json.loads(list_resp['result']['content'][0]['text'])
             self.assertEqual([e['episode_number'] for e in ep_body['episodes']], [1, 14])
+
+            # Archive.org fetch_item returns 'archive_files' and 'url' (not 'files'/'stream_url')
+            fake_archive = {
+                'title': 'Monster PTBR',
+                'magnet': 'https://archive.org/download/monster-ptbr',
+                'source_type': 'archive',
+                'archive_files': [
+                    {
+                        'index': 1,
+                        'name': 'TIPE MKV/Monster - Chapter 20 - Journey to Frankfurt.mkv',
+                        'size': '450 MB',
+                        'url': 'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2020.mkv',
+                    },
+                    {
+                        'index': 0,
+                        'name': 'TIPE MKV/Monster - Chapter 19 - Into the Abyss.mkv',
+                        'size': '440 MB',
+                        'url': 'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2019.mkv',
+                    },
+                ],
+            }
+            with patch('anime.services.archive.fetch_item', return_value=fake_archive):
+                arch_resp = srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 12,
+                    'method': 'tools/call',
+                    'params': {'name': 'list_batch_episodes', 'arguments': {'archive_url': 'https://archive.org/details/monster-ptbr'}},
+                })
+            arch_body = json.loads(arch_resp['result']['content'][0]['text'])
+            self.assertEqual(arch_body['source_type'], 'archive')
+            self.assertEqual(arch_body['count'], 2)
+            self.assertEqual([e['episode_number'] for e in arch_body['episodes']], [19, 20])
+            self.assertEqual(
+                arch_body['episodes'][0]['stream_url'],
+                'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2019.mkv',
+            )
 
     def test_extract_op_ed_audio_base64_and_apply_merged_subtitles(self):
         srv = AnimeMcpServer()
@@ -252,7 +292,9 @@ class McpServerTests(unittest.TestCase):
                     body = json.loads(resp.read().decode('utf-8'))
                 self.assertEqual(body['id'], 99)
                 self.assertTrue(json.loads(body['result']['content'][0]['text'])['paused'])
-                self.assertEqual(received[-1], ('player_control', {'action': 'pause', 'value': None}))
+                self.assertEqual(received[-1][0], 'player_control')
+                self.assertEqual(received[-1][1]['action'], 'pause')
+                self.assertIsNone(received[-1][1]['value'])
             finally:
                 http_srv.stop()
                 ctl_srv.stop()
@@ -286,6 +328,332 @@ class McpServerTests(unittest.TestCase):
                 'params': {'name': 'get_history', 'arguments': {'limit': 5}},
             })['result']['content'][0]['text'])
             self.assertEqual(hist['total'], 1)
+
+    def test_torrent_episode_probe_and_extract_via_http_bridge(self):
+        fake_probe = {
+            'format': {'duration': '1420.0'},
+            'chapters': [
+                {'title': 'Opening', 'start': 90.0, 'end': 180.0, 'duration': 90.0, 'role': 'op'},
+                {'title': 'Ending', 'start': 1320.0, 'end': 1410.0, 'duration': 90.0, 'role': 'ed'},
+            ],
+            'op_chapter': {'title': 'Opening', 'start': 90.0, 'end': 180.0, 'duration': 90.0, 'role': 'op'},
+            'ed_chapter': {'title': 'Ending', 'start': 1320.0, 'end': 1410.0, 'duration': 90.0, 'role': 'ed'},
+            'subtitle_tracks': [
+                {'sid': 1, 'subtitle_index': 0, 'codec': 'ass', 'lang': 'eng', 'title': 'English', 'is_text': True},
+            ],
+        }
+        fake_cues = [
+            {'index': 1, 'start': 1322.0, 'end': 1326.0, 'start_srt': '00:22:02,000', 'end_srt': '00:22:06,000', 'text': 'For the love of life'},
+        ]
+        magnet = 'magnet:?xt=urn:btih:monsterbatch999'
+
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            audio_wav = Path(home) / 'Monster_ED.wav'
+            audio_wav.write_bytes(b'RIFFdemo')
+            fake_report = {
+                'duration': 90.0,
+                'start_srt': '00:22:00,000',
+                'end_srt': '00:23:30,000',
+                'existing_sub_track': {'subtitle_index': 0, 'language': 'eng', 'title': 'English'},
+                'relative_cues': [{'start': 2.0, 'end': 6.0, 'text': 'For the love of life'}],
+                'audio_segments': [],
+                'srt_text': '1\n00:00:02,000 --> 00:00:06,000\nFor the love of life\n',
+            }
+            with (
+                patch('anime.services.torrent.acquire_torrent_stream_url', return_value='http://127.0.0.1:45555/video') as mock_acq,
+                patch('anime.services.media_probe.probe_media', return_value=fake_probe) as mock_probe,
+                patch('anime.services.media_probe.extract_subtitle_cues', return_value=fake_cues) as mock_cues,
+                patch('anime.services.media_probe.extract_audio_segment', return_value=audio_wav) as mock_audio,
+                patch('anime.services.media_probe.find_songrec', return_value='/usr/bin/songrec'),
+                patch('anime.services.media_probe.identify_song_with_songrec', return_value={'label': 'David Sylvian - For the Love of Life'}),
+                patch('anime.services.media_probe.build_segment_timing_report', return_value=fake_report),
+                patch('anime.services.lastfm.episode_themes_by_role', return_value={}),
+            ):
+                srv = AnimeMcpServer()
+                probe_res = json.loads(srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 41,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'probe_episode_media',
+                        'arguments': {
+                            'magnet': magnet,
+                            'file_index': 2,
+                            'file_name': '[Group] Monster - 02.mkv',
+                        },
+                    },
+                })['result']['content'][0]['text'])
+                self.assertTrue(probe_res['is_torrent_stream'])
+                self.assertEqual(probe_res['source'], 'http://127.0.0.1:45555/video')
+                self.assertEqual(probe_res['ed_chapter']['start'], 1320.0)
+                mock_acq.assert_called_with(magnet, 2)
+                mock_probe.assert_called_once_with('http://127.0.0.1:45555/video')
+
+                cues_res = json.loads(srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 42,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'extract_subtitle_cues',
+                        'arguments': {
+                            'magnet': magnet,
+                            'file_index': 2,
+                            'subtitle_index': 0,
+                            'start': 1320.0,
+                            'end': 1410.0,
+                        },
+                    },
+                })['result']['content'][0]['text'])
+                self.assertEqual(cues_res['count'], 1)
+                self.assertEqual(cues_res['cues'][0]['text'], 'For the love of life')
+                mock_cues.assert_called_once_with('http://127.0.0.1:45555/video', subtitle_index=0, start=1320.0, end=1410.0)
+
+                ai_res = json.loads(srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 43,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'extract_segment_for_ai',
+                        'arguments': {
+                            'segment_role': 'ed',
+                            'magnet': magnet,
+                            'file_index': 2,
+                            'file_name': '[Group] Monster - 02.mkv',
+                            'anime_title': 'Monster',
+                        },
+                    },
+                })['result']['content'][0]['text'])
+                self.assertEqual(ai_res['role'], 'ed')
+                self.assertEqual(ai_res['audio_path'], str(audio_wav))
+                self.assertIn('For the love of life', ai_res['srt_template'])
+                self.assertEqual(ai_res['subtitling_guide']['next_step']['tool'], 'apply_custom_subtitle')
+                self.assertEqual(mock_audio.call_args.args[0], 'http://127.0.0.1:45555/video')
+
+    def test_extract_segment_for_ai_compresses_oversized_audio_over_16mib(self):
+        srv = AnimeMcpServer()
+        fake_probe = {
+            'duration': 1420.0,
+            'subtitle_tracks': [
+                {'sid': 1, 'subtitle_index': 0, 'codec': 'ass', 'language': 'por', 'title': 'PT-BR', 'is_text': True},
+            ],
+            'chapters': [
+                {'title': 'Opening', 'start': 36.0, 'end': 127.5, 'duration': 91.5, 'role': 'op'},
+            ],
+            'op_chapter': {'title': 'Opening', 'start': 36.0, 'end': 127.5, 'duration': 91.5, 'role': 'op'},
+        }
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            def _make_sparse_big_wav(src, start, end, dest):
+                out = Path(dest)
+                out.parent.mkdir(parents=True, exist_ok=True)
+                with open(out, 'wb') as f:
+                    f.seek(17_574_638 - 1)
+                    f.write(b'\0')
+                return out
+
+            with (
+                patch('anime.services.media_probe.probe_media', return_value=fake_probe),
+                patch('anime.services.media_probe.extract_audio_segment', side_effect=_make_sparse_big_wav),
+                patch('anime.services.media_probe.find_songrec', return_value=None),
+                patch('anime.services.lastfm.episode_themes_by_role', return_value={}),
+                patch('anime.services.media_probe.build_segment_timing_report', return_value={
+                    'duration': 91.5,
+                    'start_srt': '00:00:36,000',
+                    'end_srt': '00:02:07,500',
+                    'existing_sub_track': None,
+                    'relative_cues': [],
+                    'audio_segments': [],
+                    'srt_text': '1\n00:00:00,000 --> 00:01:31,500\n[Opening]\n',
+                }),
+                patch('anime.services.media_probe.encode_audio_for_mcp', return_value=(b'WAV16KMONO', 'audio/wav', 'wav_16k_mono')) as mock_enc,
+            ):
+                resp = srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 55,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'extract_segment_for_ai',
+                        'arguments': {
+                            'segment_role': 'op',
+                            'stream_url': 'https://archive.org/download/monster/ep01.mkv',
+                            'file_name': 'Monster - 01.mkv',
+                            'include_audio_base64': True,
+                        },
+                    },
+                })
+            content = resp['result']['content']
+            self.assertEqual(len(content), 2)
+            self.assertEqual(content[1]['type'], 'audio')
+            self.assertEqual(content[1]['mimeType'], 'audio/wav')
+            body = json.loads(content[0]['text'])
+            self.assertTrue(body['audio_included'])
+            self.assertEqual(body['audio_transport_format'], 'wav_16k_mono')
+            self.assertNotIn('audio_base64_note', body)
+            mock_enc.assert_called_once()
+
+    def test_extract_segment_for_ai_populates_lrclib_synced_lyrics_and_search_tool(self):
+        srv = AnimeMcpServer()
+        fake_probe = {
+            'duration': 1420.0,
+            'subtitle_tracks': [],
+            'chapters': [
+                {'title': 'Opening', 'start': 0.0, 'end': 91.5, 'duration': 91.5, 'role': 'op'},
+            ],
+            'op_chapter': {'title': 'Opening', 'start': 0.0, 'end': 91.5, 'duration': 91.5, 'role': 'op'},
+        }
+        fake_lrclib = [
+            {
+                'id': 77,
+                'trackName': 'innocent arrogance',
+                'artistName': 'BiSH',
+                'albumName': 'innocent arrogance',
+                'duration': 91.0,
+                'syncedLyrics': '[00:04.00]Kimi to ita kioku\n[00:10.50]Innocent arrogance\n',
+                'plainLyrics': 'Kimi to ita kioku\nInnocent arrogance',
+            },
+        ]
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            def _fake_audio(src, start, end, dest):
+                p = Path(dest)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(b'RIFFTEST')
+                return p
+
+            with (
+                patch('anime.services.media_probe.probe_media', return_value=fake_probe),
+                patch('anime.services.media_probe.extract_audio_segment', side_effect=_fake_audio),
+                patch('anime.services.media_probe.find_songrec', return_value='/usr/bin/songrec'),
+                patch('anime.services.media_probe.identify_song_with_songrec', return_value={'artist': 'BiSH', 'track': 'innocent arrogance', 'label': 'innocent arrogance (BiSH)'}),
+                patch('anime.services.media_probe.build_segment_timing_report', return_value={
+                    'duration': 91.5,
+                    'start_srt': '00:00:00,000',
+                    'end_srt': '00:01:31,500',
+                    'existing_sub_track': None,
+                    'relative_cues': [],
+                    'audio_segments': [{'start': 4.0, 'end': 42.0}],
+                    'srt_text': '1\n00:00:04,000 --> 00:00:42,000\n[OP Linha 1]\n',
+                }),
+                patch('anime.services.lyrics._lrclib_request', return_value=fake_lrclib),
+            ):
+                ext_body = json.loads(srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 61,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'extract_segment_for_ai',
+                        'arguments': {
+                            'segment_role': 'op',
+                            'stream_url': 'https://archive.org/download/td/ep01.mkv',
+                            'file_name': 'TD - 01.mkv',
+                            'include_audio_base64': False,
+                        },
+                    },
+                })['result']['content'][0]['text'])
+                self.assertEqual(ext_body['subtitling_guide']['mode'], 'sync_with_audio_and_lyrics_reference')
+                self.assertIn('{\\an8}', ext_body['subtitling_guide']['srt_example'])
+                self.assertEqual(ext_body['lyrics']['provider'], 'lrclib')
+                self.assertEqual(ext_body['lyrics']['matched_from'], 'songrec')
+                self.assertIn('Kimi to ita kioku', ext_body['lyrics']['synced_srt_in_window'])
+                self.assertIn('LRCLIB', ext_body['ai_prompt'])
+
+                guide_res = srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 610,
+                    'method': 'resources/read',
+                    'params': {'uri': 'anime://guide'},
+                })
+                self.assertIn('apply_custom_subtitle', guide_res['result']['contents'][0]['text'])
+
+                # Calling with include_audio_base64=True automatically copies .wav to clipboard
+                with patch('anime.services.app_control.copy_file_to_clipboard', return_value={
+                    'copied': True,
+                    'method': 'gtk',
+                    'file_path': ext_body['audio_path'],
+                    'file_name': 'TD - 01 - OP.wav',
+                }) as mock_clip:
+                    ext_b64_body = json.loads(srv.handle_message({
+                        'jsonrpc': '2.0',
+                        'id': 611,
+                        'method': 'tools/call',
+                        'params': {
+                            'name': 'extract_segment_for_ai',
+                            'arguments': {
+                                'segment_role': 'op',
+                                'stream_url': 'https://archive.org/download/td/ep01.mkv',
+                                'file_name': 'TD - 01.mkv',
+                                'include_audio_base64': True,
+                            },
+                        },
+                    })['result']['content'][0]['text'])
+                    self.assertTrue(ext_b64_body['audio_copied_to_clipboard'])
+                    self.assertEqual(ext_b64_body['clipboard_method'], 'gtk')
+                    mock_clip.assert_called_once()
+
+                    # Standalone copy_audio_to_clipboard reuses _last_audio_path automatically
+                    clip_tool = json.loads(srv.handle_message({
+                        'jsonrpc': '2.0',
+                        'id': 612,
+                        'method': 'tools/call',
+                        'params': {'name': 'copy_audio_to_clipboard', 'arguments': {}},
+                    })['result']['content'][0]['text'])
+                    self.assertTrue(clip_tool['copied'])
+                    self.assertEqual(mock_clip.call_count, 2)
+
+                tool_body = json.loads(srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 62,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'search_song_lyrics',
+                        'arguments': {'artist': 'BiSH', 'track': 'innocent arrogance', 'duration_seconds': 91.5},
+                    },
+                })['result']['content'][0]['text'])
+                self.assertTrue(tool_body['found'])
+                self.assertEqual(tool_body['lyrics']['artist_name'], 'BiSH')
+
+    def test_multi_player_ipc_wait_and_stop_all_forwarding(self):
+        captured: list[tuple[str, dict]] = []
+
+        def _fake_live(action: str, params: dict):
+            captured.append((action, params))
+            if action == 'play_episode':
+                sid = 2 if params.get('magnet') else 1
+                return {'playing': True, 'session_id': sid, 'ipc_socket': f'/tmp/s{sid}.sock', 'active_players_count': sid}
+            if action == 'player_control':
+                if params.get('action') == 'stop_all':
+                    return {'stopped': True, 'closed_session_ids': [1, 2], 'remaining_players': 0}
+                return {'session_id': params.get('session_id') or 2, 'paused': True}
+            return {'ok': True}
+
+        srv = AnimeMcpServer(live_handler=_fake_live)
+        play_res = json.loads(srv.handle_message({
+            'jsonrpc': '2.0',
+            'id': 71,
+            'method': 'tools/call',
+            'params': {
+                'name': 'play_episode',
+                'arguments': {'magnet': 'magnet:?xt=urn:btih:sg0ep23', 'file_index': 22, 'close_existing': False},
+            },
+        })['result']['content'][0]['text'])
+        self.assertEqual(play_res['session_id'], 2)
+        self.assertIn('10–60s', play_res['startup_hint'])
+
+        ctl_res = json.loads(srv.handle_message({
+            'jsonrpc': '2.0',
+            'id': 72,
+            'method': 'tools/call',
+            'params': {'name': 'player_control', 'arguments': {'action': 'pause', 'session_id': 1, 'wait_seconds': 15}},
+        })['result']['content'][0]['text'])
+        self.assertEqual(ctl_res['session_id'], 1)
+        self.assertEqual(captured[-1][1]['session_id'], 1)
+        self.assertEqual(captured[-1][1]['wait_seconds'], 15)
+
+        stop_all = json.loads(srv.handle_message({
+            'jsonrpc': '2.0',
+            'id': 73,
+            'method': 'tools/call',
+            'params': {'name': 'player_control', 'arguments': {'action': 'stop_all'}},
+        })['result']['content'][0]['text'])
+        self.assertEqual(stop_all['closed_session_ids'], [1, 2])
 
 
 if __name__ == '__main__':

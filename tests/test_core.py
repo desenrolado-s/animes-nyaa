@@ -1112,6 +1112,242 @@ class DownloaderAndMediaProbeTests(unittest.TestCase):
             self.assertIsNotNone(rec)
             self.assertEqual(rec[1].get('subtitle_sid'), 2)
 
+    def test_torrent_stream_bridge_acquire_reuse_and_release(self):
+        import io
+        statuses = []
+        created_procs = []
+
+        class _FakeBridgeProc:
+            def __init__(self):
+                self.pid = 43210
+                self.stdin = io.StringIO()
+                self.stdout = io.StringIO(
+                    'STATUS:Fetching torrent metadata...\n'
+                    'STREAM_URL:http://127.0.0.1:44444/video\n'
+                )
+                self._rc = None
+
+            def poll(self):
+                return self._rc
+
+            def terminate(self):
+                self._rc = 0
+
+            def wait(self, timeout=None):
+                self._rc = 0
+                return 0
+
+        def _fake_popen(*args, **kwargs):
+            proc = _FakeBridgeProc()
+            proc._cmd = args[0]
+            created_procs.append(proc)
+            return proc
+
+        try:
+            with (
+                tempfile.TemporaryDirectory() as home,
+                patch.object(Path, 'home', return_value=Path(home)),
+                patch('anime.services.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
+                patch('anime.services.torrent._streamer_supports_serve', return_value=True),
+                patch('anime.services.torrent._terminate_process', side_effect=lambda p: p.terminate()),
+                patch('anime.services.torrent.subprocess.Popen', side_effect=_fake_popen),
+            ):
+                magnet = 'magnet:?xt=urn:btih:bridge123'
+                url1 = torrent.acquire_torrent_stream_url(
+                    magnet,
+                    file_index=3,
+                    owner='ui',
+                    on_status=statuses.append,
+                )
+                url2 = torrent.acquire_torrent_stream_url(
+                    magnet,
+                    file_index=3,
+                    owner='mcp',
+                )
+                self.assertEqual(url1, 'http://127.0.0.1:44444/video')
+                self.assertEqual(url2, url1)
+                self.assertEqual(len(created_procs), 1)
+                self.assertEqual(created_procs[0]._cmd[:4], ['/usr/bin/anime-stream', 'serve', magnet, '3'])
+                self.assertTrue(any('Fetching torrent metadata' in msg for msg in statuses))
+
+                torrent.release_torrent_stream(magnet, file_index=3, owner='ui')
+                self.assertIn((magnet, 3), torrent._ACTIVE_BRIDGES)
+
+                torrent.release_torrent_stream(magnet, file_index=3, owner='mcp')
+                self.assertNotIn((magnet, 3), torrent._ACTIVE_BRIDGES)
+                self.assertEqual(created_procs[0].poll(), 0)
+        finally:
+            torrent.shutdown_torrent_streams()
+
+    def test_encode_audio_for_mcp_transcodes_large_wav_to_compact_format(self):
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as home:
+            big_wav = Path(home) / 'Monster_OP.wav'
+            big_wav.write_bytes(b'R' * 240)
+            ran_cmds = []
+
+            def _fake_run(cmd, **_kwargs):
+                ran_cmds.append(cmd)
+                Path(cmd[-1]).write_bytes(b'RIFFCOMPACT')
+                return SimpleNamespace(returncode=0, stdout='', stderr='')
+
+            with (
+                patch('anime.services.media_probe.find_ffmpeg', return_value='/usr/bin/ffmpeg'),
+                patch('anime.services.media_probe.subprocess.run', side_effect=_fake_run),
+            ):
+                data, mime, preset = media_probe.encode_audio_for_mcp(
+                    big_wav,
+                    max_bytes=120,
+                    soft_target_bytes=80,
+                )
+            self.assertEqual(data, b'RIFFCOMPACT')
+            self.assertEqual(mime, 'audio/wav')
+            self.assertEqual(preset, 'wav_16k_mono')
+            self.assertEqual(len(ran_cmds), 1)
+            self.assertIn('16000', ran_cmds[0])
+
+            # Fallback to smaller mp3 when 16k mono wav still exceeds max_bytes
+            ran_cmds.clear()
+
+            def _fake_run_fallback(cmd, **_kwargs):
+                ran_cmds.append(cmd)
+                out_file = Path(cmd[-1])
+                if out_file.suffix == '.wav':
+                    out_file.write_bytes(b'W' * 150)
+                else:
+                    out_file.write_bytes(b'MP3OK')
+                return SimpleNamespace(returncode=0, stdout='', stderr='')
+
+            with (
+                patch('anime.services.media_probe.find_ffmpeg', return_value='/usr/bin/ffmpeg'),
+                patch('anime.services.media_probe.subprocess.run', side_effect=_fake_run_fallback),
+            ):
+                data, mime, preset = media_probe.encode_audio_for_mcp(
+                    big_wav,
+                    max_bytes=120,
+                    soft_target_bytes=80,
+                )
+            self.assertEqual(data, b'MP3OK')
+            self.assertEqual(mime, 'audio/mpeg')
+            self.assertEqual(preset, 'mp3_64k')
+            self.assertEqual(len(ran_cmds), 2)
+
+    def test_lyrics_lrc_parser_lrclib_ranking_and_adaptive_audio_segments(self):
+        from types import SimpleNamespace
+        from anime.services import lyrics
+
+        parsed = lyrics.parse_lrc_lyrics(
+            '[ti:innocent arrogance]\n'
+            '[00:05.50]First line here\n'
+            '[00:12.00][01:38.00]Repeated chorus\n',
+            segment_duration=90.0,
+        )
+        self.assertEqual(len(parsed), 3)
+        self.assertEqual(parsed[0]['text'], 'First line here')
+        self.assertEqual(parsed[0]['start_srt'], '00:00:05,500')
+        self.assertEqual(parsed[0]['end'], 12.0)
+
+        fake_results = [
+            {
+                'id': 1,
+                'trackName': 'innocent arrogance',
+                'artistName': 'BiSH',
+                'duration': 240.0,
+                'syncedLyrics': '[00:10.00]Full version line\n',
+                'plainLyrics': 'Full version line',
+            },
+            {
+                'id': 2,
+                'trackName': 'innocent arrogance (TV Size)',
+                'artistName': 'BiSH',
+                'duration': 90.0,
+                'syncedLyrics': '[00:08.50]TV version line\n[00:14.00]Second TV line\n',
+                'plainLyrics': 'TV version line\nSecond TV line',
+            },
+        ]
+        with patch('anime.services.lyrics._lrclib_request', return_value=fake_results):
+            found = lyrics.search_lrclib_lyrics(artist='BiSH', track='innocent arrogance', duration_seconds=91.5)
+        self.assertIsNotNone(found)
+        self.assertEqual(found['id'], 2)
+        self.assertTrue(found['tv_size_match'])
+        self.assertIn('TV version line', found['synced_srt_in_window'])
+
+        # Adaptive detect_audio_segments fallback when standard -26dB finds nothing
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / 'op.wav'
+            wav.write_bytes(b'RIFFdemo')
+            outputs = [
+                SimpleNamespace(returncode=0, stderr='Duration: 00:01:30.00, bitrate: 1536 kb/s\n'),
+                SimpleNamespace(returncode=0, stderr='[Parsed_volumedetect_0] mean_volume: -14.0 dB\n'),
+                SimpleNamespace(
+                    returncode=0,
+                    stderr=(
+                        '[Parsed_silencedetect_0] silence_start: 0.0\n'
+                        '[Parsed_silencedetect_0] silence_end: 4.0\n'
+                        '[Parsed_silencedetect_0] silence_start: 20.0\n'
+                        '[Parsed_silencedetect_0] silence_end: 21.0\n'
+                    ),
+                ),
+            ]
+            with (
+                patch('anime.services.media_probe.find_ffmpeg', return_value='/usr/bin/ffmpeg'),
+                patch('anime.services.media_probe.subprocess.run', side_effect=outputs),
+            ):
+                segs = media_probe.detect_audio_segments(wav)
+            self.assertEqual(segs[0], {'start': 4.0, 'end': 20.0})
+
+    def test_app_control_copy_file_to_clipboard_live_and_wl_copy_fallback(self):
+        import io
+        from anime.services import app_control
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / 'Theme - OP.wav'
+            wav.write_bytes(b'RIFFdemo')
+
+            live_calls = []
+
+            def _live(action, params):
+                live_calls.append((action, params))
+                return {'copied': True, 'method': 'gtk', 'file_path': params['file_path'], 'file_name': wav.name}
+
+            res_live = app_control.copy_file_to_clipboard(wav, live_caller=_live)
+            self.assertTrue(res_live['copied'])
+            self.assertEqual(res_live['method'], 'gtk')
+            self.assertEqual(live_calls[0][0], 'copy_file_to_clipboard')
+
+            # Headless fallback to wl-copy when live app is absent
+            captured = {}
+
+            class _FakePipe(io.BytesIO):
+                def close(self):
+                    captured['stdin_bytes'] = self.getvalue()
+                    super().close()
+
+            class _FakeWlProc:
+                def __init__(self):
+                    self.stdin = _FakePipe()
+
+                def poll(self):
+                    return None
+
+            fake_proc = _FakeWlProc()
+
+            def _fake_popen(cmd, **kwargs):
+                captured['cmd'] = cmd
+                return fake_proc
+
+            with (
+                patch.dict(os.environ, {'WAYLAND_DISPLAY': 'wayland-0'}, clear=False),
+                patch('anime.services.app_control.send_control_command', return_value=None),
+                patch('anime.services.app_control.shutil.which', side_effect=lambda name: '/usr/bin/wl-copy' if name == 'wl-copy' else None),
+                patch('anime.services.app_control.subprocess.Popen', side_effect=_fake_popen),
+            ):
+                res_wl = app_control.copy_file_to_clipboard(wav)
+            self.assertEqual(res_wl['method'], 'wl-copy')
+            self.assertEqual(captured['cmd'], ['/usr/bin/wl-copy', '--type', 'text/uri-list'])
+            self.assertIn(wav.resolve().as_uri().encode('utf-8'), captured['stdin_bytes'])
+
 
 if __name__ == '__main__':
     unittest.main()

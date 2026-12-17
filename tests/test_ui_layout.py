@@ -1931,3 +1931,293 @@ class DetailLayoutTests(unittest.TestCase):
             win.close()
             flush()
 
+    def test_episode_options_torrent_magnet_probes_ai_prompt_and_releases_bridge(self):
+        fake_probe = {
+            'subtitle_tracks': [
+                {'sid': 1, 'subtitle_index': 0, 'codec': 'ass', 'lang': 'eng', 'title': 'English', 'is_text': True},
+            ],
+            'chapters': [
+                {'title': 'Opening', 'start': 90.0, 'end': 180.0, 'duration': 90.0, 'role': 'op'},
+            ],
+        }
+        fake_probe['op_chapter'] = fake_probe['chapters'][0]
+
+        def flush(rounds=5):
+            ctx = GLib.MainContext.default()
+            for _ in range(rounds):
+                while ctx.pending():
+                    ctx.iteration(False)
+                time.sleep(0.015)
+
+        def collect_widgets(root):
+            found = {}
+            stack = [root]
+            while stack:
+                w = stack.pop()
+                if isinstance(w, Gtk.Buildable):
+                    wid = Gtk.Buildable.get_buildable_id(w)
+                    if wid:
+                        found[wid] = w
+                for attr in ('get_content', 'get_titlebar', 'get_child'):
+                    if hasattr(w, attr):
+                        c = getattr(w, attr)()
+                        if c is not None:
+                            stack.append(c)
+                if hasattr(w, 'get_first_child'):
+                    ch = w.get_first_child()
+                    while ch is not None:
+                        stack.append(ch)
+                        ch = ch.get_next_sibling()
+            return found
+
+        magnet = 'magnet:?xt=urn:btih:nyatorrent04'
+        bridge_url = 'http://127.0.0.1:46666/video'
+        copied = []
+
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            audio_wav = Path(home) / 'Monster_OP.wav'
+            audio_wav.write_bytes(b'RIFFdemo')
+            fake_report = {
+                'duration': 90.0,
+                'start_srt': '00:01:30,000',
+                'end_srt': '00:03:00,000',
+                'existing_sub_track': {'subtitle_index': 0, 'language': 'eng', 'title': 'English'},
+                'relative_cues': [],
+                'audio_segments': [],
+                'srt_text': '1\n00:00:00,000 --> 00:00:05,000\n[Legenda]\n',
+            }
+            with (
+                patch('anime.services.torrent.acquire_torrent_stream_url', return_value=bridge_url) as mock_acq,
+                patch('anime.services.torrent.release_torrent_stream') as mock_rel,
+                patch('anime.services.media_probe.probe_media', return_value=fake_probe) as mock_probe,
+                patch('anime.services.media_probe.extract_audio_segment', return_value=audio_wav) as mock_audio,
+                patch('anime.services.media_probe.find_songrec', return_value='/usr/bin/songrec'),
+                patch('anime.services.media_probe.identify_song_with_songrec', return_value={'label': 'Kuniaki Haishima - Grain'}),
+                patch('anime.services.media_probe.build_segment_timing_report', return_value=fake_report) as mock_report,
+                patch('anime.services.lastfm.episode_themes_by_role', return_value={}),
+                patch.object(Gdk.Clipboard, 'set', side_effect=lambda *args: copied.append(args[-1])),
+                patch.object(self.app, 'find_downloaded_episode', return_value=None),
+            ):
+                self.app.open_episode_options(
+                    {'title': '[Group] Monster - 04.mkv', 'magnet': magnet, 'file_index': 4},
+                    use_current_anime=True,
+                    file_index=4,
+                    file_name='[Group] Monster - 04.mkv',
+                    episode_number=4,
+                )
+                flush(rounds=20)
+                win = self.app.episode_options_window
+                widgets = collect_widgets(win)
+
+                mock_acq.assert_called_once()
+                self.assertEqual(mock_acq.call_args.args[:2], (magnet, 4))
+                mock_probe.assert_called_once_with(bridge_url)
+                self.assertEqual(widgets['op_chapter_combo'].get_selected(), 1)
+                self.assertTrue(widgets['subtitle_track_dropdown'].get_sensitive())
+                self.assertTrue(widgets['copy_ai_prompt_button'].get_sensitive())
+
+                widgets['copy_ai_prompt_button'].emit('clicked')
+                flush(rounds=20)
+
+                self.assertEqual(mock_audio.call_args.args[0], bridge_url)
+                self.assertEqual(mock_report.call_args.args[0], bridge_url)
+                self.assertEqual(len(copied), 1)
+                self.assertIn('Grain', copied[0])
+
+                win.close()
+                flush()
+                mock_rel.assert_called_once()
+                self.assertEqual(mock_rel.call_args.args[:2], (magnet, 4))
+
+    def test_live_control_copy_file_to_clipboard_sets_gdk_content(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / 'Heavenly - OP.wav'
+            wav.write_bytes(b'RIFFdemo')
+            set_calls = []
+            clipboard = self.app.window.get_clipboard()
+            with patch.object(clipboard, 'set_content', side_effect=set_calls.append):
+                res = self.app._execute_live_control_on_main('copy_file_to_clipboard', {'file_path': str(wav)})
+            self.assertTrue(res['copied'])
+            self.assertEqual(res['method'], 'gtk')
+            self.assertEqual(res['file_name'], 'Heavenly - OP.wav')
+            self.assertEqual(len(set_calls), 1)
+            self.assertIsInstance(set_calls[0], Gdk.ContentProvider)
+
+    def test_play_item_keeps_overlay_sub_file_when_explicit_subtitle_sid_passed(self):
+        import json as _json
+        from anime.services import downloader
+
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            mkv = Path(home) / '[Erai-raws] Tengoku Daimakyou - 13.mkv'
+            mkv.write_bytes(b'mkv-bytes')
+            custom_srt = Path(home) / 'Tengoku Daimakyou - 13 - legenda.srt'
+            custom_srt.write_text('1\n00:00:05,000 --> 00:00:09,000\n{\\an8}innocent arrogance\n', encoding='utf-8')
+            Path(f'{custom_srt}.parts.json').write_text(
+                _json.dumps({'op': custom_srt.read_text(encoding='utf-8')}),
+                encoding='utf-8',
+            )
+            magnet = 'magnet:?xt=urn:btih:tengoku13'
+            downloader.register_custom_subtitle(
+                custom_srt,
+                magnet=magnet,
+                file_index=12,
+                file_name=mkv.name,
+                subtitle_sid=2,
+            )
+
+            with (
+                patch('anime.ui.results_ui.subprocess.Popen') as mock_popen,
+                patch('anime.ui.results_ui.shutil.which', return_value='/usr/bin/mpv'),
+            ):
+                proc = mock_popen.return_value
+                proc.poll.return_value = None
+                proc.wait.return_value = 0
+                proc.stdout = None
+                proc.returncode = 0
+
+                # Simulate MCP play_episode passing explicit subtitle_sid=2 + file_path
+                live_res = self.app._execute_live_control_on_main('play_episode', {
+                    'file_path': str(mkv),
+                    'magnet': magnet,
+                    'file_index': 12,
+                    'file_name': mkv.name,
+                    'subtitle_sid': 2,
+                    'use_local': True,
+                })
+                self.assertTrue(live_res['playing'])
+                self.assertTrue(live_res['custom_subtitle_attached'])
+                self.assertTrue(live_res['is_overlay'])
+                cmd = mock_popen.call_args.args[0]
+                self.assertIn('--sid=2', cmd)
+                self.assertIn(f'--sub-file={custom_srt}', cmd)
+                self.assertIn('--secondary-sid=auto', cmd)
+                self.assertIn('--secondary-sub-pos=100', cmd)
+                self.assertIn('--secondary-sub-ass-override=no', cmd)
+
+            # Same check for non-downloaded torrent stream path when subtitle_sid=2 is passed explicitly
+            with (
+                patch('anime.services.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
+                patch('anime.ui.results_ui.subprocess.Popen') as mock_popen,
+                patch('anime.ui.results_ui.shutil.which', return_value='/usr/bin/mpv'),
+            ):
+                proc = mock_popen.return_value
+                proc.poll.return_value = None
+                proc.wait.return_value = 0
+                proc.stdout = None
+                proc.returncode = 0
+                self.app.play_item(
+                    {'title': mkv.name, 'magnet': magnet},
+                    use_current_anime=False,
+                    file_index=12,
+                    file_name=mkv.name,
+                    subtitle_sid=2,
+                    use_local=False,
+                )
+                env = mock_popen.call_args.kwargs['env']
+                self.assertEqual(env['ANIME_NYAA_SUBTITLE_FILE'], str(custom_srt))
+                self.assertEqual(env['ANIME_NYAA_SUBTITLE_SID'], '2')
+                self.assertEqual(env['ANIME_NYAA_SECONDARY_SID'], 'auto')
+
+    def test_multi_mpv_concurrent_sessions_ipc_loading_and_selective_stop(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            mkv = Path(home) / 'Show - 01.mkv'
+            mkv.write_bytes(b'mkv')
+            magnet = 'magnet:?xt=urn:btih:sg0'
+
+            procs = []
+
+            def _make_proc(*_args, **_kwargs):
+                class _FakeProc:
+                    def __init__(self, pid):
+                        self.pid = pid
+                        self.stdout = None
+                        self.returncode = 0
+                        self._done = threading.Event()
+
+                    def poll(self):
+                        return 0 if self._done.is_set() else None
+
+                    def wait(self, timeout=None):
+                        self._done.wait(timeout=timeout if timeout is not None else 5.0)
+                        return 0
+
+                    def terminate(self):
+                        self._done.set()
+
+                p = _FakeProc(50000 + len(procs))
+                procs.append(p)
+                return p
+
+            with (
+                patch('anime.services.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
+                patch('anime.ui.results_ui.subprocess.Popen', side_effect=_make_proc) as mock_popen,
+                patch('anime.ui.results_ui.shutil.which', return_value='/usr/bin/mpv'),
+                patch('anime.application.os.killpg', side_effect=OSError('no pgid in test')),
+            ):
+                res1 = self.app._dispatch_live_control('play_episode', {
+                    'file_path': str(mkv),
+                    'file_name': mkv.name,
+                    'episode_number': 1,
+                })
+                res2 = self.app._dispatch_live_control('play_episode', {
+                    'magnet': magnet,
+                    'file_index': 22,
+                    'file_name': 'Steins;Gate 0 - 23.mkv',
+                    'episode_number': 23,
+                    'use_local': False,
+                })
+                sid1 = res1['session_id']
+                sid2 = res2['session_id']
+                self.assertNotEqual(sid1, sid2)
+                self.assertEqual(res2['active_players_count'], 2)
+
+                # Torrent launch must inherit the exact pre-assigned IPC socket
+                torrent_env = mock_popen.call_args_list[1].kwargs['env']
+                self.assertEqual(torrent_env['ANIME_NYAA_IPC_SOCKET'], res2['ipc_socket'])
+                self.assertNotEqual(res1['ipc_socket'], res2['ipc_socket'])
+
+                # Dismissing the 4s UI banner must NOT drop self.playback_process
+                self.app.dismiss_playback_status(sid2)
+                self.assertIsNotNone(self.app.playback_process)
+
+                # Before socket binds on disk, get_state clearly reports phase='loading', ipc_ready=False
+                state_loading = self.app._dispatch_live_control('get_state', {})
+                self.assertEqual(state_loading['player_count'], 2)
+                p2_loading = next(p for p in state_loading['players'] if p['session_id'] == sid2)
+                self.assertEqual(p2_loading['phase'], 'loading')
+                self.assertFalse(p2_loading['ipc_ready'])
+                self.assertIn('loading_note', p2_loading)
+
+                # player_control while loading gives clear loading message instead of 'no mpv active'
+                with self.assertRaises(RuntimeError) as ctx:
+                    self.app._dispatch_live_control('player_control', {
+                        'action': 'pause',
+                        'session_id': sid2,
+                        'wait_seconds': 0,
+                    })
+                self.assertIn('ainda está carregando', str(ctx.exception))
+
+                # Once sockets exist, both sessions report live IPC status independently
+                Path(res1['ipc_socket']).write_text('', encoding='ascii')
+                Path(res2['ipc_socket']).write_text('', encoding='ascii')
+                with (
+                    patch('anime.application.app_control.send_mpv_ipc_command', return_value=None) as mock_ipc_cmd,
+                    patch('anime.application.app_control.query_mpv_status', return_value={'paused': True, 'position': 42.0, 'sid': 2}),
+                ):
+                    paused_1 = self.app._dispatch_live_control('player_control', {'action': 'pause', 'session_id': sid1})
+                    self.assertEqual(paused_1['session_id'], sid1)
+                    self.assertEqual(mock_ipc_cmd.call_args.args[0], res1['ipc_socket'])
+
+                    # Close only session 1; session 2 stays alive
+                    stop1 = self.app._dispatch_live_control('player_control', {'action': 'stop', 'session_id': sid1})
+                    self.assertTrue(stop1['stopped'])
+                    self.assertEqual(stop1['remaining_players'], 1)
+                    self.assertEqual(procs[0].poll(), 0)
+                    self.assertIsNone(procs[1].poll())
+
+                    # Close remaining sessions via stop_all
+                    stop_all = self.app._dispatch_live_control('player_control', {'action': 'stop_all'})
+                    self.assertTrue(stop_all['stopped'])
+                    self.assertEqual(stop_all['remaining_players'], 0)
+                    self.assertEqual(procs[1].poll(), 0)
+

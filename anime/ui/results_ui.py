@@ -1205,12 +1205,16 @@ class ResultsUI:
             progress_state = {'position': 0.0, 'duration': 0.0, 'percent': 0.0, 'watched_committed': False, 'last_saved_at': 0.0, 'eof': False}
 
         def emit_status(text: str, is_playing: bool = False) -> None:
+            if hasattr(self, '_update_playback_session'):
+                self._update_playback_session(
+                    session_id,
+                    phase='playing' if is_playing else 'loading',
+                    status_text=text,
+                )
             if hasattr(self, 'update_playback_status'):
                 GLib.idle_add(self.update_playback_status, text, is_playing, session_id)
 
         def is_cancelled_or_stale() -> bool:
-            if session_id is not None and session_id != getattr(self, 'current_playback_session_id', session_id):
-                return True
             return session_id in getattr(self, 'cancelled_playback_sessions', ())
 
         def maybe_query_overlay_tracks() -> None:
@@ -1257,6 +1261,7 @@ class ResultsUI:
                 return
 
             emit_status(tr('Carregando stream no mpv…'))
+            last_status_at = time.monotonic()
             init_cmds = (
                 '{"command":["observe_property",1,"time-pos"]}\n'
                 '{"command":["observe_property",2,"playback-time"]}\n'
@@ -1339,6 +1344,13 @@ class ResultsUI:
                             field, val = update
                             progress_state[field] = val
                             self._handle_playback_progress_sample(progress_context, progress_state)
+                            if hasattr(self, '_update_playback_session'):
+                                self._update_playback_session(
+                                    session_id,
+                                    position=progress_state['position'],
+                                    duration=progress_state['duration'],
+                                    percent=progress_state['percent'],
+                                )
                 except socket.timeout:
                     pass
                 except OSError:
@@ -1374,12 +1386,21 @@ class ResultsUI:
                   episode_number=None, stream_url=None, track_progress=True, subtitle_sid=None,
                   subtitle_file=None, use_local=True):
         direct_url = stream_url or item.get('stream_url')
-        local_path = (
-            self.find_downloaded_episode(
-                item, file_index=file_index, file_name=file_name, stream_url=direct_url,
-            )
-            if use_local and hasattr(self, 'find_downloaded_episode')
+        explicit_local = (
+            Path(item['file_path']).expanduser()
+            if (use_local and isinstance(item, dict) and item.get('file_path'))
             else None
+        )
+        local_path = (
+            explicit_local
+            if (explicit_local is not None and explicit_local.is_file())
+            else (
+                self.find_downloaded_episode(
+                    item, file_index=file_index, file_name=file_name, stream_url=direct_url,
+                )
+                if use_local and hasattr(self, 'find_downloaded_episode')
+                else None
+            )
         )
         resolved_sub_file = subtitle_file
         custom_record: tuple[Path, dict[str, Any]] | None = downloader.find_custom_subtitle_record(
@@ -1388,7 +1409,7 @@ class ResultsUI:
             file_name=file_name,
             stream_url=direct_url,
         )
-        if resolved_sub_file is None and subtitle_sid is None:
+        if resolved_sub_file is None:
             if hasattr(self, 'find_custom_subtitle_file'):
                 resolved_sub_file = self.find_custom_subtitle_file(
                     item, file_index=file_index, file_name=file_name, stream_url=direct_url,
@@ -1461,8 +1482,8 @@ class ResultsUI:
         ipc_socket_path = None
         try:
             child_environment = self._child_environment()
+            ipc_socket_path = self._make_mpv_ipc_socket_path()
             if direct_target:
-                ipc_socket_path = self._make_mpv_ipc_socket_path()
                 command = [
                     mpv,
                     '--quiet',
@@ -1506,6 +1527,8 @@ class ResultsUI:
                     command.append(f'--sid={int(subtitle_sid)}')
                 command.append(direct_target)
             else:
+                if ipc_socket_path:
+                    child_environment['ANIME_NYAA_IPC_SOCKET'] = ipc_socket_path
                 if start_seconds > 0:
                     child_environment['ANIME_NYAA_START_SECONDS'] = str(start_seconds)
                 if sub_file_arg and is_overlay_sub:
@@ -1587,17 +1610,7 @@ class ResultsUI:
         self.playback_session_counter = session_id
         self.current_playback_session_id = session_id
         self._loading_direct_url = direct_target or None
-        self._active_mpv_ipc_socket = ipc_socket_path
         display_title = file_name or item.get('title', 'Anime')
-        self._active_playback_info = {
-            'title': display_title,
-            'episode_number': episode_number,
-            'anime_id': anime_id,
-            'file_name': file_name,
-            'stream_url': direct_url,
-            'is_local': local_path is not None,
-            'direct_stream': bool(direct_target),
-        }
         if start_seconds > 0:
             resume_ts = watch_progress.format_timestamp(start_seconds)
             if local_path is not None:
@@ -1620,6 +1633,34 @@ class ResultsUI:
             )
         else:
             initial_status = tr('Conectando ao WebTorrent…')
+        session_entry = {
+            'session_id': session_id,
+            'process': process,
+            'pid': process.pid,
+            'ipc_socket': ipc_socket_path,
+            'playback_directory': playback_directory,
+            'started_at': time.time(),
+            'phase': 'loading',
+            'status_text': initial_status,
+            'title': display_title,
+            'episode_number': episode_number,
+            'anime_id': anime_id,
+            'file_name': file_name,
+            'stream_url': direct_url,
+            'magnet': item.get('magnet'),
+            'file_index': file_index,
+            'is_local': local_path is not None,
+            'direct_stream': bool(direct_target),
+            'position': start_seconds,
+            'duration': 0.0,
+            'percent': 0.0,
+        }
+        if hasattr(self, '_register_playback_session'):
+            self._register_playback_session(session_id, session_entry)
+        else:
+            self._active_mpv_ipc_socket = ipc_socket_path
+            self._active_playback_info = dict(session_entry)
+            self._active_playback_info.pop('process', None)
         if hasattr(self, 'show_playback_status'):
             self.show_playback_status(display_title, initial_status, process, session_id=session_id)
         else:
@@ -1638,6 +1679,13 @@ class ResultsUI:
             kwargs={'overlay_sub_file': overlay_sub_for_ipc},
             daemon=True,
         ).start()
+        return {
+            'session_id': session_id,
+            'ipc_socket': ipc_socket_path,
+            'is_local': local_path is not None,
+            'direct_stream': bool(direct_target),
+            'phase': 'loading',
+        }
 
     def scrobble_episode_themes(self: AnimeAppProtocol, anime_id, episode_number, anime_title, credentials, timestamp):
         try:
@@ -1694,21 +1742,36 @@ class ResultsUI:
                                 progress_state['duration'] = dur
                                 progress_state['percent'] = pct
                                 self._handle_playback_progress_sample(progress_context, progress_state)
+                                if hasattr(self, '_update_playback_session'):
+                                    self._update_playback_session(
+                                        session_id,
+                                        phase='playing',
+                                        position=pos,
+                                        duration=dur,
+                                        percent=pct,
+                                    )
                             continue
                         if line_clean == 'STATUS:EOF':
                             progress_state['eof'] = True
                             self._handle_playback_progress_sample(progress_context, progress_state)
+                            if hasattr(self, '_update_playback_session'):
+                                self._update_playback_session(session_id, phase='finished', eof=True)
                             continue
                         output_lines.append(line)
                         if line_clean.startswith('STATUS:'):
                             status = line_clean[len('STATUS:'):].strip()
                             if status.startswith('PLAYING'):
                                 msg = status[len('PLAYING'):].strip() or tr('Reproduzindo no mpv')
+                                if hasattr(self, '_update_playback_session'):
+                                    self._update_playback_session(session_id, phase='playing', status_text=msg)
                                 if hasattr(self, 'update_playback_status'):
                                     GLib.idle_add(self.update_playback_status, msg, True, session_id)
                             else:
+                                translated_status = tr(status)
+                                if hasattr(self, '_update_playback_session'):
+                                    self._update_playback_session(session_id, status_text=translated_status)
                                 if hasattr(self, 'update_playback_status'):
-                                    GLib.idle_add(self.update_playback_status, tr(status), False, session_id)
+                                    GLib.idle_add(self.update_playback_status, translated_status, False, session_id)
                 process.wait()
             finally:
                 done_event.set()
@@ -1728,6 +1791,9 @@ class ResultsUI:
             self._handle_playback_progress_sample(progress_context, progress_state, final=True)
             if session_id is None or session_id == getattr(self, 'current_playback_session_id', session_id):
                 self._loading_direct_url = None
+            if hasattr(self, '_unregister_playback_session') and session_id is not None:
+                self._unregister_playback_session(session_id)
+            elif session_id is None or session_id == getattr(self, 'current_playback_session_id', session_id):
                 self._active_mpv_ipc_socket = None
                 self._active_playback_info = None
             cancelled = session_id in getattr(self, 'cancelled_playback_sessions', ())
@@ -1749,6 +1815,11 @@ class ResultsUI:
                 if hasattr(self, 'update_playback_status'):
                     GLib.idle_add(self.update_playback_status, tr('Reprodução concluída'), True, session_id)
         finally:
+            if ipc_socket_path:
+                try:
+                    os.unlink(ipc_socket_path)
+                except OSError:
+                    pass
             if playback_directory is not None:
                 ACTIVE_PLAYBACK_DIRECTORIES.discard(playback_directory)
                 shutil.rmtree(playback_directory, ignore_errors=True)

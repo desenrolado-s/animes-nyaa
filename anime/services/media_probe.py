@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import tempfile
 from typing import Any
 
 TEXT_SUBTITLE_CODECS = frozenset({'ass', 'ssa', 'subrip', 'srt', 'webvtt', 'mov_text', 'text'})
@@ -599,6 +600,7 @@ def build_ai_translation_prompt(
     segment_start: float | None = None,
     segment_end: float | None = None,
     target_language: str = 'Português (Brasil)',
+    lyrics_info: dict[str, Any] | None = None,
 ) -> str:
     """Build a ready-to-paste AI prompt to translate an SRT or transcribe+translate extracted OP/ED audio."""
     cues = parse_srt_cues(srt_text)
@@ -676,10 +678,30 @@ def build_ai_translation_prompt(
             f"1\n00:00:00,000 --> {dur_limit}\n[{role_label}]\n"
             "```"
         )
+    if isinstance(lyrics_info, dict):
+        synced_srt = str(lyrics_info.get('synced_srt_in_window') or '').strip()
+        plain_lyrics = str(lyrics_info.get('plain_lyrics') or '').strip()
+        if synced_srt:
+            timing_hint += (
+                "\n\nLetra sincronizada encontrada via LRCLIB (use como referência e ajuste/traduza dentro da janela):\n"
+                "```srt\n"
+                f"{synced_srt}\n"
+                "```"
+            )
+        elif plain_lyrics:
+            timing_hint += (
+                "\n\nLetra original encontrada via LRCLIB:\n"
+                "```text\n"
+                f"{plain_lyrics[:2500]}\n"
+                "```"
+            )
     song_top_rule = (
-        "3. Para cada verso cantado, gere DUAS entradas com o mesmo timestamp: "
-        "a primeira com a letra original no topo usando {\\an8} no início (ex.: {\\an8}Letra original / romaji) "
-        f"e a segunda embaixo (sem {{\\an8}}) com a tradução natural para {target_language}.\n"
+        "3. Para cada verso cantado, gere DUAS entradas com o mesmo timestamp:\n"
+        "   - 1ª entrada (topo da tela): comece com `{\\an8}` + letra original (em romaji se japonês, ou idioma original)\n"
+        f"   - 2ª entrada (base da tela, sem `{{\\an8}}`): tradução natural para {target_language}\n"
+        "   Exemplo:\n"
+        "   1\n   00:00:12,000 --> 00:00:16,500\n   {\\an8}Yami no naka de mitsuketa\n\n"
+        "   2\n   00:00:12,000 --> 00:00:16,500\n   Encontrei no meio da escuridão\n"
         if is_song_segment
         else f"3. Traduza de forma natural para {target_language} como legenda de fansub.\n"
     )
@@ -819,7 +841,40 @@ def detect_audio_segments(
     if total_dur <= 0.0:
         parsed_dur = parse_ffmpeg_probe_output(res.stderr).get('duration', 0.0)
         total_dur = float(parsed_dur or 0.0)
-    return parse_silence_detect_segments(res.stderr, total_dur)
+    segments = parse_silence_detect_segments(res.stderr, total_dur)
+    if segments or remote or int(noise_db) > -26:
+        return segments
+
+    # Rock/pop anime themes often stay louder than -26 dB throughout; adapt threshold via volumedetect.
+    vol_cmd = [ffmpeg, '-hide_banner', '-vn', '-sn', '-dn']
+    if start is not None and end is not None and end > start:
+        vol_cmd.extend(['-ss', f'{float(start):.3f}', '-t', f'{total_dur:.3f}'])
+    vol_cmd.extend(['-i', target, '-map', f'0:a:{int(audio_index)}', '-af', 'volumedetect', '-f', 'null', '-'])
+    try:
+        vol_res = subprocess.run(vol_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+    except Exception:
+        return segments
+    m_mean = re.search(r'mean_volume:\s*([-0-9.]+)\s*dB', vol_res.stderr or '')
+    if not m_mean:
+        return segments
+    mean_db = float(m_mean.group(1))
+    adaptive_db = max(-24, min(-12, int(round(mean_db - 4.0))))
+    adapt_cmd = [ffmpeg, '-hide_banner', '-vn', '-sn', '-dn']
+    if start is not None and end is not None and end > start:
+        adapt_cmd.extend(['-ss', f'{float(start):.3f}', '-t', f'{total_dur:.3f}'])
+    adapt_cmd.extend([
+        '-i', target,
+        '-map', f'0:a:{int(audio_index)}',
+        '-af', f'silencedetect=noise={adaptive_db}dB:d=0.22',
+        '-f', 'null', '-',
+    ])
+    try:
+        adapt_res = subprocess.run(adapt_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+    except Exception:
+        return segments
+    if adapt_res.returncode != 0:
+        return segments
+    return parse_silence_detect_segments(adapt_res.stderr, total_dur, min_segment_seconds=0.8)
 
 
 def extract_audio_segment(
@@ -891,6 +946,68 @@ def extract_audio_segment(
     if remote:
         raise RuntimeError(err[-400:] or 'Falha ao extrair áudio do link remoto (verifique o ffmpeg ou baixe o episódio).')
     raise RuntimeError(err[-400:] or 'Falha ao extrair o áudio deste segmento.')
+
+
+def encode_audio_for_mcp(
+    source_audio: str | Path,
+    *,
+    max_bytes: int = 16 * 1024 * 1024,
+    soft_target_bytes: int = 4 * 1024 * 1024,
+    preferred_format: str = 'auto',
+    timeout: int = 45,
+) -> tuple[bytes, str, str]:
+    """Return compact (bytes, mime_type, preset_name) so audio base64 fits comfortably in MCP payloads."""
+    src_path = Path(source_audio)
+    if not src_path.is_file():
+        raise FileNotFoundError(f'Arquivo de áudio não encontrado: {src_path}')
+    orig_size = src_path.stat().st_size
+    suffix = src_path.suffix.lower()
+    orig_mime = 'audio/x-matroska' if suffix == '.mka' else ('audio/mpeg' if suffix == '.mp3' else 'audio/wav')
+    fmt = str(preferred_format or 'auto').strip().lower()
+
+    if (fmt == 'raw' and orig_size <= max_bytes) or (fmt == 'auto' and orig_size <= soft_target_bytes and orig_size <= max_bytes):
+        return src_path.read_bytes(), orig_mime, 'original'
+
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        if orig_size <= max_bytes:
+            return src_path.read_bytes(), orig_mime, 'original'
+        raise RuntimeError(
+            f'Áudio ({orig_size} bytes) excede {max_bytes} bytes e ffmpeg não está disponível para compactar.'
+        )
+
+    presets: dict[str, tuple[str, str, list[str]]] = {
+        'wav_16k_mono': ('.wav', 'audio/wav', ['-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav']),
+        'mp3_64k': ('.mp3', 'audio/mpeg', ['-ac', '1', '-ar', '24000', '-c:a', 'libmp3lame', '-b:a', '64k', '-f', 'mp3']),
+        'wav_8k_mono': ('.wav', 'audio/wav', ['-ac', '1', '-ar', '8000', '-c:a', 'pcm_s16le', '-f', 'wav']),
+    }
+    if fmt == 'mp3':
+        order = ['mp3_64k', 'wav_16k_mono', 'wav_8k_mono']
+    elif fmt == 'wav':
+        order = ['wav_16k_mono', 'wav_8k_mono']
+    else:
+        order = ['wav_16k_mono', 'mp3_64k', 'wav_8k_mono']
+
+    last_size = orig_size
+    with tempfile.TemporaryDirectory(prefix='anime-nyaa-mcp-audio-') as tmp_dir:
+        tmp_root = Path(tmp_dir)
+        for preset_name in order:
+            ext, mime_type, ff_args = presets[preset_name]
+            out_path = tmp_root / f'audio_{preset_name}{ext}'
+            cmd = [ffmpeg, '-y', '-v', 'error', '-hide_banner', '-i', str(src_path), '-vn', '-sn', '-dn', *ff_args, str(out_path)]
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+            if res.returncode == 0 and out_path.is_file():
+                out_size = out_path.stat().st_size
+                if 0 < out_size <= max_bytes:
+                    return out_path.read_bytes(), mime_type, preset_name
+                if out_size > 0:
+                    last_size = out_size
+
+    if orig_size <= max_bytes:
+        return src_path.read_bytes(), orig_mime, 'original'
+    raise ValueError(
+        f'Mesmo após compactação o áudio tem {last_size} bytes (limite: {max_bytes} bytes). Reduza o intervalo start/end.'
+    )
 
 
 def build_segment_timing_report(
