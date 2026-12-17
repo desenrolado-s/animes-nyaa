@@ -51,6 +51,7 @@ Pre-built binaries (AppImage and `.tar.gz`) are available on the [Releases](http
 - **Streaming**: Instant playback in mpv via `anime-stream` (`librqbit`).
 - **Library & History**: Save favorites to "My List" and track watch progress locally.
 - **Last.fm Integration**: Optional scrobbling of openings and endings via AnimeThemes.
+- **Built-in MCP Server**: Let AI assistants search batches, translate/sync OP & ED subtitles, and control `mpv` playback over stdio or HTTP.
 
 ## Project Structure
 
@@ -96,6 +97,8 @@ Or using the packaged binary / launcher: `./anime-nyaa --mcp`.
 While the desktop app is open (configurable in **Settings → MCP Server**), a loopback HTTP JSON-RPC endpoint is served on:
 
 `http://127.0.0.1:47832/mcp` (health check at `http://127.0.0.1:47832/health`).
+
+For remote AI connectors (ChatGPT, Gemini, etc.), forward port `47832` over HTTPS using `ngrok` (`ngrok http --url=<your-domain> 47832`) or `cloudflared` and register `https://<your-domain>/mcp`.
 
 ## License
 
