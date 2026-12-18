@@ -8,58 +8,217 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
   <requires lib="gtk" version="4.0"/>
   <object class="GtkBox" id="my_list_page">
     <property name="orientation">1</property>
-    <property name="spacing">14</property>
+    <property name="spacing">12</property>
     <style>
       <class name="my-list-page"/>
     </style>
     <child>
       <object class="GtkBox" id="heading">
-        <property name="spacing">10</property>
+        <property name="spacing">12</property>
         <property name="valign">3</property>
         <child>
-          <object class="GtkLabel">
-            <property name="label" translatable="yes">Minha lista</property>
-            <property name="xalign">0</property>
-            <property name="wrap">true</property>
+          <object class="GtkBox">
+            <property name="orientation">0</property>
+            <property name="spacing">10</property>
+            <property name="valign">3</property>
             <property name="hexpand">true</property>
-            <style>
-              <class name="title-1"/>
-            </style>
+            <child>
+              <object class="GtkLabel">
+                <property name="label" translatable="yes">Minha lista</property>
+                <property name="xalign">0</property>
+                <property name="wrap">true</property>
+                <style>
+                  <class name="title-1"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel" id="my_list_count">
+                <property name="label"></property>
+                <property name="valign">3</property>
+                <property name="visible">false</property>
+                <style>
+                  <class name="caption"/>
+                  <class name="numeric"/>
+                  <class name="library-count-pill"/>
+                </style>
+              </object>
+            </child>
           </object>
         </child>
         <child>
-          <object class="GtkLabel" id="my_list_count">
-            <property name="label"></property>
-            <property name="xalign">0</property>
-            <property name="wrap">true</property>
+          <object class="GtkBox">
+            <property name="orientation">0</property>
+            <property name="valign">3</property>
             <style>
-              <class name="dim-label"/>
+              <class name="linked"/>
+              <class name="library-view-toggle"/>
             </style>
+            <child>
+              <object class="GtkToggleButton" id="my_list_grid_button">
+                <property name="icon-name">view-grid-symbolic</property>
+                <property name="tooltip-text" translatable="yes">Visualização em grade</property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkToggleButton" id="my_list_list_button">
+                <property name="icon-name">view-list-symbolic</property>
+                <property name="tooltip-text" translatable="yes">Visualização em lista</property>
+                <property name="group">my_list_grid_button</property>
+              </object>
+            </child>
           </object>
         </child>
       </object>
     </child>
     <child>
-      <object class="GtkScrolledWindow">
-        <property name="vexpand">true</property>
-        <property name="hscrollbar-policy">2</property>
-        <property name="vscrollbar-policy">1</property>
-        <property name="child">
-          <object class="GtkListBox" id="my_list_rows">
-            <property name="selection-mode">0</property>
-            <property name="vexpand">true</property>
+      <object class="GtkBox" id="my_list_toolbar">
+        <property name="orientation">0</property>
+        <property name="spacing">8</property>
+        <property name="valign">3</property>
+        <style>
+          <class name="library-toolbar"/>
+        </style>
+        <child>
+          <object class="GtkSearchEntry" id="my_list_search">
+            <property name="hexpand">true</property>
+            <property name="placeholder-text" translatable="yes">Filtrar minha lista…</property>
             <style>
-              <class name="boxed-list"/>
+              <class name="library-search"/>
             </style>
-            <child type="placeholder">
+          </object>
+        </child>
+        <child>
+          <object class="GtkDropDown" id="my_list_status_filter">
+            <property name="tooltip-text" translatable="yes">Situação</property>
+            <property name="model">
+              <object class="GtkStringList">
+                <items>
+                  <item translatable="yes">Todos</item>
+                  <item translatable="yes">Assistindo</item>
+                  <item translatable="yes">Não iniciados</item>
+                  <item translatable="yes">Concluídos</item>
+                </items>
+              </object>
+            </property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkDropDown" id="my_list_sort">
+            <property name="tooltip-text" translatable="yes">Ordenar</property>
+            <property name="model">
+              <object class="GtkStringList">
+                <items>
+                  <item translatable="yes">Adicionados recentemente</item>
+                  <item translatable="yes">Nome (A–Z)</item>
+                  <item translatable="yes">Progresso</item>
+                  <item translatable="yes">Melhor nota</item>
+                </items>
+              </object>
+            </property>
+          </object>
+        </child>
+      </object>
+    </child>
+    <child>
+      <object class="GtkStack" id="my_list_content_stack">
+        <property name="vexpand">true</property>
+        <property name="transition-type">1</property>
+        <property name="transition-duration">140</property>
+        <child>
+          <object class="GtkStackPage">
+            <property name="name">grid</property>
+            <property name="child">
+              <object class="GtkScrolledWindow" id="my_list_grid_scrolled">
+                <property name="vexpand">true</property>
+                <property name="hscrollbar-policy">2</property>
+                <property name="vscrollbar-policy">1</property>
+                <property name="child">
+                  <object class="GtkFlowBox" id="my_list_grid">
+                    <property name="selection-mode">0</property>
+                    <property name="min-children-per-line">2</property>
+                    <property name="max-children-per-line">20</property>
+                    <property name="row-spacing">14</property>
+                    <property name="column-spacing">12</property>
+                    <property name="homogeneous">true</property>
+                    <property name="valign">1</property>
+                    <property name="vexpand">false</property>
+                    <property name="activate-on-single-click">true</property>
+                    <property name="margin-bottom">24</property>
+                    <style>
+                      <class name="library-grid"/>
+                    </style>
+                  </object>
+                </property>
+              </object>
+            </property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkStackPage">
+            <property name="name">list</property>
+            <property name="child">
+              <object class="GtkScrolledWindow" id="my_list_list_scrolled">
+                <property name="vexpand">true</property>
+                <property name="hscrollbar-policy">2</property>
+                <property name="vscrollbar-policy">1</property>
+                <property name="child">
+                  <object class="AdwClamp">
+                    <property name="maximum-size">1020</property>
+                    <property name="tightening-threshold">640</property>
+                    <property name="hexpand">true</property>
+                    <property name="margin-bottom">24</property>
+                    <property name="child">
+                      <object class="GtkListBox" id="my_list_rows">
+                        <property name="selection-mode">0</property>
+                        <property name="valign">1</property>
+                        <style>
+                          <class name="library-list"/>
+                        </style>
+                      </object>
+                    </property>
+                  </object>
+                </property>
+              </object>
+            </property>
+          </object>
+        </child>
+        <child>
+          <object class="GtkStackPage">
+            <property name="name">empty</property>
+            <property name="child">
               <object class="AdwStatusPage">
+                <property name="vexpand">true</property>
                 <property name="icon-name">starred-symbolic</property>
                 <property name="title" translatable="yes">Sua lista está vazia</property>
                 <property name="description" translatable="yes">Abra um anime e use “Minha lista” para guardá-lo aqui.</property>
               </object>
-            </child>
+            </property>
           </object>
-        </property>
+        </child>
+        <child>
+          <object class="GtkStackPage">
+            <property name="name">empty-filtered</property>
+            <property name="child">
+              <object class="AdwStatusPage">
+                <property name="vexpand">true</property>
+                <property name="icon-name">edit-find-symbolic</property>
+                <property name="title" translatable="yes">Nenhum anime encontrado</property>
+                <property name="description" translatable="yes">Nenhum item corresponde à busca ou ao filtro selecionado.</property>
+                <property name="child">
+                  <object class="GtkButton" id="my_list_clear_filters_button">
+                    <property name="label" translatable="yes">Limpar filtros</property>
+                    <property name="halign">3</property>
+                    <style>
+                      <class name="pill"/>
+                      <class name="suggested-action"/>
+                    </style>
+                  </object>
+                </property>
+              </object>
+            </property>
+          </object>
+        </child>
       </object>
     </child>
   </object>

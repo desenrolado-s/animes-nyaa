@@ -1,0 +1,204 @@
+using Gtk 4.0;
+
+Gtk.Overlay card_shell {
+  halign: center;
+  valign: start;
+  vexpand: false;
+
+  styles [
+    "library-card-shell",
+  ]
+
+  child: Gtk.Button card_button {
+    width-request: 164;
+    halign: center;
+    valign: start;
+    vexpand: false;
+    overflow: hidden;
+
+    styles [
+      "card",
+      "catalog-card",
+      "library-card",
+    ]
+
+    child: Gtk.Box {
+      orientation: vertical;
+
+      Gtk.Overlay {
+        Gtk.Box {
+          width-request: 164;
+          height-request: 232;
+        }
+
+        [overlay]
+        Gtk.Stack cover_stack {
+          transition-type: crossfade;
+          transition-duration: 180;
+
+          Gtk.StackPage {
+            name: "placeholder";
+
+            child: Gtk.Box {
+              orientation: vertical;
+              spacing: 6;
+              halign: center;
+              valign: center;
+              margin-start: 12;
+              margin-end: 12;
+
+              styles [
+                "catalog-cover-placeholder",
+              ]
+
+              Gtk.Image {
+                icon-name: "image-missing-symbolic";
+                pixel-size: 32;
+
+                styles [
+                  "dimmed",
+                ]
+              }
+
+              Gtk.Label {
+                label: _("Capa indisponível");
+                wrap: true;
+                max-width-chars: 14;
+                justify: center;
+
+                styles [
+                  "caption",
+                  "dimmed",
+                ]
+              }
+            };
+          }
+
+          Gtk.StackPage {
+            name: "cover";
+
+            child: Gtk.Picture cover_picture {
+              content-fit: cover;
+              can-shrink: true;
+
+              styles [
+                "catalog-cover",
+              ]
+            };
+          }
+        }
+
+        [overlay]
+        Gtk.Box {
+          valign: end;
+          height-request: 54;
+          can-target: false;
+
+          styles [
+            "library-cover-scrim",
+          ]
+        }
+
+        [overlay]
+        Gtk.Label format_badge {
+          label: "";
+          halign: start;
+          valign: start;
+          margin-top: 8;
+          margin-start: 8;
+          visible: false;
+          can-target: false;
+
+          styles [
+            "caption",
+            "library-cover-badge",
+          ]
+        }
+
+        [overlay]
+        Gtk.Label progress_badge {
+          label: "";
+          halign: start;
+          valign: end;
+          margin-bottom: 10;
+          margin-start: 8;
+          visible: false;
+          can-target: false;
+
+          styles [
+            "caption",
+            "numeric",
+            "library-cover-progress-pill",
+          ]
+        }
+
+        [overlay]
+        Gtk.ProgressBar cover_progress {
+          valign: end;
+          halign: fill;
+          visible: false;
+          can-target: false;
+
+          styles [
+            "library-cover-progress-bar",
+          ]
+        }
+      }
+
+      Gtk.Box {
+        orientation: vertical;
+        spacing: 3;
+        margin-top: 9;
+        margin-bottom: 10;
+        margin-start: 10;
+        margin-end: 10;
+
+        Gtk.Label title_label {
+          label: "";
+          xalign: 0;
+          valign: start;
+          wrap: true;
+          wrap-mode: word_char;
+          max-width-chars: 18;
+          lines: 2;
+          ellipsize: end;
+
+          styles [
+            "heading",
+            "catalog-card-title",
+            "library-card-title",
+          ]
+        }
+
+        Gtk.Label detail_label {
+          label: "";
+          xalign: 0;
+          single-line-mode: true;
+          max-width-chars: 20;
+          ellipsize: end;
+
+          styles [
+            "caption",
+            "dimmed",
+            "catalog-card-detail",
+          ]
+        }
+      }
+    };
+  };
+
+  [overlay]
+  Gtk.Button remove_button {
+    icon-name: "user-trash-symbolic";
+    tooltip-text: _("Remover da Minha lista");
+    halign: end;
+    valign: start;
+    margin-top: 6;
+    margin-end: 6;
+
+    styles [
+      "circular",
+      "library-card-remove",
+    ]
+  }
+}

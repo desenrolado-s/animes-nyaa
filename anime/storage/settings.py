@@ -265,6 +265,20 @@ def set_mal_credentials(**changes):
     _save(value)
 
 
+def my_list_view():
+    """Return the preferred layout mode ('grid' or 'list') for My List."""
+    raw = str(load().get('my_list_view') or '').strip().lower()
+    return raw if raw in ('grid', 'list') else 'grid'
+
+
+def set_my_list_view(view):
+    """Persist the preferred layout mode ('grid' or 'list') for My List."""
+    normalized = 'list' if str(view or '').strip().lower() == 'list' else 'grid'
+    value = load()
+    value['my_list_view'] = normalized
+    _save(value)
+
+
 def _save(value):
     path = settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)

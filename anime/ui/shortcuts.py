@@ -315,7 +315,9 @@ class ShortcutsUI:
     def focus_page_search(self: AnimeAppProtocol) -> None:
         page = self.stack.get_visible_child_name()
         target: Gtk.Widget = self.query
-        if page == 'anime':
+        if page == 'my-list' and hasattr(self, 'my_list_search') and self.my_list_search.get_visible():
+            target = self.my_list_search
+        elif page == 'anime':
             tab = self.anime_tabs.get_visible_child_name()
             if tab == 'episodes':
                 subpage = self.episode_tab_stack.get_visible_child_name()
@@ -437,7 +439,7 @@ class ShortcutsUI:
         if page == 'catalog':
             return self.catalog_grid
         if page == 'my-list':
-            return self.my_list_rows
+            return self.active_my_list_container() if hasattr(self, 'active_my_list_container') else self.my_list_rows
         if page == 'history':
             return self.history_list
         if page == 'anime':
@@ -454,14 +456,21 @@ class ShortcutsUI:
                     return self.batch_list
         return None
 
+    @staticmethod
+    def _focus_flowbox_child(child: Gtk.Widget | None) -> bool:
+        if child is None:
+            return False
+        inner = child.get_child() if isinstance(child, Gtk.FlowBoxChild) else child
+        target = getattr(inner, '_focus_target', None) or inner or child
+        return bool(target.grab_focus())
+
     def _focus_primary_content(self: AnimeAppProtocol) -> None:
         container = self._active_container()
         focused = False
         if container is not None:
             first = container.get_first_child()
             if isinstance(container, Gtk.FlowBox) and first is not None:
-                child_btn = first.get_child() if isinstance(first, Gtk.FlowBoxChild) else first
-                focused = bool((child_btn or first).grab_focus())
+                focused = self._focus_flowbox_child(first)
             elif isinstance(container, Gtk.ListBox):
                 first_row = container.get_row_at_index(0)
                 if first_row is not None:
@@ -491,11 +500,7 @@ class ShortcutsUI:
                 target = container.get_child_at_index(0)
             else:
                 target = container.get_child_at_index(max(0, current.get_index() + delta))
-            if target is None:
-                return False
-            btn = target.get_child()
-            (btn or target).grab_focus()
-            return True
+            return self._focus_flowbox_child(target)
 
         current_row = self._focused_row_in(focus, container)
         if current_row is None:
@@ -517,7 +522,7 @@ class ShortcutsUI:
         row = self._focused_row_in(focus, container)
         if row is None:
             return False
-        if isinstance(row, Adw.ActionRow) and row.get_activatable():
+        if row.get_activatable():
             return False
         idx = row.get_index()
         if container is self.release_list and 0 <= idx < len(self.results):
@@ -602,7 +607,18 @@ class ShortcutsUI:
 
     def _delete_focused_row(self: AnimeAppProtocol, focus: Gtk.Widget | None) -> bool:
         container = self._active_container()
-        if container is self.my_list_rows:
+        if hasattr(self, 'my_list_grid') and container is self.my_list_grid and focus is not None:
+            child = focus if isinstance(focus, Gtk.FlowBoxChild) else focus.get_ancestor(Gtk.FlowBoxChild)
+            if child is not None and child.get_parent() is self.my_list_grid:
+                inner = child.get_child()
+                media = getattr(inner, '_library_media', None) if inner is not None else None
+                if media is not None:
+                    next_idx = max(0, child.get_index())
+                    self.remove_from_my_list(media)
+                    target = self.my_list_grid.get_child_at_index(next_idx) or self.my_list_grid.get_child_at_index(next_idx - 1)
+                    self._focus_flowbox_child(target)
+                    return True
+        elif container is self.my_list_rows:
             row = self._focused_row_in(focus, self.my_list_rows)
             media = getattr(row, '_library_media', None) if row is not None else None
             if media is not None:

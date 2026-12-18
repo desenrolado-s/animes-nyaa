@@ -1,44 +1,192 @@
 using Gtk 4.0;
-using Adw 1;
 
-Adw.ActionRow row {
-  use-markup: false;
+Gtk.ListBoxRow row {
   activatable: true;
 
   styles [
     "library-row",
   ]
 
-  [prefix]
-  Gtk.Overlay poster_overlay {
-    width-request: 64;
-    height-request: 90;
+  child: Gtk.Box {
+    orientation: horizontal;
+    spacing: 14;
+    margin-top: 10;
+    margin-bottom: 10;
+    margin-start: 12;
+    margin-end: 12;
 
-    styles [
-      "library-poster",
-    ]
+    Gtk.Overlay poster_overlay {
+      width-request: 72;
+      height-request: 102;
+      valign: center;
+      overflow: hidden;
 
-    child: Gtk.Image {
-      icon-name: "image-x-generic-symbolic";
-    };
+      styles [
+        "card",
+        "library-poster",
+      ]
 
-    [overlay]
-    Gtk.Picture cover_picture {
-      width-request: 64;
-      height-request: 90;
-      content-fit: cover;
-      can-shrink: true;
-      visible: false;
+      child: Gtk.Image {
+        icon-name: "image-x-generic-symbolic";
+
+        styles [
+          "dimmed",
+        ]
+      };
+
+      [overlay]
+      Gtk.Picture cover_picture {
+        width-request: 72;
+        height-request: 102;
+        content-fit: cover;
+        can-shrink: true;
+        visible: false;
+      }
+
+      [overlay]
+      Gtk.ProgressBar poster_progress {
+        valign: end;
+        halign: fill;
+        visible: false;
+        can-target: false;
+
+        styles [
+          "library-cover-progress-bar",
+        ]
+      }
     }
-  }
 
-  [suffix]
-  Gtk.Button open_button {
-    label: _("Abrir");
-  }
+    Gtk.Box {
+      orientation: vertical;
+      spacing: 5;
+      hexpand: true;
+      valign: center;
 
-  [suffix]
-  Gtk.Button remove_button {
-    label: _("Remover");
-  }
+      Gtk.Box {
+        orientation: horizontal;
+        spacing: 8;
+        valign: center;
+
+        Gtk.Label title_label {
+          label: "";
+          xalign: 0;
+          wrap: true;
+          wrap-mode: word_char;
+          lines: 2;
+          ellipsize: end;
+
+          styles [
+            "heading",
+            "library-row-title",
+          ]
+        }
+
+        Gtk.Label status_badge {
+          label: "";
+          valign: center;
+          visible: false;
+
+          styles [
+            "caption",
+            "library-status-pill",
+          ]
+        }
+      }
+
+      Gtk.Label meta_label {
+        label: "";
+        xalign: 0;
+        single-line-mode: true;
+        ellipsize: end;
+
+        styles [
+          "caption",
+          "dimmed",
+        ]
+      }
+
+      Gtk.Label genres_label {
+        label: "";
+        xalign: 0;
+        single-line-mode: true;
+        ellipsize: end;
+        visible: false;
+
+        styles [
+          "caption",
+          "muted",
+        ]
+      }
+
+      Gtk.Box progress_row {
+        orientation: horizontal;
+        spacing: 10;
+        valign: center;
+        visible: false;
+        margin-top: 2;
+
+        Gtk.ProgressBar row_progress {
+          width-request: 170;
+          valign: center;
+
+          styles [
+            "library-row-progress-bar",
+          ]
+        }
+
+        Gtk.Label progress_label {
+          label: "";
+          xalign: 0;
+          single-line-mode: true;
+
+          styles [
+            "caption",
+            "numeric",
+            "dimmed",
+          ]
+        }
+      }
+    }
+
+    Gtk.Box {
+      orientation: horizontal;
+      spacing: 6;
+      valign: center;
+
+      Gtk.Button open_button {
+        valign: center;
+
+        styles [
+          "pill",
+          "library-open-button",
+        ]
+
+        child: Gtk.Box {
+          orientation: horizontal;
+          spacing: 6;
+
+          Gtk.Image {
+            icon-name: "media-playback-start-symbolic";
+            pixel-size: 14;
+          }
+
+          Gtk.Label {
+            label: _("Abrir");
+          }
+        };
+      }
+
+      Gtk.Button remove_button {
+        icon-name: "user-trash-symbolic";
+        tooltip-text: _("Remover da Minha lista");
+        valign: center;
+
+        styles [
+          "flat",
+          "circular",
+          "library-remove-button",
+        ]
+      }
+    }
+  };
 }

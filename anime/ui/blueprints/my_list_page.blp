@@ -3,57 +3,200 @@ using Adw 1;
 
 Gtk.Box my_list_page {
   orientation: vertical;
-  spacing: 14;
+  spacing: 12;
 
   styles [
     "my-list-page",
   ]
 
   Gtk.Box heading {
-    spacing: 10;
+    spacing: 12;
     valign: center;
 
-    Gtk.Label {
-      label: _("Minha lista");
-      xalign: 0;
-      wrap: true;
+    Gtk.Box {
+      orientation: horizontal;
+      spacing: 10;
+      valign: center;
       hexpand: true;
 
-      styles [
-        "title-1",
-      ]
+      Gtk.Label {
+        label: _("Minha lista");
+        xalign: 0;
+        wrap: true;
+
+        styles [
+          "title-1",
+        ]
+      }
+
+      Gtk.Label my_list_count {
+        label: "";
+        valign: center;
+        visible: false;
+
+        styles [
+          "caption",
+          "numeric",
+          "library-count-pill",
+        ]
+      }
     }
 
-    Gtk.Label my_list_count {
-      label: "";
-      xalign: 0;
-      wrap: true;
+    Gtk.Box {
+      orientation: horizontal;
+      valign: center;
 
       styles [
-        "dim-label",
+        "linked",
+        "library-view-toggle",
       ]
+
+      Gtk.ToggleButton my_list_grid_button {
+        icon-name: "view-grid-symbolic";
+        tooltip-text: _("Visualização em grade");
+      }
+
+      Gtk.ToggleButton my_list_list_button {
+        icon-name: "view-list-symbolic";
+        tooltip-text: _("Visualização em lista");
+        group: my_list_grid_button;
+      }
     }
   }
 
-  Gtk.ScrolledWindow {
-    vexpand: true;
-    hscrollbar-policy: never;
-    vscrollbar-policy: automatic;
+  Gtk.Box my_list_toolbar {
+    orientation: horizontal;
+    spacing: 8;
+    valign: center;
 
-    child: Gtk.ListBox my_list_rows {
-      selection-mode: none;
-      vexpand: true;
+    styles [
+      "library-toolbar",
+    ]
+
+    Gtk.SearchEntry my_list_search {
+      hexpand: true;
+      placeholder-text: _("Filtrar minha lista…");
 
       styles [
-        "boxed-list",
+        "library-search",
       ]
+    }
 
-      [placeholder]
-      Adw.StatusPage {
+    Gtk.DropDown my_list_status_filter {
+      tooltip-text: _("Situação");
+
+      model: Gtk.StringList {
+        strings [
+          _("Todos"),
+          _("Assistindo"),
+          _("Não iniciados"),
+          _("Concluídos"),
+        ]
+      };
+    }
+
+    Gtk.DropDown my_list_sort {
+      tooltip-text: _("Ordenar");
+
+      model: Gtk.StringList {
+        strings [
+          _("Adicionados recentemente"),
+          _("Nome (A–Z)"),
+          _("Progresso"),
+          _("Melhor nota"),
+        ]
+      };
+    }
+  }
+
+  Gtk.Stack my_list_content_stack {
+    vexpand: true;
+    transition-type: crossfade;
+    transition-duration: 140;
+
+    Gtk.StackPage {
+      name: "grid";
+
+      child: Gtk.ScrolledWindow my_list_grid_scrolled {
+        vexpand: true;
+        hscrollbar-policy: never;
+        vscrollbar-policy: automatic;
+
+        child: Gtk.FlowBox my_list_grid {
+          selection-mode: none;
+          min-children-per-line: 2;
+          max-children-per-line: 20;
+          row-spacing: 14;
+          column-spacing: 12;
+          homogeneous: true;
+          valign: start;
+          vexpand: false;
+          activate-on-single-click: true;
+          margin-bottom: 24;
+
+          styles [
+            "library-grid",
+          ]
+        };
+      };
+    }
+
+    Gtk.StackPage {
+      name: "list";
+
+      child: Gtk.ScrolledWindow my_list_list_scrolled {
+        vexpand: true;
+        hscrollbar-policy: never;
+        vscrollbar-policy: automatic;
+
+        child: Adw.Clamp {
+          maximum-size: 1020;
+          tightening-threshold: 640;
+          hexpand: true;
+          margin-bottom: 24;
+
+          child: Gtk.ListBox my_list_rows {
+            selection-mode: none;
+            valign: start;
+
+            styles [
+              "library-list",
+            ]
+          };
+        };
+      };
+    }
+
+    Gtk.StackPage {
+      name: "empty";
+
+      child: Adw.StatusPage {
+        vexpand: true;
         icon-name: "starred-symbolic";
         title: _("Sua lista está vazia");
         description: _("Abra um anime e use “Minha lista” para guardá-lo aqui.");
-      }
-    };
+      };
+    }
+
+    Gtk.StackPage {
+      name: "empty-filtered";
+
+      child: Adw.StatusPage {
+        vexpand: true;
+        icon-name: "edit-find-symbolic";
+        title: _("Nenhum anime encontrado");
+        description: _("Nenhum item corresponde à busca ou ao filtro selecionado.");
+
+        child: Gtk.Button my_list_clear_filters_button {
+          label: _("Limpar filtros");
+          halign: center;
+
+          styles [
+            "pill",
+            "suggested-action",
+          ]
+        };
+      };
+    }
   }
 }

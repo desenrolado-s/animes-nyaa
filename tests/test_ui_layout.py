@@ -2376,10 +2376,36 @@ class DetailLayoutTests(unittest.TestCase):
                     self.assertTrue(app.handle_main_window_key(Gdk.KEY_f))
                     mock_fav.assert_called_once_with(batch)
 
-                # My List: Delete removes focused item
-                from anime.storage import library
+                # My List (grid view): Delete removes focused card
+                from anime.storage import library, watch_progress
                 library.toggle_anime(self.sample_anime)
                 app.show_my_list()
+                self.assertEqual(app.my_list_content_stack.get_visible_child_name(), 'grid')
+                self.assertEqual(app.my_list_grid.get_valign(), Gtk.Align.START)
+                self.assertFalse(app.my_list_grid.get_vexpand())
+                grid_child = app.my_list_grid.get_child_at_index(0)
+                card_btn = getattr(grid_child.get_child(), '_focus_target', None)
+                card_btn.grab_focus()
+                self._flush_gtk()
+                self.assertTrue(app.handle_main_window_key(Gdk.KEY_Delete))
+                self.assertEqual(len(library.load()['anime']), 0)
+                self.assertEqual(app.my_list_content_stack.get_visible_child_name(), 'empty')
+
+                # My List (list view + progress + filter): Delete removes focused row
+                anime_with_progress = dict(self.sample_anime, episodes=12, averageScore=88, genres=['Drama', 'Action'])
+                library.toggle_anime(anime_with_progress)
+                watch_progress.set_watched(anime_with_progress['id'], [1, 2, 3], True)
+                app.my_list_list_button.set_active(True)
+                app.show_my_list()
+                self.assertEqual(app.my_list_content_stack.get_visible_child_name(), 'list')
+                app.my_list_search.set_text('zzzz-not-found')
+                app.my_list_search.emit('search-changed')
+                self._flush_gtk()
+                self.assertEqual(app.my_list_content_stack.get_visible_child_name(), 'empty-filtered')
+                app.clear_my_list_filters()
+                app.my_list_search.emit('search-changed')
+                self._flush_gtk()
+                self.assertEqual(app.my_list_content_stack.get_visible_child_name(), 'list')
                 lib_row = app.my_list_rows.get_row_at_index(0)
                 lib_row.grab_focus()
                 self._flush_gtk()

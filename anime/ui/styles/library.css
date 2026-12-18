@@ -1,10 +1,204 @@
-/* My List page and saved anime row styles (my_list_page.blp, library_row.blp). */
+/* My List page, cards, and saved anime row styles (my_list_page.blp, library_card.blp, library_row.blp). */
 
 .my-list-page {
 }
 
-.library-row {
+.library-count-pill {
+  padding: 3px 10px;
+  border-radius: 9999px;
+  background-color: alpha(currentColor, 0.08);
+  border: 1px solid alpha(currentColor, 0.12);
+  color: alpha(currentColor, 0.85);
+  font-weight: 600;
+}
+
+.library-view-toggle {
+}
+
+.library-toolbar {
+  margin-bottom: 2px;
+}
+
+.library-search {
+  min-width: 180px;
+}
+
+.library-grid {
+  padding-top: 2px;
+}
+
+.library-card-shell {
+}
+
+.library-card {
+  border-radius: 12px;
+  border: 1px solid alpha(currentColor, 0.08);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.library-card:hover {
+  border-color: alpha(@accent_bg_color, 0.55);
+}
+
+.library-card-title {
+  min-height: 2.5em;
+}
+
+.library-cover-scrim {
+  background-image: linear-gradient(to top, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0.0));
+}
+
+.library-cover-badge {
+  padding: 2px 7px;
+  border-radius: 6px;
+  background-color: rgba(18, 18, 22, 0.78);
+  color: #f4f4f5;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+}
+
+.library-cover-progress-pill {
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background-color: rgba(18, 18, 22, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.library-cover-progress-pill.is-completed {
+  background-color: rgba(38, 162, 105, 0.9);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.library-cover-progress-bar {
+  min-height: 4px;
+  margin: 0;
+  padding: 0;
+}
+
+.library-cover-progress-bar > trough {
+  min-height: 4px;
+  border-radius: 0;
+  background-color: rgba(0, 0, 0, 0.55);
+}
+
+.library-cover-progress-bar > trough > progress {
+  min-height: 4px;
+  min-width: 0;
+  border-radius: 0;
+  background-color: @accent_bg_color;
+}
+
+.library-cover-progress-bar.is-completed > trough > progress {
+  background-color: #33d17a;
+}
+
+.library-card-remove {
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0;
+  background-color: rgba(18, 18, 22, 0.65);
+  color: rgba(255, 255, 255, 0.82);
+  opacity: 0.62;
+  transition: opacity 140ms ease, background-color 140ms ease, color 140ms ease;
+}
+
+.library-card-shell:hover .library-card-remove,
+.library-card-remove:hover,
+.library-card-remove:focus {
+  opacity: 1;
+}
+
+.library-card-remove:hover {
+  background-color: rgba(224, 27, 36, 0.88);
+  color: #ffffff;
+}
+
+.library-list {
+  background-color: transparent;
+  box-shadow: none;
+}
+
+.library-list > row.library-row {
+  background-color: alpha(currentColor, 0.045);
+  border: 1px solid alpha(currentColor, 0.08);
+  border-top-style: solid;
+  border-radius: 12px;
+  margin-bottom: 10px;
+  padding: 0;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.library-list > row.library-row:hover {
+  background-color: alpha(currentColor, 0.08);
+  border-color: alpha(@accent_bg_color, 0.45);
 }
 
 .library-poster {
+  border-radius: 8px;
+}
+
+.library-row-title {
+  font-size: 1.05em;
+}
+
+.library-status-pill {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  font-weight: 700;
+  background-color: alpha(currentColor, 0.09);
+  color: alpha(currentColor, 0.82);
+}
+
+.library-status-pill.is-watching {
+  background-color: alpha(@accent_bg_color, 0.22);
+  color: @accent_color;
+}
+
+.library-status-pill.is-completed {
+  background-color: alpha(#33d17a, 0.2);
+  color: #57e389;
+}
+
+.library-row-progress-bar {
+  min-height: 6px;
+}
+
+.library-row-progress-bar > trough {
+  min-height: 6px;
+  border-radius: 9999px;
+  background-color: alpha(currentColor, 0.12);
+}
+
+.library-row-progress-bar > trough > progress {
+  min-height: 6px;
+  min-width: 0;
+  border-radius: 9999px;
+  background-color: @accent_bg_color;
+}
+
+.library-row-progress-bar.is-completed > trough > progress {
+  background-color: #33d17a;
+}
+
+.library-open-button {
+  padding: 6px 14px;
+  font-weight: 600;
+  background-color: alpha(@accent_bg_color, 0.16);
+  color: @accent_color;
+}
+
+.library-open-button:hover {
+  background-color: alpha(@accent_bg_color, 0.26);
+}
+
+.library-remove-button {
+  color: alpha(currentColor, 0.6);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.library-remove-button:hover {
+  background-color: alpha(#e01b24, 0.16);
+  color: #ff6b6b;
 }
