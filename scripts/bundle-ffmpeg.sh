@@ -7,7 +7,7 @@ bundle_root=${1:?Usage: bundle-ffmpeg.sh <bundle-internal-directory>}
 ffmpeg_version="7.1.1"
 ffmpeg_tar="ffmpeg-${ffmpeg_version}.tar.xz"
 ffmpeg_url="https://ffmpeg.org/releases/${ffmpeg_tar}"
-ffmpeg_sha256="733984395e0dbbe5c046abda2dc52821259877bc9a436522e5bc3a22296e52b1"
+ffmpeg_sha256="733984395e0dbbe5c046abda2dc49a5544e7e0e1e2366bba849222ae9e3a03b1"
 
 cache_dir="$repo_root/build/ffmpeg-${ffmpeg_version}"
 cached_bin="$cache_dir/ffmpeg"
