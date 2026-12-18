@@ -546,6 +546,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                             <child>
                               <object class="GtkButton" id="save_op_srt_button">
                                 <property name="label" translatable="yes">Salvar .srt</property>
+                                <property name="tooltip-text" translatable="yes">Salvar legenda .srt (Ctrl+S)</property>
                               </object>
                             </child>
                             <child>
@@ -603,6 +604,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <child>
               <object class="GtkButton" id="play_now_button">
                 <property name="label" translatable="yes">Assistir</property>
+                <property name="tooltip-text" translatable="yes">Assistir agora (Ctrl+Enter)</property>
                 <style>
                   <class name="suggested-action"/>
                 </style>

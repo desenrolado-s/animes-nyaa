@@ -47,11 +47,17 @@ class LibraryUI:
             ) if value)
             builder = load_ui('library_row')
             row = builder.get_object('row')
+            row._library_media = media  # type: ignore[attr-defined]
             row.set_title(title)
             row.set_subtitle(subtitle)
             cover = builder.get_object('cover_picture')
             open_button = builder.get_object('open_button')
-            open_button.connect('clicked', lambda *_args, selected=media: self.open_anime(selected))
+            open_button.connect(
+                'clicked', lambda *_args, selected=media: self.open_anime(selected, origin='my-list')
+            )
+            row.connect(
+                'activated', lambda *_args, selected=media: self.open_anime(selected, origin='my-list')
+            )
             remove_button = builder.get_object('remove_button')
             remove_button.connect('clicked', lambda *_args, selected=media: self.remove_from_my_list(selected))
             self.set_pointer_cursor(open_button, remove_button)

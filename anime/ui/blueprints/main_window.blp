@@ -16,7 +16,7 @@ Adw.ApplicationWindow window {
       [start]
       Gtk.ToggleButton sidebar_toggle {
         active: true;
-        tooltip-text: _("Mostrar ou ocultar a barra lateral");
+        tooltip-text: _("Mostrar ou ocultar a barra lateral (F9)");
 
         styles [
           "sidebar-toggle-button",
@@ -30,6 +30,7 @@ Adw.ApplicationWindow window {
       [title]
       Gtk.SearchEntry query {
         placeholder-text: _("Buscar anime");
+        tooltip-text: _("Buscar anime (Ctrl+K)");
         width-chars: 24;
         max-width-chars: 32;
         search-delay: 350;
@@ -40,9 +41,19 @@ Adw.ApplicationWindow window {
       }
 
       [end]
+      Gtk.Button shortcuts_button {
+        icon-name: "input-keyboard-symbolic";
+        tooltip-text: _("Atalhos de teclado (F1)");
+
+        styles [
+          "shortcuts-button",
+        ]
+      }
+
+      [end]
       Gtk.Button settings_button {
         icon-name: "emblem-system-symbolic";
-        tooltip-text: _("Configurações");
+        tooltip-text: _("Configurações (Ctrl+,)");
 
         styles [
           "settings-button",
@@ -102,6 +113,7 @@ Adw.ApplicationWindow window {
                 has-frame: false;
                 hexpand: true;
                 halign: fill;
+                tooltip-text: _("Catálogo (Alt+1)");
 
                 styles [
                   "sidebar-nav-button",
@@ -129,6 +141,7 @@ Adw.ApplicationWindow window {
                 has-frame: false;
                 hexpand: true;
                 halign: fill;
+                tooltip-text: _("Minha lista (Alt+2)");
 
                 styles [
                   "sidebar-nav-button",
@@ -156,6 +169,7 @@ Adw.ApplicationWindow window {
                 has-frame: false;
                 hexpand: true;
                 halign: fill;
+                tooltip-text: _("Histórico (Alt+3)");
 
                 styles [
                   "sidebar-nav-button",

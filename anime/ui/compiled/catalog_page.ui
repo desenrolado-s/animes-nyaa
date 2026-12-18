@@ -69,6 +69,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                     <property name="child">
                       <object class="GtkButton" id="more_button">
                         <property name="label" translatable="yes">Carregar mais</property>
+                        <property name="tooltip-text" translatable="yes">Carregar mais (M / Ctrl+Shift+M)</property>
                         <property name="halign">3</property>
                         <property name="valign">3</property>
                         <property name="margin-top">8</property>

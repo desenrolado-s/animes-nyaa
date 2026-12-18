@@ -24,7 +24,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <child>
           <object class="GtkButton" id="back_to_episodes_button">
             <property name="icon-name">go-previous-symbolic</property>
-            <property name="tooltip-text" translatable="yes">Voltar aos episódios</property>
+            <property name="tooltip-text" translatable="yes">Voltar aos episódios (Esc)</property>
             <style>
               <class name="flat"/>
             </style>
@@ -190,6 +190,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <property name="child">
           <object class="GtkListBox" id="release_list">
             <property name="selection-mode">1</property>
+            <property name="activate-on-single-click">false</property>
             <style>
               <class name="boxed-list"/>
               <class name="release-list"/>
@@ -222,6 +223,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <child>
           <object class="GtkButton" id="open_nyaa_button">
             <property name="label" translatable="yes">Busca no Nyaa</property>
+            <property name="tooltip-text" translatable="yes">Abrir busca no Nyaa (Ctrl+O)</property>
           </object>
         </child>
       </object>

@@ -20,7 +20,7 @@ Gtk.Box results_page {
 
     Gtk.Button back_to_episodes_button {
       icon-name: "go-previous-symbolic";
-      tooltip-text: _("Voltar aos episódios");
+      tooltip-text: _("Voltar aos episódios (Esc)");
 
       styles [
         "flat",
@@ -175,6 +175,7 @@ Gtk.Box results_page {
 
     child: Gtk.ListBox release_list {
       selection-mode: single;
+      activate-on-single-click: false;
 
       styles [
         "boxed-list",
@@ -207,6 +208,7 @@ Gtk.Box results_page {
 
     Gtk.Button open_nyaa_button {
       label: _("Busca no Nyaa");
+      tooltip-text: _("Abrir busca no Nyaa (Ctrl+O)");
     }
   }
 }

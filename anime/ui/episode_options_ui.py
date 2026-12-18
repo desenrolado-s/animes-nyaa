@@ -424,6 +424,7 @@ class EpisodeOptionsUI:
         builder = load_ui('episode_options_window')
         window = builder.get_object('episode_options_window')
         window.set_transient_for(self.window)
+        options_stack = builder.get_object('options_stack')
 
         source_row = builder.get_object('source_row')
         download_state_row = builder.get_object('download_state_row')
@@ -1978,6 +1979,41 @@ class EpisodeOptionsUI:
         use_custom_sub_button.connect('clicked', on_use_custom_sub)
         play_now_button.connect('clicked', on_play_now)
         window.connect('close-request', on_close)
+
+        def on_modal_extra_key(keyval: int, mods: Any) -> bool:
+            from gi.repository import Gdk
+            from .shortcuts import cycle_view_stack_tab
+
+            ctrl = bool(mods & Gdk.ModifierType.CONTROL_MASK)
+            alt = bool(mods & Gdk.ModifierType.ALT_MASK)
+            shift = bool(mods & Gdk.ModifierType.SHIFT_MASK)
+            lower = Gdk.keyval_to_lower(keyval)
+
+            if alt and not ctrl and keyval in (Gdk.KEY_Up, Gdk.KEY_KP_Up):
+                return cycle_view_stack_tab(options_stack, -1)
+            if alt and not ctrl and keyval in (Gdk.KEY_Down, Gdk.KEY_KP_Down):
+                return cycle_view_stack_tab(options_stack, 1)
+            if ctrl and not alt:
+                if keyval in (Gdk.KEY_1, Gdk.KEY_KP_1):
+                    options_stack.set_visible_child_name('download')
+                    return True
+                if keyval in (Gdk.KEY_2, Gdk.KEY_KP_2):
+                    options_stack.set_visible_child_name('chapters')
+                    return True
+                if keyval in (Gdk.KEY_3, Gdk.KEY_KP_3):
+                    options_stack.set_visible_child_name('editor')
+                    return True
+                if shift and lower == Gdk.KEY_d and download_button.get_sensitive():
+                    download_button.emit('clicked')
+                    return True
+            return False
+
+        self.install_modal_shortcuts(
+            window,
+            on_primary=lambda: play_now_button.emit('clicked'),
+            on_save=lambda: save_op_srt_button.emit('clicked'),
+            extra_handler=on_modal_extra_key,
+        )
 
         self._active_episode_options_refresh = refresh_modal_state
         self.episode_options_window = window

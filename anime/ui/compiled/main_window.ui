@@ -20,7 +20,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <child type="start">
               <object class="GtkToggleButton" id="sidebar_toggle">
                 <property name="active">true</property>
-                <property name="tooltip-text" translatable="yes">Mostrar ou ocultar a barra lateral</property>
+                <property name="tooltip-text" translatable="yes">Mostrar ou ocultar a barra lateral (F9)</property>
                 <style>
                   <class name="sidebar-toggle-button"/>
                 </style>
@@ -34,6 +34,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <child type="title">
               <object class="GtkSearchEntry" id="query">
                 <property name="placeholder-text" translatable="yes">Buscar anime</property>
+                <property name="tooltip-text" translatable="yes">Buscar anime (Ctrl+K)</property>
                 <property name="width-chars">24</property>
                 <property name="max-width-chars">32</property>
                 <property name="search-delay">350</property>
@@ -43,9 +44,18 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
               </object>
             </child>
             <child type="end">
+              <object class="GtkButton" id="shortcuts_button">
+                <property name="icon-name">input-keyboard-symbolic</property>
+                <property name="tooltip-text" translatable="yes">Atalhos de teclado (F1)</property>
+                <style>
+                  <class name="shortcuts-button"/>
+                </style>
+              </object>
+            </child>
+            <child type="end">
               <object class="GtkButton" id="settings_button">
                 <property name="icon-name">emblem-system-symbolic</property>
-                <property name="tooltip-text" translatable="yes">Configurações</property>
+                <property name="tooltip-text" translatable="yes">Configurações (Ctrl+,)</property>
                 <style>
                   <class name="settings-button"/>
                 </style>
@@ -106,6 +116,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="has-frame">false</property>
                                 <property name="hexpand">true</property>
                                 <property name="halign">0</property>
+                                <property name="tooltip-text" translatable="yes">Catálogo (Alt+1)</property>
                                 <style>
                                   <class name="sidebar-nav-button"/>
                                 </style>
@@ -136,6 +147,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="has-frame">false</property>
                                 <property name="hexpand">true</property>
                                 <property name="halign">0</property>
+                                <property name="tooltip-text" translatable="yes">Minha lista (Alt+2)</property>
                                 <style>
                                   <class name="sidebar-nav-button"/>
                                 </style>
@@ -166,6 +178,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="has-frame">false</property>
                                 <property name="hexpand">true</property>
                                 <property name="halign">0</property>
+                                <property name="tooltip-text" translatable="yes">Histórico (Alt+3)</property>
                                 <style>
                                   <class name="sidebar-nav-button"/>
                                 </style>

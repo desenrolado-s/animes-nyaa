@@ -290,7 +290,7 @@ class CatalogUI:
             details.append(str(media['seasonYear']))
         detail_label.set_text(' · '.join(details))
         choice.set_tooltip_text(title)
-        choice.connect('clicked', lambda *_args, item=media: self.open_anime(item))
+        choice.connect('clicked', lambda *_args, item=media: self.open_anime(item, origin='catalog'))
         self.catalog_grid.append(choice)
 
         cover = (media.get('coverImage') or {}).get('large') or (media.get('coverImage') or {}).get(

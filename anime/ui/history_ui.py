@@ -67,6 +67,7 @@ class HistoryUI:
 
             builder = load_ui('history_row')
             row = builder.get_object('row')
+            row._history_item = item  # type: ignore[attr-defined]
             row.set_title(title)
             row.set_subtitle(details)
             if released and released != episode:
@@ -76,6 +77,9 @@ class HistoryUI:
                 play_button.set_label(tr('Continuar'))
             play_button.connect(
                 'clicked', lambda *_args, selected=item: self.play_history_item(selected)
+            )
+            row.connect(
+                'activated', lambda *_args, selected=item: self.play_history_item(selected)
             )
             remove_button = builder.get_object('remove_button')
             remove_button.connect(

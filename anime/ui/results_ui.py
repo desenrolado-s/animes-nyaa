@@ -463,6 +463,7 @@ class ResultsUI:
             favorite_button.connect('clicked', lambda *_args, selected=item: self.toggle_batch_favorite(selected))
             episodes_button = builder.get_object('episodes_button')
             episodes_button.connect('clicked', lambda *_args, selected=item: self.load_batch_episodes(selected))
+            row.connect('activated', lambda *_args, selected=item: self.load_batch_episodes(selected))
             self.set_pointer_cursor(episodes_button)
             self.batch_list.append(row)
         self.batch_rows_rendered = end
@@ -514,6 +515,7 @@ class ResultsUI:
             self.release_download_buttons.append((item, download_button))
             play_button = builder.get_object('play_button')
             play_button.connect('clicked', lambda *_args, selected=item: self.play_item(selected))
+            row.connect('activated', lambda *_args, selected=item: self.play_item(selected))
             self.release_list.append(row)
         active_ep = getattr(self, 'active_episode', None)
         if rows:
@@ -924,6 +926,7 @@ class ResultsUI:
             tracks_progress = self._batch_file_tracks_progress(file)
             builder = load_ui('batch_episode_row')
             row = builder.get_object('row')
+            row._batch_file = file  # type: ignore[attr-defined]
             row.set_title(self._batch_episode_row_title(number, file))
             row.set_subtitle(self._batch_episode_row_subtitle(number, file))
             row.set_tooltip_text(file['name'])

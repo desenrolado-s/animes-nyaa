@@ -172,7 +172,7 @@ class DetailUI:
         self.episode_tab_stack.add_named(self.build_results_page(), 'results')
 
         back_to_catalog = builder.get_object('back_to_catalog_button')
-        back_to_catalog.connect('clicked', lambda *_: self.show_catalog())
+        back_to_catalog.connect('clicked', lambda *_: self.navigate_back_from_anime())
         self.anime_tabs.connect('notify::visible-child-name', self.anime_view_changed)
         self.my_list_button.connect('clicked', lambda *_: self.toggle_current_anime_in_list())
         self.mal_track_button.connect('clicked', self.toggle_mal_tracking)
@@ -249,7 +249,13 @@ class DetailUI:
         self.batch_episode_rows = []
         return builder.get_object('anime_page')
 
-    def open_anime(self: AnimeAppProtocol, media):
+    def open_anime(self: AnimeAppProtocol, media, *, origin: str | None = None):
+        if origin is not None:
+            self._anime_origin_page = origin
+        elif hasattr(self, 'stack') and self.stack.get_visible_child_name() in ('catalog', 'my-list'):
+            self._anime_origin_page = self.stack.get_visible_child_name()
+        elif not getattr(self, '_anime_origin_page', None):
+            self._anime_origin_page = 'catalog'
         self.current_anime = dict(media)
         self.current_anime['display_title'] = anilist.display_title(media)
         seed_titles, seed_covers = anilist.streaming_episodes_metadata(media)
@@ -561,7 +567,14 @@ class DetailUI:
         self.episode_rendered_count = end
         return False
 
+    def navigate_back_from_anime(self: AnimeAppProtocol) -> None:
+        if getattr(self, '_anime_origin_page', 'catalog') == 'my-list':
+            self.show_my_list()
+        else:
+            self.show_catalog()
+
     def add_episode_context_menu(self: AnimeAppProtocol, row, number, above_numbers, file=None):
+        row._episode_ctx = (number, above_numbers, file)  # type: ignore[attr-defined]
         gesture = Gtk.GestureClick.new()
         gesture.set_button(3)
         gesture.connect('pressed', self._show_episode_context_menu, row, number, above_numbers, file)
@@ -571,11 +584,28 @@ class DetailUI:
         self: AnimeAppProtocol, gesture, _presses, x, y, row, number, above_numbers, file=None
     ):
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        self._popup_episode_context_menu(row, rect, number, above_numbers, file)
+
+    def _show_episode_context_menu_at_row(self: AnimeAppProtocol, row) -> bool:
+        ctx = getattr(row, '_episode_ctx', None)
+        if ctx is None:
+            return False
+        number, above_numbers, file = ctx
+        rect = Gdk.Rectangle()
+        rect.x = max(1, row.get_width() // 2)
+        rect.y = max(1, row.get_height() // 2)
+        rect.width, rect.height = 1, 1
+        self._popup_episode_context_menu(row, rect, number, above_numbers, file)
+        return True
+
+    def _popup_episode_context_menu(
+        self: AnimeAppProtocol, row, rect: Gdk.Rectangle, number, above_numbers, file=None
+    ):
         builder = load_ui('episode_context_menu')
         popover = builder.get_object('popover')
         popover.set_parent(row)
-        rect = Gdk.Rectangle()
-        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
         popover.set_pointing_to(rect)
 
         is_watched = number in getattr(self, 'watched_episodes', set())
@@ -645,12 +675,21 @@ class DetailUI:
         self.refresh_watched_episodes()
         popover.popdown()
 
-    def _change_episode_progress(self: AnimeAppProtocol, _button, popover, numbers, watched):
+    def _apply_episode_progress(self: AnimeAppProtocol, numbers, watched: bool) -> bool:
         anime_id = (self.current_anime or {}).get('id')
-        if mal_sync.change(anime_id, numbers, watched):
-            self.refresh_watched_episodes()
-            if watched:
-                self.queue_mal_sync(self.current_anime, push_through=max(numbers))
+        if not mal_sync.change(anime_id, numbers, watched):
+            return False
+        self.refresh_watched_episodes()
+        if watched and numbers:
+            self.queue_mal_sync(self.current_anime, push_through=max(numbers))
+        return True
+
+    def _toggle_episode_watched(self: AnimeAppProtocol, number: int) -> None:
+        is_watched = number in getattr(self, 'watched_episodes', set())
+        self._apply_episode_progress([number], not is_watched)
+
+    def _change_episode_progress(self: AnimeAppProtocol, _button, popover, numbers, watched):
+        self._apply_episode_progress(numbers, watched)
         popover.popdown()
 
     def refresh_watched_episodes(self: AnimeAppProtocol):

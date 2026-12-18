@@ -402,6 +402,11 @@ class MalUI:
             return False
 
         save.connect('clicked', save_clicked)
+        self.install_modal_shortcuts(
+            window,
+            on_primary=lambda: save.emit('clicked'),
+            on_save=lambda: save.emit('clicked'),
+        )
         window.present()
         return False
 

@@ -31,6 +31,7 @@ from .ui.library_ui import LibraryUI
 from .ui.loader import bind_widgets, clear_template_cache, load_styles, load_ui
 from .ui.mal_ui import MalUI
 from .ui.results_ui import ResultsUI
+from .ui.shortcuts import ShortcutsUI
 
 
 class AnimeApp(
@@ -43,6 +44,7 @@ class AnimeApp(
     HistoryUI,
     LibraryUI,
     MalUI,
+    ShortcutsUI,
 ):
     if TYPE_CHECKING:
         window: Adw.ApplicationWindow
@@ -82,6 +84,7 @@ class AnimeApp(
         playback_dismiss_timeout: int
         notification_timeout: int
         settings_window: Adw.PreferencesWindow | None
+        shortcuts_window: Adw.PreferencesWindow | None
         folder_chooser: Gtk.FileChooserNative | None
         smoke_error: str | None
         results: list[dict[str, Any]]
@@ -111,6 +114,8 @@ class AnimeApp(
         self._playback_sessions_lock = threading.RLock()
         self._control_socket_server: app_control.ControlSocketServer | None = None
         self._mcp_http_server: mcp_transport.McpHttpServer | None = None
+        self.shortcuts_window = None
+        self._anime_origin_page = 'catalog'
 
     def _configure_bundled_icon_fallback(self, display):
         bundle = getattr(sys, '_MEIPASS', None)
@@ -186,6 +191,9 @@ class AnimeApp(
 
         self.query.connect('activate', lambda *_: self.search_catalog())
         self.query.connect('search-changed', self.catalog_search_changed)
+        shortcuts_button = builder.get_object('shortcuts_button')
+        if shortcuts_button is not None:
+            shortcuts_button.connect('clicked', lambda *_: self.show_shortcuts_window())
         builder.get_object('settings_button').connect('clicked', lambda *_: self.show_settings())
         self.sidebar_toggle.connect('toggled', self.toggle_sidebar)
 
@@ -212,6 +220,7 @@ class AnimeApp(
         self.playback_dismiss_timeout = 0
         self.notification_timeout = 0
 
+        self.setup_shortcuts()
         self.window.present()
         if not self.smoke:
             threading.Thread(target=settings.cleanup_temporary_directory, daemon=True).start()
@@ -780,6 +789,10 @@ class AnimeApp(
         return self.terminate_playback_session(self.current_playback_session_id)
 
     def show_settings(self):
+        existing = getattr(self, 'settings_window', None)
+        if existing is not None and existing.get_visible():
+            existing.present()
+            return
         builder = load_ui('settings_window')
         window = builder.get_object('settings_window')
         window.set_transient_for(self.window)
@@ -896,6 +909,7 @@ class AnimeApp(
         copy_mcp_http_button.connect('clicked', on_copy_mcp_http)
         copy_mcp_stdio_button.connect('clicked', on_copy_mcp_stdio)
 
+        self.install_modal_shortcuts(window)
         self.settings_window = window
         window.present()
 
