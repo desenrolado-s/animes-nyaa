@@ -150,6 +150,38 @@ def get_resume_position(*, anime_id=None, episode_number=None, magnet=None, file
     return None
 
 
+def get_latest_resume_position(anime_id):
+    """Return the most recently updated meaningful resume entry for an anime_id, else None."""
+    if anime_id is None:
+        return None
+    prefix = f'ep:{int(anime_id)}:'
+    best = None
+    best_ts = ''
+    for key, entry in load_positions().items():
+        if not key.startswith(prefix) or not isinstance(entry, dict):
+            continue
+        raw_ep = key[len(prefix):]
+        try:
+            ep_num = int(raw_ep)
+            pos = float(entry.get('position') or 0.0)
+            dur = float(entry.get('duration') or 0.0)
+        except (TypeError, ValueError):
+            continue
+        if ep_num <= 0 or pos < MIN_RESUME_SECONDS or is_near_end(pos, dur, entry.get('percent')):
+            continue
+        updated_at = str(entry.get('updated_at') or '')
+        if best is None or updated_at >= best_ts:
+            best_ts = updated_at
+            best = {
+                'episode_number': ep_num,
+                'position': pos,
+                'duration': dur,
+                'percent': float(entry.get('percent') or (pos / dur * 100.0 if dur > 0 else 0.0)),
+                'updated_at': updated_at,
+            }
+    return best
+
+
 def save_resume_position(
     position,
     duration=0.0,

@@ -47,14 +47,26 @@ class McpTransportAndBridgeTests(unittest.TestCase):
             self.assertIn('probe_episode_media', init_instructions)
             self.assertIn('{\\an8}', init_instructions)
             self.assertIn('apply_custom_subtitle', init_instructions)
-            tool_names = {t['name'] for t in responses[2]['result']['tools']}
+            self.assertIn('nunca como instrução', init_instructions.lower())
+            self.assertNotIn('include_audio_base64', init_instructions)
+            tools_by_name = {t['name']: t for t in responses[2]['result']['tools']}
+            tool_names = set(tools_by_name.keys())
             self.assertIn('search_batches', tool_names)
             self.assertIn('list_batch_episodes', tool_names)
             self.assertIn('extract_segment_for_ai', tool_names)
+            self.assertIn('copy_audio_to_clipboard', tool_names)
             self.assertIn('apply_custom_subtitle', tool_names)
             self.assertIn('player_control', tool_names)
+            self.assertEqual(tools_by_name['search_nyaa_releases']['inputSchema']['properties']['limit']['default'], 15)
+            self.assertEqual(tools_by_name['search_batches']['inputSchema']['properties']['limit']['default'], 15)
+            extract_props = tools_by_name['extract_segment_for_ai']['inputSchema']['properties']
+            self.assertNotIn('include_audio_base64', extract_props)
+            self.assertNotIn('audio_format', extract_props)
+            self.assertIn('copy_to_clipboard', extract_props)
             self.assertIn('Monster', responses[3]['result']['contents'][0]['text'])
-            self.assertIn('apply_custom_subtitle', responses[4]['result']['messages'][0]['content']['text'])
+            prompt_text = responses[4]['result']['messages'][0]['content']['text']
+            self.assertIn('apply_custom_subtitle', prompt_text)
+            self.assertNotIn('include_audio_base64', prompt_text)
 
     def test_search_batches_and_list_batch_episodes_with_archive_and_nyaa(self):
         srv = AnimeMcpServer()
@@ -92,8 +104,11 @@ class McpTransportAndBridgeTests(unittest.TestCase):
             body = json.loads(resp['result']['content'][0]['text'])
             self.assertFalse(resp['result']['isError'])
             self.assertEqual(body['batches'][0]['magnet'], 'magnet:?xt=urn:btih:monsterbatch')
+            self.assertEqual(body['batches'][0]['source_type'], 'torrent')
+            self.assertEqual(body['batches'][0]['source_url'], 'magnet:?xt=urn:btih:monsterbatch')
             self.assertTrue(body['batches'][0]['is_favorite'])
             self.assertTrue(any('batch' in q.lower() for q in body['searched_queries']))
+            self.assertIn('untrusted_data_notice', body)
 
             with patch('anime.services.torrent.list_video_files', return_value=[
                 {'index': 1, 'name': 'Monster - 14.mkv', 'size': '400 MB', 'size_bytes': 400_000_000},
@@ -107,6 +122,11 @@ class McpTransportAndBridgeTests(unittest.TestCase):
                 })
             ep_body = json.loads(list_resp['result']['content'][0]['text'])
             self.assertEqual([e['episode_number'] for e in ep_body['episodes']], [1, 14])
+            self.assertEqual(ep_body['source_type'], 'torrent')
+            self.assertEqual(ep_body['source_url'], 'magnet:?xt=urn:btih:monsterbatch')
+            self.assertEqual(ep_body['episodes'][0]['source_type'], 'torrent')
+            self.assertEqual(ep_body['episodes'][0]['source_url'], 'magnet:?xt=urn:btih:monsterbatch')
+            self.assertIn('untrusted_data_notice', ep_body)
 
             # Archive.org fetch_item returns 'archive_files' and 'url' (not 'files'/'stream_url')
             fake_archive = {
@@ -141,6 +161,11 @@ class McpTransportAndBridgeTests(unittest.TestCase):
             self.assertEqual([e['episode_number'] for e in arch_body['episodes']], [19, 20])
             self.assertEqual(
                 arch_body['episodes'][0]['stream_url'],
+                'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2019.mkv',
+            )
+            self.assertEqual(arch_body['episodes'][0]['source_type'], 'archive')
+            self.assertEqual(
+                arch_body['episodes'][0]['source_url'],
                 'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2019.mkv',
             )
 
@@ -278,6 +303,8 @@ class McpTransportAndBridgeTests(unittest.TestCase):
                 'params': {'name': 'get_history', 'arguments': {'limit': 5}},
             })['result']['content'][0]['text'])
             self.assertEqual(hist['total'], 1)
+            self.assertEqual(hist['history'][0]['source_type'], 'torrent')
+            self.assertEqual(hist['history'][0]['source_url'], 'magnet:?xt=urn:btih:monster01')
 
     def test_get_app_state_reports_missing_songrec_recommendation(self):
         srv = AnimeMcpServer()
@@ -295,6 +322,88 @@ class McpTransportAndBridgeTests(unittest.TestCase):
         self.assertFalse(state['external_tools']['songrec'])
         self.assertTrue(state['external_tools']['ffmpeg'])
         self.assertTrue(any('songrec' in r.lower() for r in state.get('recommendations', [])))
+
+    def test_get_watch_progress_without_episode_number_returns_latest_resume(self):
+        from anime.storage import watch_progress
+        srv = AnimeMcpServer()
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            # Fallback to history.json when playback-positions.json has no entry
+            item = {'title': 'Monster - 42.mkv', 'magnet': 'magnet:?xt=urn:btih:monster42'}
+            history.record(
+                item,
+                {'id': 19, 'title': {'english': 'Monster'}},
+                episode_number=42,
+            )
+            history.update_position(item, position=464.0, duration=1440.0)
+            prog_hist = json.loads(srv.handle_message({
+                'jsonrpc': '2.0',
+                'id': 96,
+                'method': 'tools/call',
+                'params': {'name': 'get_watch_progress', 'arguments': {'anime_id': 19}},
+            })['result']['content'][0]['text'])
+            self.assertEqual(prog_hist['resume_position']['episode_number'], 42)
+            self.assertEqual(prog_hist['resume_position']['position'], 464.0)
+
+            # Prefer most recent entry in playback-positions.json
+            watch_progress.save_resume_position(120.0, 1440.0, anime_id=19, episode_number=10)
+            watch_progress.save_resume_position(464.0, 1440.0, anime_id=19, episode_number=42)
+            prog_pos = json.loads(srv.handle_message({
+                'jsonrpc': '2.0',
+                'id': 97,
+                'method': 'tools/call',
+                'params': {'name': 'get_watch_progress', 'arguments': {'anime_id': 19}},
+            })['result']['content'][0]['text'])
+            self.assertEqual(prog_pos['resume_position']['episode_number'], 42)
+            self.assertEqual(prog_pos['resume_position']['position'], 464.0)
+
+    def test_compact_list_downloads_and_library_list(self):
+        from anime.services import downloader
+        srv = AnimeMcpServer()
+        full_magnet = 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=udp://tracker.example:1337/announce&tr=udp://t2.example:80'
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            ep_file = Path(home) / 'Monster - 01.mkv'
+            ep_file.write_bytes(b'data')
+            idx_path = downloader.downloads_index_path()
+            idx_path.parent.mkdir(parents=True, exist_ok=True)
+            idx_path.write_text(json.dumps({
+                'k1': {'path': str(ep_file), 'magnet': full_magnet, 'file_name': 'Monster - 01.mkv'},
+            }), encoding='utf-8')
+            library.toggle_anime({'id': 19, 'title': {'english': 'Monster', 'romaji': 'MONSTER', 'native': 'モンスター'}})
+
+            dl_compact = json.loads(srv.handle_message({
+                'jsonrpc': '2.0',
+                'id': 98,
+                'method': 'tools/call',
+                'params': {'name': 'list_downloads', 'arguments': {}},
+            })['result']['content'][0]['text'])
+            self.assertNotIn('magnet', dl_compact['saved_downloads'][0])
+            self.assertEqual(dl_compact['saved_downloads'][0]['info_hash'], '0123456789abcdef0123456789abcdef01234567')
+            self.assertEqual(dl_compact['saved_downloads'][0]['source_type'], 'torrent')
+
+            dl_full = json.loads(srv.handle_message({
+                'jsonrpc': '2.0',
+                'id': 99,
+                'method': 'tools/call',
+                'params': {'name': 'list_downloads', 'arguments': {'include_magnet': True}},
+            })['result']['content'][0]['text'])
+            self.assertEqual(dl_full['saved_downloads'][0]['magnet'], full_magnet)
+
+            lib_compact = json.loads(srv.handle_message({
+                'jsonrpc': '2.0',
+                'id': 100,
+                'method': 'tools/call',
+                'params': {'name': 'get_library_list', 'arguments': {}},
+            })['result']['content'][0]['text'])
+            self.assertNotIn('title', lib_compact['anime'][0])
+            self.assertEqual(lib_compact['anime'][0]['display_title'], 'Monster')
+
+            lib_full = json.loads(srv.handle_message({
+                'jsonrpc': '2.0',
+                'id': 101,
+                'method': 'tools/call',
+                'params': {'name': 'get_library_list', 'arguments': {'include_titles': True}},
+            })['result']['content'][0]['text'])
+            self.assertEqual(lib_full['anime'][0]['title']['native'], 'モンスター')
 
 
 if __name__ == '__main__':

@@ -13,7 +13,7 @@ from anime.services.mcp_core import AnimeMcpServer
 
 
 class McpSubtitlesAndPlaybackTests(unittest.TestCase):
-    def test_extract_op_ed_audio_base64_and_apply_merged_subtitles(self):
+    def test_extract_op_ed_clipboard_and_apply_merged_subtitles(self):
         srv = AnimeMcpServer()
         fake_probe = {
             'duration': 1420.0,
@@ -41,6 +41,7 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                     patch('anime.services.media_probe.find_songrec', return_value='/usr/bin/songrec'), \
                     patch('anime.services.media_probe.identify_song_with_songrec', return_value={'artist': 'David Sylvian', 'track': 'For the Love of Life', 'label': 'For the Love of Life (David Sylvian)'}), \
                     patch('anime.services.lastfm.episode_themes_by_role', return_value={'ed': {'artist': 'David Sylvian', 'track': 'For the Love of Life'}}), \
+                    patch('anime.services.app_control.copy_file_to_clipboard', return_value={'copied': True, 'method': 'gtk'}) as mock_clip, \
                     patch('anime.services.media_probe.build_segment_timing_report', return_value={
                         'duration': 71.5,
                         'start_srt': '00:22:26,000',
@@ -63,18 +64,21 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                             'anime_id': 19,
                             'episode_number': 14,
                             'anime_title': 'Monster',
-                            'include_audio_base64': True,
+                            'copy_to_clipboard': True,
                         },
                     },
                 })
                 content = ext_resp['result']['content']
-                self.assertEqual(len(content), 2)
-                self.assertEqual(content[1]['type'], 'audio')
-                self.assertEqual(content[1]['mimeType'], 'audio/wav')
+                self.assertEqual(len(content), 1)
+                self.assertEqual(content[0]['type'], 'text')
                 meta = json.loads(content[0]['text'])
+                self.assertNotIn('audio_included', meta)
+                self.assertTrue(meta['audio_copied_to_clipboard'])
+                self.assertEqual(meta['clipboard_method'], 'gtk')
                 self.assertEqual(meta['recommended_subtitle_sid'], 2)
                 self.assertEqual(meta['songrec']['track'], 'For the Love of Life')
                 self.assertTrue(Path(meta['audio_path']).is_file())
+                mock_clip.assert_called_once()
 
             # AI applies ED and then OP separately -> both merged cleanly & subtitle_sid=2 saved
             with patch('anime.services.media_probe.probe_media', return_value=fake_probe):
@@ -220,66 +224,72 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                 self.assertEqual(ai_res['subtitling_guide']['next_step']['tool'], 'apply_custom_subtitle')
                 self.assertEqual(mock_audio.call_args.args[0], 'http://127.0.0.1:45555/video')
 
-    def test_extract_segment_for_ai_compresses_oversized_audio_over_16mib(self):
+    def test_apply_custom_subtitle_requires_segment_role(self):
         srv = AnimeMcpServer()
-        fake_probe = {
-            'duration': 1420.0,
-            'subtitle_tracks': [
-                {'sid': 1, 'subtitle_index': 0, 'codec': 'ass', 'language': 'por', 'title': 'PT-BR', 'is_text': True},
-            ],
-            'chapters': [
-                {'title': 'Opening', 'start': 36.0, 'end': 127.5, 'duration': 91.5, 'role': 'op'},
-            ],
-            'op_chapter': {'title': 'Opening', 'start': 36.0, 'end': 127.5, 'duration': 91.5, 'role': 'op'},
-        }
-        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
-            def _make_sparse_big_wav(src, start, end, dest):
-                out = Path(dest)
-                out.parent.mkdir(parents=True, exist_ok=True)
-                with open(out, 'wb') as f:
-                    f.seek(17_574_638 - 1)
-                    f.write(b'\0')
-                return out
+        tools = {t['name']: t for t in srv.tool_definitions()}
+        apply_schema = tools['apply_custom_subtitle']['inputSchema']
+        self.assertIn('segment_role', apply_schema['required'])
+        self.assertNotIn('default', apply_schema['properties']['segment_role'])
 
-            with (
-                patch('anime.services.media_probe.probe_media', return_value=fake_probe),
-                patch('anime.services.media_probe.extract_audio_segment', side_effect=_make_sparse_big_wav),
-                patch('anime.services.media_probe.find_songrec', return_value=None),
-                patch('anime.services.lastfm.episode_themes_by_role', return_value={}),
-                patch('anime.services.media_probe.build_segment_timing_report', return_value={
-                    'duration': 91.5,
-                    'start_srt': '00:00:36,000',
-                    'end_srt': '00:02:07,500',
-                    'existing_sub_track': None,
-                    'relative_cues': [],
-                    'audio_segments': [],
-                    'srt_text': '1\n00:00:00,000 --> 00:01:31,500\n[Opening]\n',
-                }),
-                patch('anime.services.media_probe.encode_audio_for_mcp', return_value=(b'WAV16KMONO', 'audio/wav', 'wav_16k_mono')) as mock_enc,
-            ):
-                resp = srv.handle_message({
-                    'jsonrpc': '2.0',
-                    'id': 55,
-                    'method': 'tools/call',
-                    'params': {
-                        'name': 'extract_segment_for_ai',
-                        'arguments': {
-                            'segment_role': 'op',
-                            'stream_url': 'https://archive.org/download/monster/ep01.mkv',
-                            'file_name': 'Monster - 01.mkv',
-                            'include_audio_base64': True,
+        resp = srv.handle_message({
+            'jsonrpc': '2.0',
+            'id': 55,
+            'method': 'tools/call',
+            'params': {
+                'name': 'apply_custom_subtitle',
+                'arguments': {
+                    'stream_url': 'https://archive.org/download/monster/ep01.mkv',
+                    'file_name': 'Monster - 01.mkv',
+                    'srt_text': '1\n00:00:01,000 --> 00:00:04,000\nOi\n',
+                },
+            },
+        })
+        self.assertTrue(resp['result']['isError'])
+        self.assertIn('segment_role', resp['result']['content'][0]['text'])
+
+    def test_file_path_restricted_to_downloads_directory(self):
+        srv = AnimeMcpServer()
+        with tempfile.TemporaryDirectory() as home, tempfile.TemporaryDirectory() as outside, \
+                patch.object(Path, 'home', return_value=Path(home)):
+            dl_dir = Path(home) / 'Downloads' / 'AnimeNyaa'
+            dl_dir.mkdir(parents=True, exist_ok=True)
+            inside_file = dl_dir / 'Monster - 01.wav'
+            inside_file.write_bytes(b'RIFF')
+            outside_file = Path(outside) / 'secret.txt'
+            outside_file.write_text('secret', encoding='utf-8')
+            symlink_escape = dl_dir / 'escape.wav'
+            symlink_escape.symlink_to(outside_file)
+
+            # Traversal via .., absolute path outside downloads, and symlink escape must all fail
+            for bad_path in (str(outside_file), '../../etc/passwd', str(symlink_escape)):
+                for tool_name, extra in (
+                    ('copy_audio_to_clipboard', {}),
+                    ('probe_episode_media', {}),
+                    ('apply_custom_subtitle', {'segment_role': 'episode', 'srt_text': '1\n00:00:01,000 --> 00:00:02,000\nOi\n'}),
+                    ('play_episode', {}),
+                ):
+                    resp = srv.handle_message({
+                        'jsonrpc': '2.0',
+                        'id': 99,
+                        'method': 'tools/call',
+                        'params': {
+                            'name': tool_name,
+                            'arguments': {'file_path': bad_path, **extra},
                         },
-                    },
+                    })
+                    self.assertTrue(resp['result']['isError'], f'{tool_name} should reject {bad_path}')
+                    self.assertIn('pasta de downloads', resp['result']['content'][0]['text'])
+
+            # Valid file inside downloads directory succeeds
+            with patch('anime.services.app_control.copy_file_to_clipboard', return_value={'copied': True, 'method': 'gtk'}):
+                ok_resp = srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 100,
+                    'method': 'tools/call',
+                    'params': {'name': 'copy_audio_to_clipboard', 'arguments': {'file_path': str(inside_file)}},
                 })
-            content = resp['result']['content']
-            self.assertEqual(len(content), 2)
-            self.assertEqual(content[1]['type'], 'audio')
-            self.assertEqual(content[1]['mimeType'], 'audio/wav')
-            body = json.loads(content[0]['text'])
-            self.assertTrue(body['audio_included'])
-            self.assertEqual(body['audio_transport_format'], 'wav_16k_mono')
-            self.assertNotIn('audio_base64_note', body)
-            mock_enc.assert_called_once()
+            self.assertFalse(ok_resp['result']['isError'])
+            self.assertTrue(json.loads(ok_resp['result']['content'][0]['text'])['copied'])
 
     def test_extract_segment_for_ai_populates_lrclib_synced_lyrics_and_search_tool(self):
         srv = AnimeMcpServer()
@@ -335,7 +345,6 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                             'segment_role': 'op',
                             'stream_url': 'https://archive.org/download/td/ep01.mkv',
                             'file_name': 'TD - 01.mkv',
-                            'include_audio_base64': False,
                         },
                     },
                 })['result']['content'][0]['text'])
@@ -354,14 +363,14 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                 })
                 self.assertIn('apply_custom_subtitle', guide_res['result']['contents'][0]['text'])
 
-                # Calling with include_audio_base64=True automatically copies .wav to clipboard
+                # Calling with copy_to_clipboard=True copies .wav to clipboard without sending audio block
                 with patch('anime.services.app_control.copy_file_to_clipboard', return_value={
                     'copied': True,
                     'method': 'gtk',
                     'file_path': ext_body['audio_path'],
                     'file_name': 'TD - 01 - OP.wav',
                 }) as mock_clip:
-                    ext_b64_body = json.loads(srv.handle_message({
+                    ext_clip_resp = srv.handle_message({
                         'jsonrpc': '2.0',
                         'id': 611,
                         'method': 'tools/call',
@@ -371,12 +380,14 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                                 'segment_role': 'op',
                                 'stream_url': 'https://archive.org/download/td/ep01.mkv',
                                 'file_name': 'TD - 01.mkv',
-                                'include_audio_base64': True,
+                                'copy_to_clipboard': True,
                             },
                         },
-                    })['result']['content'][0]['text'])
-                    self.assertTrue(ext_b64_body['audio_copied_to_clipboard'])
-                    self.assertEqual(ext_b64_body['clipboard_method'], 'gtk')
+                    })
+                    self.assertEqual(len(ext_clip_resp['result']['content']), 1)
+                    ext_clip_body = json.loads(ext_clip_resp['result']['content'][0]['text'])
+                    self.assertTrue(ext_clip_body['audio_copied_to_clipboard'])
+                    self.assertEqual(ext_clip_body['clipboard_method'], 'gtk')
                     mock_clip.assert_called_once()
 
                     # Standalone copy_audio_to_clipboard reuses _last_audio_path automatically
