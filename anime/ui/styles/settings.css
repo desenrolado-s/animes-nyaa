@@ -8,3 +8,46 @@
 
 .mal-settings-group {
 }
+
+.settings-window .settings-dropdown {
+  min-width: 136px;
+  min-height: 32px;
+}
+
+.settings-window .settings-spin {
+  min-width: 116px;
+  min-height: 32px;
+}
+
+.settings-window .settings-entry {
+  min-width: 248px;
+  min-height: 32px;
+}
+
+.settings-window .settings-entry-compact {
+  min-width: 184px;
+  min-height: 32px;
+}
+
+.settings-window .settings-button {
+  min-height: 32px;
+  padding-left: 12px;
+  padding-right: 12px;
+}
+
+.settings-window .settings-button-fixed {
+  min-width: 124px;
+}
+
+.settings-window .settings-button-secondary {
+  min-width: 108px;
+}
+
+.settings-window .settings-link-button {
+  min-width: 108px;
+}
+
+.settings-window .settings-status-label {
+  font-size: 0.92em;
+  padding-right: 4px;
+}

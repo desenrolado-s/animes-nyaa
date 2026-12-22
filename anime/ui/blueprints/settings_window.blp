@@ -29,6 +29,11 @@ Adw.PreferencesWindow settings_window {
         [suffix]
         Gtk.DropDown language_dropdown {
           valign: center;
+          halign: end;
+
+          styles [
+            "settings-dropdown",
+          ]
 
           model: Gtk.StringList {
             strings [
@@ -76,7 +81,12 @@ Adw.PreferencesWindow settings_window {
         [suffix]
         Gtk.SpinButton watched_threshold_spin {
           valign: center;
+          halign: end;
           numeric: true;
+
+          styles [
+            "settings-spin",
+          ]
 
           adjustment: Gtk.Adjustment {
             lower: 0;
@@ -101,13 +111,26 @@ Adw.PreferencesWindow settings_window {
           orientation: horizontal;
           spacing: 6;
           valign: center;
+          halign: end;
 
           Gtk.Button choose_downloads_dir_button {
             label: _("Escolher pasta");
+            valign: center;
+
+            styles [
+              "settings-button",
+              "settings-button-fixed",
+            ]
           }
 
           Gtk.Button reset_downloads_dir_button {
             label: _("Usar padrão");
+            valign: center;
+
+            styles [
+              "settings-button",
+              "settings-button-secondary",
+            ]
           }
         }
       }
@@ -120,13 +143,26 @@ Adw.PreferencesWindow settings_window {
           orientation: horizontal;
           spacing: 6;
           valign: center;
+          halign: end;
 
           Gtk.Button choose_temp_dir_button {
             label: _("Escolher pasta");
+            valign: center;
+
+            styles [
+              "settings-button",
+              "settings-button-fixed",
+            ]
           }
 
           Gtk.Button reset_temp_dir_button {
             label: _("Usar /tmp");
+            valign: center;
+
+            styles [
+              "settings-button",
+              "settings-button-secondary",
+            ]
           }
         }
       }
@@ -142,7 +178,13 @@ Adw.PreferencesWindow settings_window {
         [suffix]
         Gtk.Entry lastfm_api_key_entry {
           placeholder-text: _("Chave de API do Last.fm");
-          hexpand: true;
+          valign: center;
+          halign: end;
+          width-chars: 28;
+
+          styles [
+            "settings-entry",
+          ]
         }
       }
 
@@ -152,8 +194,13 @@ Adw.PreferencesWindow settings_window {
         [suffix]
         Gtk.PasswordEntry lastfm_api_secret_entry {
           placeholder-text: _("Segredo da API");
-          hexpand: true;
+          valign: center;
+          halign: end;
           show-peek-icon: true;
+
+          styles [
+            "settings-entry",
+          ]
         }
       }
 
@@ -172,21 +219,43 @@ Adw.PreferencesWindow settings_window {
         title: _("Conectar conta");
 
         [suffix]
-        Gtk.Label lastfm_status {
-          xalign: 1;
-          wrap: true;
-          max-width-chars: 30;
-        }
+        Gtk.Box {
+          orientation: horizontal;
+          spacing: 8;
+          valign: center;
+          halign: end;
 
-        [suffix]
-        Gtk.Button lastfm_connect_button {
-          label: _("Autorizar");
-        }
+          Gtk.Label lastfm_status {
+            valign: center;
+            xalign: 1;
+            wrap: true;
+            max-width-chars: 30;
 
-        [suffix]
-        Gtk.Button lastfm_finish_button {
-          label: _("Concluir conexão");
-          visible: false;
+            styles [
+              "settings-status-label",
+            ]
+          }
+
+          Gtk.Button lastfm_connect_button {
+            label: _("Autorizar");
+            valign: center;
+
+            styles [
+              "settings-button",
+              "settings-button-fixed",
+            ]
+          }
+
+          Gtk.Button lastfm_finish_button {
+            label: _("Concluir conexão");
+            valign: center;
+            visible: false;
+
+            styles [
+              "settings-button",
+              "settings-button-fixed",
+            ]
+          }
         }
       }
 
@@ -198,6 +267,13 @@ Adw.PreferencesWindow settings_window {
         Gtk.LinkButton {
           uri: "https://www.last.fm/api/account/create";
           label: _("Obter chave");
+          valign: center;
+          halign: end;
+
+          styles [
+            "settings-button",
+            "settings-link-button",
+          ]
         }
       }
     }
@@ -212,14 +288,25 @@ Adw.PreferencesWindow settings_window {
         activatable-widget: mcp_http_switch;
 
         [suffix]
-        Gtk.Button copy_mcp_http_button {
-          label: _("Copiar URL");
+        Gtk.Box {
+          orientation: horizontal;
+          spacing: 8;
           valign: center;
-        }
+          halign: end;
 
-        [suffix]
-        Gtk.Switch mcp_http_switch {
-          valign: center;
+          Gtk.Button copy_mcp_http_button {
+            label: _("Copiar URL");
+            valign: center;
+
+            styles [
+              "settings-button",
+              "settings-button-fixed",
+            ]
+          }
+
+          Gtk.Switch mcp_http_switch {
+            valign: center;
+          }
         }
       }
 
@@ -230,7 +317,12 @@ Adw.PreferencesWindow settings_window {
         [suffix]
         Gtk.SpinButton mcp_port_spin {
           valign: center;
+          halign: end;
           numeric: true;
+
+          styles [
+            "settings-spin",
+          ]
 
           adjustment: Gtk.Adjustment {
             lower: 1024;
@@ -250,6 +342,12 @@ Adw.PreferencesWindow settings_window {
         Gtk.Button copy_mcp_stdio_button {
           label: _("Copiar config");
           valign: center;
+          halign: end;
+
+          styles [
+            "settings-button",
+            "settings-button-fixed",
+          ]
         }
       }
 

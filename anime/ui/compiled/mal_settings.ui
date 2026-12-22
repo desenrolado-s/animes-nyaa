@@ -17,7 +17,12 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <property name="title" translatable="yes">ID do cliente MyAnimeList</property>
         <child type="suffix">
           <object class="GtkEntry" id="mal_client_entry">
-            <property name="hexpand">true</property>
+            <property name="valign">3</property>
+            <property name="halign">2</property>
+            <property name="width-chars">28</property>
+            <style>
+              <class name="settings-entry"/>
+            </style>
           </object>
         </child>
       </object>
@@ -27,8 +32,12 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <property name="title" translatable="yes">Segredo do cliente (se houver)</property>
         <child type="suffix">
           <object class="GtkPasswordEntry" id="mal_secret_entry">
-            <property name="hexpand">true</property>
+            <property name="valign">3</property>
+            <property name="halign">2</property>
             <property name="show-peek-icon">true</property>
+            <style>
+              <class name="settings-entry"/>
+            </style>
           </object>
         </child>
       </object>
@@ -38,7 +47,12 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <property name="title" translatable="yes">URL de redirecionamento</property>
         <child type="suffix">
           <object class="GtkEntry" id="mal_redirect_entry">
-            <property name="hexpand">true</property>
+            <property name="valign">3</property>
+            <property name="halign">2</property>
+            <property name="width-chars">28</property>
+            <style>
+              <class name="settings-entry"/>
+            </style>
           </object>
         </child>
       </object>
@@ -51,6 +65,12 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
           <object class="GtkLinkButton">
             <property name="uri">https://myanimelist.net/apiconfig</property>
             <property name="label" translatable="yes">Criar cliente</property>
+            <property name="valign">3</property>
+            <property name="halign">2</property>
+            <style>
+              <class name="settings-button"/>
+              <class name="settings-link-button"/>
+            </style>
           </object>
         </child>
       </object>
@@ -59,20 +79,42 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
       <object class="AdwActionRow">
         <property name="title" translatable="yes">Conectar conta</property>
         <child type="suffix">
-          <object class="GtkLabel" id="mal_status">
-            <property name="xalign">1</property>
-            <property name="wrap">true</property>
-            <property name="max-width-chars">28</property>
-          </object>
-        </child>
-        <child type="suffix">
-          <object class="GtkButton" id="mal_auth_button">
-            <property name="label" translatable="yes">Autorizar</property>
-          </object>
-        </child>
-        <child type="suffix">
-          <object class="GtkButton" id="mal_disconnect_button">
-            <property name="label" translatable="yes">Desconectar</property>
+          <object class="GtkBox">
+            <property name="orientation">0</property>
+            <property name="spacing">8</property>
+            <property name="valign">3</property>
+            <property name="halign">2</property>
+            <child>
+              <object class="GtkLabel" id="mal_status">
+                <property name="valign">3</property>
+                <property name="xalign">1</property>
+                <property name="wrap">true</property>
+                <property name="max-width-chars">28</property>
+                <style>
+                  <class name="settings-status-label"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="mal_auth_button">
+                <property name="label" translatable="yes">Autorizar</property>
+                <property name="valign">3</property>
+                <style>
+                  <class name="settings-button"/>
+                  <class name="settings-button-fixed"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="mal_disconnect_button">
+                <property name="label" translatable="yes">Desconectar</property>
+                <property name="valign">3</property>
+                <style>
+                  <class name="settings-button"/>
+                  <class name="settings-button-secondary"/>
+                </style>
+              </object>
+            </child>
           </object>
         </child>
       </object>
@@ -82,13 +124,30 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <property name="title" translatable="yes">URL após autorização</property>
         <property name="subtitle" translatable="yes">Se a conexão automática falhar, cole a URL completa de retorno.</property>
         <child type="suffix">
-          <object class="GtkEntry" id="mal_callback_entry">
-            <property name="hexpand">true</property>
-          </object>
-        </child>
-        <child type="suffix">
-          <object class="GtkButton" id="mal_finish_button">
-            <property name="label" translatable="yes">Concluir conexão</property>
+          <object class="GtkBox">
+            <property name="orientation">0</property>
+            <property name="spacing">6</property>
+            <property name="valign">3</property>
+            <property name="halign">2</property>
+            <child>
+              <object class="GtkEntry" id="mal_callback_entry">
+                <property name="valign">3</property>
+                <property name="width-chars">22</property>
+                <style>
+                  <class name="settings-entry-compact"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="mal_finish_button">
+                <property name="label" translatable="yes">Concluir conexão</property>
+                <property name="valign">3</property>
+                <style>
+                  <class name="settings-button"/>
+                  <class name="settings-button-fixed"/>
+                </style>
+              </object>
+            </child>
           </object>
         </child>
       </object>
