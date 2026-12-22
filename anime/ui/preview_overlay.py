@@ -17,7 +17,6 @@ smoothly when the pointer moves outside it, on click, Escape, or after 15s.
 from __future__ import annotations
 
 import hashlib
-import shutil
 import subprocess
 import threading
 from pathlib import Path
@@ -29,7 +28,7 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
-from ..services import downloader, nyaa, torrent  # noqa: E402
+from ..services import downloader, media_probe, nyaa, torrent  # noqa: E402
 from ..storage import history  # noqa: E402
 from .i18n import tr  # noqa: E402
 
@@ -175,16 +174,16 @@ def _extract_preview_clip(
     duration: float = MAX_PREVIEW_SECONDS,
     timeout: int = 45,
 ) -> Path | None:
-    """Create a short muted MP4 preview clip using ffmpeg."""
+    """Create a short MP4 preview clip, preferring full system ffmpeg."""
     if destination.is_file() and destination.stat().st_size > 1024:
         return destination
-    ffmpeg = shutil.which('ffmpeg')
+    ffmpeg = media_probe.find_ffmpeg()
     if not ffmpeg:
         return Path(source) if isinstance(source, Path) else None
-    try:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        tmp = destination.with_suffix('.tmp.mp4')
-        cmd = [
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    tmp = destination.with_suffix('.tmp.mp4')
+    commands = (
+        [
             ffmpeg,
             '-y',
             '-loglevel', 'error',
@@ -199,14 +198,28 @@ def _extract_preview_clip(
             '-ac', '2',
             '-movflags', '+faststart',
             str(tmp),
-        ]
-        result = subprocess.run(cmd, timeout=timeout, check=False)
-        if result.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 1024:
-            tmp.replace(destination)
-            return destination
-        tmp.unlink(missing_ok=True)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+        ],
+        # Fallback for minimal bundled ffmpeg builds compiled without libx264/preset.
+        [
+            ffmpeg,
+            '-y',
+            '-loglevel', 'error',
+            '-i', str(source),
+            '-t', str(int(duration)),
+            '-c', 'copy',
+            '-movflags', '+faststart',
+            str(tmp),
+        ],
+    )
+    for cmd in commands:
+        try:
+            result = subprocess.run(cmd, timeout=timeout, check=False)
+            if result.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 1024:
+                tmp.replace(destination)
+                return destination
+            tmp.unlink(missing_ok=True)
+        except (OSError, subprocess.TimeoutExpired):
+            tmp.unlink(missing_ok=True)
     return Path(source) if isinstance(source, Path) else None
 
 
