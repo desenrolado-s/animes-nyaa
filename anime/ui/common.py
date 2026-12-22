@@ -159,7 +159,9 @@ class CommonUI:
                     state['animating'] = False
                 state['target'] = current
                 state['last_dir'] = 0
-                return False
+                # Consume wheel events at scroll boundaries so GTK's kinetic/overshoot
+                # bounce doesn't fight our TimedAnimation when reversing direction.
+                return True
 
             state['target'] = next_y
             state['last_dir'] = direction
