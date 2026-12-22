@@ -66,6 +66,17 @@ def _normalize_rel_name(file_name: str | None) -> str:
     return str(file_name or '').replace('\\', '/').strip().lower()
 
 
+def is_loopback_proxy_url(url: str | None) -> bool:
+    """Return True for ephemeral local torrent proxy URLs (http://127.0.0.1:<port>/...)."""
+    raw = str(url or '').strip()
+    if not raw:
+        return False
+    parsed = urlparse(raw)
+    if parsed.scheme.lower() != 'http':
+        return False
+    return (parsed.hostname or '').lower() in {'127.0.0.1', 'localhost', '::1'} and bool(parsed.port)
+
+
 def episode_download_hash(
     *,
     magnet: str | None = None,
@@ -75,9 +86,10 @@ def episode_download_hash(
 ) -> str:
     """Return a deterministic short hash tying a downloaded file to its source episode."""
     url = (stream_url or '').strip()
-    if url:
-        return hashlib.sha256(f'url|{url}'.encode('utf-8')).hexdigest()[:16]
     info_hash = extract_info_hash(magnet or '')
+    # Ignore ephemeral loopback proxy URLs when a stable magnet info-hash is available.
+    if url and not (info_hash and is_loopback_proxy_url(url)):
+        return hashlib.sha256(f'url|{url}'.encode('utf-8')).hexdigest()[:16]
     if not info_hash:
         return ''
     norm_name = _normalize_rel_name(file_name)

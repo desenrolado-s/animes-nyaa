@@ -9,6 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from anime.services import downloader
 from anime.services.mcp_core import AnimeMcpServer
 
 
@@ -616,6 +617,106 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
             self.assertTrue(second['ready'])
             self.assertEqual(second['ed_chapter']['start'], 1320.0)
             mock_acq.assert_called_once()
+
+    def test_apply_custom_subtitle_ignores_loopback_proxy_and_hot_reloads_mpv(self):
+        magnet = 'magnet:?xt=urn:btih:16cae483341021afb847bc6d38e49b60e5f81e2b'
+        proxy_a = 'http://127.0.0.1:37121/stream'
+        proxy_b = 'http://127.0.0.1:35907/stream'
+        archive_url = 'https://archive.org/download/example/ep01.mkv'
+
+        # Remote stream URLs keep their exact url| hash
+        h_archive = downloader.episode_download_hash(magnet=magnet, stream_url=archive_url)
+        h_magnet_only = downloader.episode_download_hash(magnet=magnet)
+        self.assertNotEqual(h_archive, h_magnet_only)
+        # Ephemeral loopback proxy URLs canonicalize to the magnet info-hash
+        self.assertEqual(downloader.episode_download_hash(magnet=magnet, stream_url=proxy_a), h_magnet_only)
+        self.assertEqual(downloader.episode_download_hash(magnet=magnet, stream_url=proxy_b), h_magnet_only)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp_path = Path(tmpdir)
+            fake_sock = tmp_path / 'mpv.sock'
+            fake_sock.write_text('', encoding='utf-8')
+            sent_cmds: list[list] = []
+            track_state = {'loaded': False}
+            srt_path_box = {'path': ''}
+
+            def _fake_ipc(_sock, cmd, **_kw):
+                sent_cmds.append(cmd)
+                if cmd[0] == 'sub-add':
+                    srt_path_box['path'] = cmd[1]
+                    track_state['loaded'] = True
+                    return None
+                if cmd == ['get_property', 'track-list']:
+                    tracks = [{'id': 12, 'type': 'sub', 'external': False, 'lang': 'pt-BR'}]
+                    if track_state['loaded']:
+                        tracks.append({
+                            'id': 18,
+                            'type': 'sub',
+                            'external': True,
+                            'external-filename': srt_path_box['path'],
+                        })
+                    return tracks
+                return None
+
+            def _fake_live(action: str, _params: dict):
+                if action == 'get_state':
+                    return {
+                        'players': [{
+                            'session_id': 2,
+                            'is_current': True,
+                            'process_alive': True,
+                            'ipc_ready': True,
+                            'ipc_socket': str(fake_sock),
+                            'magnet': magnet,
+                            'proxy_stream_url': proxy_b,
+                        }],
+                    }
+                return {}
+
+            srv = AnimeMcpServer(live_handler=_fake_live)
+            with (
+                patch('anime.services.app_control.send_mpv_ipc_command', side_effect=_fake_ipc),
+                patch('anime.services.downloader.custom_subtitles_index_path', return_value=tmp_path / 'subtitles.json'),
+                patch('anime.services.downloader.downloads_dir', return_value=tmp_path),
+            ):
+                res = json.loads(srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 101,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'apply_custom_subtitle',
+                        'arguments': {
+                            'magnet': magnet,
+                            'stream_url': proxy_a,
+                            'anime_title': 'Test Anime',
+                            'episode_number': 2,
+                            'segment_role': 'op',
+                            'start': 59.0,
+                            'end': 149.0,
+                            'subtitle_sid': 12,
+                            'srt_text': '1\n00:00:01,000 --> 00:00:04,000\n{\\an8}Test\n\n2\n00:00:01,000 --> 00:00:04,000\nTeste\n',
+                        },
+                    },
+                })['result']['content'][0]['text'])
+
+                self.assertTrue(res['is_overlay'])
+                self.assertTrue(res['live_reloaded'])
+                self.assertTrue(any(c[0] == 'sub-add' for c in sent_cmds))
+                self.assertIn(['set_property', 'sid', 12], sent_cmds)
+                self.assertIn(['set_property', 'secondary-sid', 18], sent_cmds)
+
+                # Re-checking status with magnet alone (no proxy port) still finds it
+                status = json.loads(srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 102,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'get_custom_subtitle_status',
+                        'arguments': {'magnet': magnet},
+                    },
+                })['result']['content'][0]['text'])
+                self.assertTrue(status['attached'])
+                self.assertEqual(status['srt_path'], res['srt_path'])
 
 
 if __name__ == '__main__':

@@ -1162,8 +1162,9 @@ class AnimeMcpServer:
         validated_file_path = _resolve_download_file_path(raw_file_path) if raw_file_path else None
         file_name = args.get('file_name') or (validated_file_path.name if validated_file_path else None)
         stream_url = args.get('stream_url')
-        if not (stream_url or (magnet and (file_index is not None or file_name)) or file_name):
-            raise ValueError('Informe identificadores do episódio (stream_url, ou magnet + file_index/file_name).')
+        if not (stream_url or magnet or file_name):
+            raise ValueError('Informe identificadores do episódio (stream_url, magnet ou file_name).')
+        reg_stream_url = None if (magnet and downloader.is_loopback_proxy_url(stream_url)) else stream_url
 
         anime_title = str(args.get('anime_title') or '').strip()
         if not anime_title and args.get('anime_id') is not None:
@@ -1171,19 +1172,19 @@ class AnimeMcpServer:
             if media:
                 anime_title = anilist.display_title(media)
         anime_title = anime_title or 'Anime'
-        ep_label = str(file_name or Path(str(stream_url or 'Episode')).name)
+        ep_label = str(file_name or Path(str(reg_stream_url or 'Episode')).name)
 
         dl_hash = downloader.episode_download_hash(
             magnet=magnet,
             file_index=file_index,
             file_name=file_name,
-            stream_url=stream_url,
+            stream_url=reg_stream_url,
         )
         srt_path = downloader.find_custom_subtitle(
             magnet=magnet,
             file_index=file_index,
             file_name=file_name,
-            stream_url=stream_url,
+            stream_url=reg_stream_url,
         ) or downloader.build_custom_subtitle_path(anime_title, ep_label, dl_hash, fallback_title=anime_title)
 
         start = float(args['start']) if args.get('start') is not None else None
@@ -1255,20 +1256,81 @@ class AnimeMcpServer:
             magnet=magnet,
             file_index=file_index,
             file_name=file_name,
-            stream_url=stream_url,
+            stream_url=reg_stream_url,
             anime_id=args.get('anime_id'),
             episode_number=ep_num,
-            source_type='archive' if stream_url else 'torrent',
+            source_type='archive' if reg_stream_url else 'torrent',
             subtitle_sid=subtitle_sid,
         )
         self._call_live('refresh_ui', {})
+        is_overlay = downloader.is_segment_custom_subtitle(srt_path)
+        live_reloaded = self._reload_live_custom_subtitle(
+            args,
+            srt_path,
+            is_overlay=is_overlay,
+            subtitle_sid=subtitle_sid,
+        )
         return {
             'srt_path': str(srt_path),
             'parts_active': list(merged_parts.keys()),
             'shifted_by_seconds': shifted_by,
             'subtitle_sid': subtitle_sid,
-            'is_overlay': downloader.is_segment_custom_subtitle(srt_path),
+            'is_overlay': is_overlay,
+            'live_reloaded': live_reloaded,
         }
+
+    def _reload_live_custom_subtitle(
+        self,
+        args: dict[str, Any],
+        srt_path: Path,
+        *,
+        is_overlay: bool,
+        subtitle_sid: int | None,
+    ) -> bool:
+        """Hot-load or reload a custom .srt in the matching running mpv instance via IPC."""
+        try:
+            live_player = self._find_matching_live_player(args)
+            if not live_player or not live_player.get('ipc_ready'):
+                return False
+            ipc_sock = str(live_player.get('ipc_socket') or '').strip()
+            if not ipc_sock or not Path(ipc_sock).exists():
+                return False
+
+            def _find_ext_track_id(track_list: Any) -> int | None:
+                if not isinstance(track_list, list):
+                    return None
+                target_str = str(srt_path)
+                target_name = srt_path.name
+                for track in track_list:
+                    if not isinstance(track, dict) or track.get('type') != 'sub' or not track.get('external'):
+                        continue
+                    ext_fn = str(track.get('external-filename') or '')
+                    if ext_fn == target_str or (ext_fn and Path(ext_fn).name == target_name):
+                        tid = track.get('id')
+                        if isinstance(tid, int):
+                            return tid
+                return None
+
+            tracks = app_control.send_mpv_ipc_command(ipc_sock, ['get_property', 'track-list'])
+            ext_id = _find_ext_track_id(tracks)
+            if ext_id is not None:
+                app_control.send_mpv_ipc_command(ipc_sock, ['sub-reload', ext_id])
+            else:
+                app_control.send_mpv_ipc_command(ipc_sock, ['sub-add', str(srt_path), 'auto', srt_path.name])
+                tracks = app_control.send_mpv_ipc_command(ipc_sock, ['get_property', 'track-list'])
+                ext_id = _find_ext_track_id(tracks)
+            if ext_id is None:
+                return False
+
+            if is_overlay:
+                if subtitle_sid is not None and int(subtitle_sid) > 0:
+                    app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'sid', int(subtitle_sid)])
+                app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'secondary-sid', int(ext_id)])
+            else:
+                app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'sid', int(ext_id)])
+            return True
+        except Exception:
+            return False
 
     def _tool_get_custom_subtitle_status(self, args: dict[str, Any]) -> dict[str, Any]:
         raw_file_path = args.get('file_path')
