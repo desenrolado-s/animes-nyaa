@@ -25,8 +25,9 @@ _SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]], ...]], ...
             ('Focar busca ou filtro da tela atual', ('Ctrl', 'F')),
             ('Busca rápida (fora de campos de texto)', ('/',)),
             ('Ir para Catálogo', ('Alt', '1')),
-            ('Ir para Minha lista', ('Alt', '2')),
-            ('Ir para Histórico', ('Alt', '3')),
+            ('Ir para Populares', ('Alt', '2')),
+            ('Ir para Minha lista', ('Alt', '3')),
+            ('Ir para Histórico', ('Alt', '4')),
             ('Alternar barra lateral', ('F9',)),
             ('Alternar barra lateral (alternativo)', ('Ctrl', 'B')),
             ('Voltar nível anterior', ('Esc',)),
@@ -157,8 +158,9 @@ class ShortcutsUI:
             ('focus-global-search', lambda *_a: self.focus_global_search(), ('<Control>k', '<Control>l')),
             ('focus-page-search', lambda *_a: self.focus_page_search(), ('<Control>f',)),
             ('nav-catalog', lambda *_a: self.show_catalog(), ('<Alt>1',)),
-            ('nav-my-list', lambda *_a: self.show_my_list(), ('<Alt>2',)),
-            ('nav-history', lambda *_a: self.show_history(), ('<Alt>3',)),
+            ('nav-popular', lambda *_a: self.show_popular(), ('<Alt>2',)),
+            ('nav-my-list', lambda *_a: self.show_my_list(), ('<Alt>3',)),
+            ('nav-history', lambda *_a: self.show_history(), ('<Alt>4',)),
             ('toggle-sidebar', lambda *_a: self.toggle_sidebar_via_shortcut(), ('F9', '<Control>b')),
             ('go-back', lambda *_a: self.navigate_back(), ('<Alt>Left',)),
             ('refresh', lambda *_a: self.refresh_current_view(), ('F5', '<Control>r')),
@@ -348,6 +350,7 @@ class ShortcutsUI:
             return
         sections = (
             ('catalog', self.show_catalog),
+            ('popular', self.show_popular),
             ('my-list', self.show_my_list),
             ('history', self.show_history),
         )
@@ -384,6 +387,8 @@ class ShortcutsUI:
         page = self.stack.get_visible_child_name()
         if page == 'catalog':
             self.load_catalog(reset=True)
+        elif page == 'popular':
+            self.refresh_popular(force=True)
         elif page == 'my-list':
             self.refresh_my_list()
         elif page == 'history':

@@ -221,12 +221,19 @@ class ResultsUI:
         self.show_notice(tr(f'{count} batches favoritos salvos para este anime.') if count else
                     tr('Você pode buscar batches ou favoritar um para encontrá-lo aqui depois.'))
 
+    def _selected_category_code(self: AnimeAppProtocol) -> str:
+        """Return the Nyaa category code for the active dropdown item safely."""
+        selected = self.category.get_selected()
+        if 0 <= selected < len(CATEGORY_CODES):
+            return CATEGORY_CODES[selected]
+        return CATEGORY_CODES[0]
+
     def search_releases(self: AnimeAppProtocol, query, mode='episode', episode=None, edited=False):
         self.release_search_request = getattr(self, 'release_search_request', 0) + 1
         request_id = self.release_search_request
         self.busy = True
         self.clear_release_rows()
-        category = CATEGORY_CODES[self.category.get_selected()]
+        category = self._selected_category_code()
         if mode == 'batch':
             extra_pattern = self.batch_search_extra.get_text().strip() if self.batch_search_extra.get_visible() else ''
         else:
@@ -1840,6 +1847,6 @@ class ResultsUI:
             query = self.active_query or anilist.torrent_query(self.current_anime or {})
             if self.search_mode == 'batch':
                 query = f'{query} batch'
-        category = CATEGORY_CODES[self.category.get_selected()]
+        category = self._selected_category_code()
         url = 'https://nyaa.si/?' + urllib.parse.urlencode({'f': '0', 'c': category, 'q': query})
         webbrowser.open(url)

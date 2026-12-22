@@ -50,6 +50,10 @@ class AnimeAppProtocol(Protocol):
     query: Gtk.SearchEntry
     sidebar_revealer: Gtk.Revealer
     sidebar_toggle: Gtk.ToggleButton
+    nav_catalog_button: Gtk.Button
+    nav_popular_button: Gtk.Button
+    nav_my_list_button: Gtk.Button
+    nav_history_button: Gtk.Button
     category: Gtk.DropDown
     stack: Gtk.Stack
     sidebar_paned: Gtk.Paned
@@ -699,6 +703,11 @@ class AnimeAppProtocol(Protocol):
     ) -> bool: ...
     @staticmethod
     def format_mal_anime_status(status: dict[str, Any] | None) -> str: ...
+
+    # PopularMixin methods
+    def build_popular_page(self) -> Gtk.Widget: ...
+    def show_popular(self) -> None: ...
+    def refresh_popular(self, force: bool = True) -> None: ...
 
     # ShortcutsUI methods
     def setup_shortcuts(self) -> None: ...
