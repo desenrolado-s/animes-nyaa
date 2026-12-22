@@ -32,11 +32,15 @@ class ShortcutsAndMyListUITests(unittest.TestCase):
 
                 # Alt+Down / Alt+Up cycle vertical top-level sections when outside anime page
                 app.window.activate_action('win.next-tab', None)
+                self.assertEqual(app.stack.get_visible_child_name(), 'popular')
+                app.window.activate_action('win.next-tab', None)
                 self.assertEqual(app.stack.get_visible_child_name(), 'my-list')
                 app.window.activate_action('win.next-tab', None)
                 self.assertEqual(app.stack.get_visible_child_name(), 'history')
                 app.window.activate_action('win.prev-tab', None)
                 self.assertEqual(app.stack.get_visible_child_name(), 'my-list')
+                app.window.activate_action('win.prev-tab', None)
+                self.assertEqual(app.stack.get_visible_child_name(), 'popular')
 
                 # Sidebar toggle action
                 initial_sidebar = app.sidebar_toggle.get_active()

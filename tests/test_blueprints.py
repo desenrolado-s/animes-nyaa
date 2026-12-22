@@ -24,6 +24,7 @@ EXPECTED_STYLE_FILES = (
     'library.css',
     'mal_editor.css',
     'overlays.css',
+    'popular.css',
     'results.css',
     'settings.css',
     'sidebar.css',
