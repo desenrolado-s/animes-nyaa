@@ -1,0 +1,142 @@
+/* Popular tab styles (popular_page.blp and ranked anime rows). */
+
+.popular-page {
+}
+
+.popular-badge-pill {
+  padding: 3px 10px;
+  border-radius: 9999px;
+  background-color: alpha(currentColor, 0.08);
+  border: 1px solid alpha(currentColor, 0.12);
+  color: alpha(currentColor, 0.85);
+  font-weight: 600;
+}
+
+.popular-refresh-button {
+  padding: 6px 14px;
+  font-weight: 600;
+}
+
+.popular-columns {
+}
+
+.popular-column {
+  border-radius: 14px;
+  border: 1px solid alpha(currentColor, 0.09);
+}
+
+.popular-column-header {
+  padding: 12px 14px;
+  background-color: alpha(currentColor, 0.03);
+}
+
+.popular-column-icon-rated {
+  color: #f6d32d;
+}
+
+.popular-column-icon-popular {
+  color: #ff6b6b;
+}
+
+.popular-count-pill {
+  padding: 2px 8px;
+  border-radius: 9999px;
+  background-color: alpha(@accent_bg_color, 0.18);
+  color: @accent_color;
+  font-weight: 700;
+}
+
+.popular-load-progress {
+  min-height: 3px;
+  margin: 0;
+  padding: 0;
+}
+
+.popular-load-progress > trough {
+  min-height: 3px;
+  border-radius: 0;
+  background-color: alpha(currentColor, 0.08);
+}
+
+.popular-load-progress > trough > progress {
+  min-height: 3px;
+  min-width: 0;
+  border-radius: 0;
+  background-color: @accent_bg_color;
+}
+
+.popular-list {
+  background-color: transparent;
+  padding: 6px;
+}
+
+.popular-list > row.popular-row {
+  border-radius: 10px;
+  margin: 2px 0;
+  padding: 0;
+  border: 1px solid transparent;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.popular-list > row.popular-row:hover {
+  background-color: alpha(currentColor, 0.07);
+  border-color: alpha(@accent_bg_color, 0.4);
+}
+
+.popular-row-box {
+  padding: 8px 10px;
+}
+
+.popular-rank-badge {
+  min-width: 34px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background-color: alpha(currentColor, 0.08);
+  color: alpha(currentColor, 0.85);
+  font-weight: 700;
+  font-size: 0.88em;
+}
+
+.popular-rank-badge.rank-gold {
+  background-color: rgba(246, 211, 45, 0.24);
+  color: #f8e45c;
+  border: 1px solid rgba(246, 211, 45, 0.45);
+}
+
+.popular-rank-badge.rank-silver {
+  background-color: rgba(192, 191, 188, 0.22);
+  color: #deddda;
+  border: 1px solid rgba(192, 191, 188, 0.42);
+}
+
+.popular-rank-badge.rank-bronze {
+  background-color: rgba(205, 127, 50, 0.24);
+  color: #f5c28d;
+  border: 1px solid rgba(205, 127, 50, 0.45);
+}
+
+.popular-poster-frame {
+  border-radius: 6px;
+  background-color: alpha(currentColor, 0.06);
+}
+
+.popular-row-title {
+  font-size: 0.96em;
+  font-weight: 600;
+}
+
+.popular-score-pill {
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background-color: rgba(246, 211, 45, 0.16);
+  color: #f8e45c;
+  font-weight: 700;
+}
+
+.popular-members-pill {
+  padding: 2px 7px;
+  border-radius: 9999px;
+  background-color: alpha(@accent_bg_color, 0.16);
+  color: @accent_color;
+  font-weight: 700;
+}
