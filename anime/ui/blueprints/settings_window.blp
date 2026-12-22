@@ -29,6 +29,11 @@ Adw.PreferencesWindow settings_window {
         [suffix]
         Gtk.DropDown language_dropdown {
           valign: center;
+          halign: end;
+
+          styles [
+            "settings-dropdown",
+          ]
 
           model: Gtk.StringList {
             strings [
@@ -36,6 +41,21 @@ Adw.PreferencesWindow settings_window {
               _("Português"),
             ]
           };
+        }
+      }
+    }
+
+    Adw.PreferencesGroup tray_group {
+      title: _("Bandeja do sistema");
+
+      Adw.ActionRow {
+        title: _("Minimizar para a bandeja ao fechar");
+        subtitle: _("Mantém o aplicativo ativo em segundo plano quando um ícone de bandeja estiver disponível.");
+        activatable-widget: close_to_tray_switch;
+
+        [suffix]
+        Gtk.Switch close_to_tray_switch {
+          valign: center;
         }
       }
     }
@@ -61,7 +81,12 @@ Adw.PreferencesWindow settings_window {
         [suffix]
         Gtk.SpinButton watched_threshold_spin {
           valign: center;
+          halign: end;
           numeric: true;
+
+          styles [
+            "settings-spin",
+          ]
 
           adjustment: Gtk.Adjustment {
             lower: 0;
@@ -75,8 +100,40 @@ Adw.PreferencesWindow settings_window {
     }
 
     Adw.PreferencesGroup downloads_group {
-      title: _("Downloads temporários");
-      description: _("Escolha onde o WebTorrent armazena os dados enquanto reproduz vídeos.");
+      title: _("Downloads");
+      description: _("Escolha onde salvar episódios baixados e vídeos temporários.");
+
+      Adw.ActionRow downloads_dir_row {
+        title: _("Pasta dos downloads salvos");
+
+        [suffix]
+        Gtk.Box {
+          orientation: horizontal;
+          spacing: 6;
+          valign: center;
+          halign: end;
+
+          Gtk.Button choose_downloads_dir_button {
+            label: _("Escolher pasta");
+            valign: center;
+
+            styles [
+              "settings-button",
+              "settings-button-fixed",
+            ]
+          }
+
+          Gtk.Button reset_downloads_dir_button {
+            label: _("Usar padrão");
+            valign: center;
+
+            styles [
+              "settings-button",
+              "settings-button-secondary",
+            ]
+          }
+        }
+      }
 
       Adw.ActionRow temp_dir_row {
         title: _("Pasta dos vídeos temporários");
@@ -86,13 +143,26 @@ Adw.PreferencesWindow settings_window {
           orientation: horizontal;
           spacing: 6;
           valign: center;
+          halign: end;
 
           Gtk.Button choose_temp_dir_button {
             label: _("Escolher pasta");
+            valign: center;
+
+            styles [
+              "settings-button",
+              "settings-button-fixed",
+            ]
           }
 
           Gtk.Button reset_temp_dir_button {
             label: _("Usar /tmp");
+            valign: center;
+
+            styles [
+              "settings-button",
+              "settings-button-secondary",
+            ]
           }
         }
       }
@@ -108,7 +178,13 @@ Adw.PreferencesWindow settings_window {
         [suffix]
         Gtk.Entry lastfm_api_key_entry {
           placeholder-text: _("Chave de API do Last.fm");
-          hexpand: true;
+          valign: center;
+          halign: end;
+          width-chars: 28;
+
+          styles [
+            "settings-entry",
+          ]
         }
       }
 
@@ -118,8 +194,13 @@ Adw.PreferencesWindow settings_window {
         [suffix]
         Gtk.PasswordEntry lastfm_api_secret_entry {
           placeholder-text: _("Segredo da API");
-          hexpand: true;
+          valign: center;
+          halign: end;
           show-peek-icon: true;
+
+          styles [
+            "settings-entry",
+          ]
         }
       }
 
@@ -138,21 +219,43 @@ Adw.PreferencesWindow settings_window {
         title: _("Conectar conta");
 
         [suffix]
-        Gtk.Label lastfm_status {
-          xalign: 1;
-          wrap: true;
-          max-width-chars: 30;
-        }
+        Gtk.Box {
+          orientation: horizontal;
+          spacing: 8;
+          valign: center;
+          halign: end;
 
-        [suffix]
-        Gtk.Button lastfm_connect_button {
-          label: _("Autorizar");
-        }
+          Gtk.Label lastfm_status {
+            valign: center;
+            xalign: 1;
+            wrap: true;
+            max-width-chars: 30;
 
-        [suffix]
-        Gtk.Button lastfm_finish_button {
-          label: _("Concluir conexão");
-          visible: false;
+            styles [
+              "settings-status-label",
+            ]
+          }
+
+          Gtk.Button lastfm_connect_button {
+            label: _("Autorizar");
+            valign: center;
+
+            styles [
+              "settings-button",
+              "settings-button-fixed",
+            ]
+          }
+
+          Gtk.Button lastfm_finish_button {
+            label: _("Concluir conexão");
+            valign: center;
+            visible: false;
+
+            styles [
+              "settings-button",
+              "settings-button-fixed",
+            ]
+          }
         }
       }
 
@@ -164,7 +267,93 @@ Adw.PreferencesWindow settings_window {
         Gtk.LinkButton {
           uri: "https://www.last.fm/api/account/create";
           label: _("Obter chave");
+          valign: center;
+          halign: end;
+
+          styles [
+            "settings-button",
+            "settings-link-button",
+          ]
         }
+      }
+    }
+
+    Adw.PreferencesGroup mcp_group {
+      title: _("Servidor MCP (Controle por IA)");
+      description: _("Permite que assistentes de IA busquem animes/batches, traduzam OP/ED e controlem o reprodutor.");
+
+      Adw.ActionRow mcp_http_row {
+        title: _("Servidor MCP HTTP local");
+        subtitle: "http://127.0.0.1:47832/mcp";
+        activatable-widget: mcp_http_switch;
+
+        [suffix]
+        Gtk.Box {
+          orientation: horizontal;
+          spacing: 8;
+          valign: center;
+          halign: end;
+
+          Gtk.Button copy_mcp_http_button {
+            label: _("Copiar URL");
+            valign: center;
+
+            styles [
+              "settings-button",
+              "settings-button-fixed",
+            ]
+          }
+
+          Gtk.Switch mcp_http_switch {
+            valign: center;
+          }
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Porta HTTP local");
+        subtitle: _("Requer reabrir o aplicativo ao alterar.");
+
+        [suffix]
+        Gtk.SpinButton mcp_port_spin {
+          valign: center;
+          halign: end;
+          numeric: true;
+
+          styles [
+            "settings-spin",
+          ]
+
+          adjustment: Gtk.Adjustment {
+            lower: 1024;
+            upper: 65535;
+            step-increment: 1;
+            page-increment: 10;
+            value: 47832;
+          };
+        }
+      }
+
+      Adw.ActionRow mcp_stdio_row {
+        title: _("Comando MCP (stdio)");
+        subtitle: "python3 -m anime.mcp_server";
+
+        [suffix]
+        Gtk.Button copy_mcp_stdio_button {
+          label: _("Copiar config");
+          valign: center;
+          halign: end;
+
+          styles [
+            "settings-button",
+            "settings-button-fixed",
+          ]
+        }
+      }
+
+      Adw.ActionRow optional_tools_row {
+        title: _("Ferramentas opcionais (OP/ED e Áudio)");
+        subtitle: _("Verificando ferramentas instaladas no sistema…");
       }
     }
   }

@@ -10,37 +10,72 @@ Gtk.Box history_page {
   ]
 
   Gtk.Box heading {
+    orientation: horizontal;
     spacing: 10;
     valign: center;
 
-    Gtk.Label {
-      label: _("Histórico");
-      xalign: 0;
-      wrap: true;
+    styles [
+      "history-header",
+    ]
+
+    Gtk.Box {
+      orientation: horizontal;
+      spacing: 10;
+      valign: center;
       hexpand: true;
 
-      styles [
-        "title-1",
-      ]
+      Gtk.Label {
+        label: _("Histórico");
+        xalign: 0;
+        wrap: true;
+
+        styles [
+          "title-1",
+        ]
+      }
+
+      Gtk.Label history_count {
+        label: "";
+        xalign: 0;
+        valign: center;
+
+        styles [
+          "history-count-pill",
+        ]
+      }
     }
 
-    Gtk.Label history_count {
-      label: "";
-      xalign: 0;
-      wrap: true;
+    Gtk.SearchEntry history_search_entry {
+      placeholder-text: _("Filtrar histórico…");
+      width-chars: 20;
+      max-width-chars: 28;
+      valign: center;
 
       styles [
-        "dim-label",
+        "history-search-entry",
       ]
     }
 
     Gtk.Button clear_history_button {
-      label: _("Limpar histórico");
+      valign: center;
+      tooltip-text: _("Limpar histórico");
 
       styles [
-        "destructive-action",
         "history-clear-button",
       ]
+
+      child: Gtk.Box {
+        orientation: horizontal;
+        spacing: 6;
+
+        Gtk.Image {
+          icon-name: "user-trash-symbolic";
+        }
+
+        Gtk.Label {
+          label: _("Limpar histórico");
+        }
+      };
     }
   }
 
@@ -55,6 +90,7 @@ Gtk.Box history_page {
 
       styles [
         "boxed-list",
+        "history-list",
       ]
 
       [placeholder]

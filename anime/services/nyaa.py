@@ -301,6 +301,82 @@ def strip_season_from_title(title):
     return re.sub(r'\s*[-:–—]+\s*$', '', cleaned).strip()
 
 
+def is_movie_media(media):
+    """Return True when an AniList media dict represents a movie."""
+    if not isinstance(media, dict):
+        return False
+    return str(media.get('format') or '').strip().upper() == 'MOVIE'
+
+
+def _normalize_search_title(title):
+    """Normalize typographic quotes/apostrophes so Nyaa text queries match ASCII titles."""
+    return (
+        str(title or '')
+        .replace('\u2018', "'")
+        .replace('\u2019', "'")
+        .replace('\u201c', '"')
+        .replace('\u201d', '"')
+        .strip()
+    )
+
+
+def _movie_subtitle_fallback(title):
+    """Extract a distinctive subtitle after ':' for long franchise movie titles."""
+    if ':' not in title:
+        return ''
+    subtitle = title.split(':', 1)[1].strip()
+    if len(subtitle) >= 8 or len(subtitle.split()) >= 2:
+        return subtitle
+    return ''
+
+
+def build_batch_query_sets(titles, fallback_query='', *, is_movie=False):
+    """Build prioritized Nyaa batch query variants for an anime's candidate titles."""
+    unique_titles = [_normalize_search_title(t) for t in (titles or ()) if _normalize_search_title(t)]
+    unique_titles = list(dict.fromkeys(unique_titles))
+    fallback = _normalize_search_title(fallback_query)
+    if not unique_titles and fallback:
+        unique_titles = [fallback]
+    if is_movie:
+        query_groups = [[title] for title in unique_titles]
+        for title in unique_titles:
+            subtitle = _movie_subtitle_fallback(title)
+            if subtitle and subtitle not in unique_titles:
+                query_groups.append([subtitle])
+        return query_groups
+    seasons = [season_number_from_title(title) for title in unique_titles]
+    season = next((value for value in seasons if value is not None), None)
+    season_tag = f'S{season:02d}' if season is not None else 'S01'
+    query_groups = []
+    for title in unique_titles:
+        base = strip_season_from_title(title) or title
+        terms = [f'{title} batch', f'{title} complete', f'{title} season', f'{base} {season_tag}']
+        query_groups.append(list(dict.fromkeys(terms)))
+    return query_groups
+
+
+def search_batches_for_queries(query_sets, category='1_0', *, edited=False, is_movie=False, limit=50):
+    """Run batch queries sequentially until non-empty matching rows are found."""
+    rows = []
+    searched = []
+    for queries in query_sets:
+        seen = set()
+        for search_query in queries:
+            searched.append(search_query)
+            for result in search(search_query, category=category, limit=limit):
+                batch = is_batch_title(result.get('title', ''))
+                if not edited and not is_movie and not batch:
+                    continue
+                result['is_batch'] = True
+                magnet = result.get('magnet')
+                if magnet not in seen:
+                    seen.add(magnet)
+                    rows.append(result)
+        if rows:
+            break
+    return sort_releases_by_trusted(rows), searched
+
+
 _EPISODE_TECH_NOISE_RE = re.compile(
     r'\[[0-9A-Fa-f]{8}\]'
     r'|\b(?:x|h\.?)26[45]\b'

@@ -172,9 +172,15 @@ class DetailUI:
         self.episode_tab_stack.add_named(self.build_results_page(), 'results')
 
         back_to_catalog = builder.get_object('back_to_catalog_button')
-        back_to_catalog.connect('clicked', lambda *_: self.show_catalog())
+        back_to_catalog.connect('clicked', lambda *_: self.navigate_back())
         self.anime_tabs.connect('notify::visible-child-name', self.anime_view_changed)
         self.my_list_button.connect('clicked', lambda *_: self.toggle_current_anime_in_list())
+        self.set_pointer_cursor(self.anime_poster)
+        self.anime_poster.set_tooltip_text(tr('Clique para ampliar a capa'))
+        poster_click = Gtk.GestureClick.new()
+        poster_click.set_button(1)
+        poster_click.connect('released', lambda *_: self.open_poster_lightbox())
+        self.anime_poster.add_controller(poster_click)
         self.mal_track_button.connect('clicked', self.toggle_mal_tracking)
         self.mal_edit_button.connect('clicked', self.open_mal_editor)
         self.episode_search.connect('search-changed', self.filter_episodes)
@@ -249,7 +255,22 @@ class DetailUI:
         self.batch_episode_rows = []
         return builder.get_object('anime_page')
 
-    def open_anime(self: AnimeAppProtocol, media):
+    def open_anime(self: AnimeAppProtocol, media, *, origin: str | None = None):
+        current_page = self.stack.get_visible_child_name() if hasattr(self, 'stack') else None
+        if (
+            current_page == 'catalog'
+            and getattr(self, 'catalog_scrolled', None) is not None
+            and not getattr(self, '_restoring_catalog_scroll', False)
+        ):
+            vadj = self.catalog_scrolled.get_vadjustment()
+            if vadj is not None:
+                self._catalog_saved_scroll = vadj.get_value()
+        if origin is not None:
+            self._anime_origin_page = origin
+        elif current_page in ('catalog', 'popular', 'my-list', 'history'):
+            self._anime_origin_page = current_page
+        elif not getattr(self, '_anime_origin_page', None):
+            self._anime_origin_page = 'catalog'
         self.current_anime = dict(media)
         self.current_anime['display_title'] = anilist.display_title(media)
         seed_titles, seed_covers = anilist.streaming_episodes_metadata(media)
@@ -260,7 +281,17 @@ class DetailUI:
             anilist_id=media.get('id'),
         )
         self.update_my_list_button()
-        self.query.set_text(self.current_anime['display_title'])
+        # Gtk.SearchEntry synchronously emits 'search-changed' with '' when replacing
+        # non-empty text, and also schedules a delayed emission for the new text.
+        # Guard both so opening an anime never resets the catalog scroll position.
+        display_title = self.current_anime['display_title']
+        self._updating_query = True
+        try:
+            self.query.set_text(display_title)
+        finally:
+            self._updating_query = False
+        self._suppress_query_search_text = display_title
+        self._suppress_query_search_until = GLib.get_monotonic_time() + 1_500_000
         self.overview_title.set_text(self.current_anime['display_title'])
 
         count = anilist.episode_count(media)
@@ -456,6 +487,115 @@ class DetailUI:
             self.anime_poster.set_paintable(None)
         return False
 
+    def _ensure_poster_lightbox(self: AnimeAppProtocol):
+        existing = getattr(self, '_poster_lightbox_revealer', None)
+        if existing is not None:
+            return existing
+        overlay = getattr(self, 'main_overlay', None)
+        if overlay is None:
+            return None
+
+        revealer = Gtk.Revealer()
+        revealer.set_transition_type(Gtk.RevealerTransitionType.CROSSFADE)
+        revealer.set_transition_duration(200)
+        revealer.set_halign(Gtk.Align.FILL)
+        revealer.set_valign(Gtk.Align.FILL)
+        revealer.set_can_target(False)
+        revealer.set_reveal_child(False)
+
+        backdrop = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        backdrop.set_hexpand(True)
+        backdrop.set_vexpand(True)
+        backdrop.set_halign(Gtk.Align.FILL)
+        backdrop.set_valign(Gtk.Align.FILL)
+        backdrop.add_css_class('poster-lightbox-backdrop')
+
+        close_button = Gtk.Button.new_from_icon_name('window-close-symbolic')
+        close_button.set_tooltip_text(tr('Fechar'))
+        close_button.set_halign(Gtk.Align.END)
+        close_button.set_valign(Gtk.Align.START)
+        close_button.add_css_class('circular')
+        close_button.add_css_class('poster-lightbox-close')
+        close_button.connect('clicked', lambda *_: self.close_poster_lightbox())
+        self.set_pointer_cursor(close_button)
+
+        content_overlay = Gtk.Overlay()
+        content_overlay.set_hexpand(True)
+        content_overlay.set_vexpand(True)
+
+        center_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        center_box.set_halign(Gtk.Align.CENTER)
+        center_box.set_valign(Gtk.Align.CENTER)
+        center_box.set_margin_top(28)
+        center_box.set_margin_bottom(28)
+        center_box.set_margin_start(36)
+        center_box.set_margin_end(36)
+
+        picture = Gtk.Picture()
+        picture.set_content_fit(Gtk.ContentFit.CONTAIN)
+        picture.set_can_shrink(True)
+        picture.set_size_request(360, 510)
+        picture.add_css_class('poster-lightbox-image')
+        center_box.append(picture)
+
+        title_label = Gtk.Label()
+        title_label.set_halign(Gtk.Align.CENTER)
+        title_label.set_justify(Gtk.Justification.CENTER)
+        title_label.set_wrap(True)
+        title_label.add_css_class('poster-lightbox-title')
+        center_box.append(title_label)
+
+        content_overlay.set_child(center_box)
+        content_overlay.add_overlay(close_button)
+        backdrop.append(content_overlay)
+        revealer.set_child(backdrop)
+        overlay.add_overlay(revealer)
+
+        dismiss_click = Gtk.GestureClick.new()
+        dismiss_click.set_button(1)
+        dismiss_click.connect('released', lambda *_: self.close_poster_lightbox())
+        backdrop.add_controller(dismiss_click)
+
+        key_ctrl = Gtk.EventControllerKey.new()
+        key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+
+        def on_key(_ctrl, keyval, _keycode, _state):
+            if keyval == Gdk.KEY_Escape and revealer.get_reveal_child():
+                self.close_poster_lightbox()
+                return True
+            return False
+
+        key_ctrl.connect('key-pressed', on_key)
+        window = getattr(self, 'window', None)
+        if window is not None:
+            window.add_controller(key_ctrl)
+
+        self._poster_lightbox_revealer = revealer
+        self._poster_lightbox_picture = picture
+        self._poster_lightbox_title = title_label
+        return revealer
+
+    def open_poster_lightbox(self: AnimeAppProtocol) -> None:
+        paintable = self.anime_poster.get_paintable()
+        if paintable is None:
+            return
+        revealer = self._ensure_poster_lightbox()
+        if revealer is None:
+            return
+        self._poster_lightbox_picture.set_paintable(paintable)
+        title = (self.current_anime or {}).get('display_title') or ''
+        self._poster_lightbox_title.set_text(title)
+        self._poster_lightbox_title.set_visible(bool(title))
+        revealer.set_can_target(True)
+        revealer.set_reveal_child(True)
+
+    def close_poster_lightbox(self: AnimeAppProtocol) -> None:
+        revealer = getattr(self, '_poster_lightbox_revealer', None)
+        if revealer is None:
+            return
+        revealer.set_can_target(False)
+        revealer.set_reveal_child(False)
+
     def populate_episodes(self: AnimeAppProtocol, count):
         self.clear_list(self.episode_list)
         self.episode_scroll.get_vadjustment().set_value(0)
@@ -555,13 +695,34 @@ class DetailUI:
             )
             row.connect('activated', lambda *_args, episode=number: self.search_episode(episode))
             self.add_episode_context_menu(row, number, lambda episode=number: range(1, episode))
+            preview_ctrl = getattr(self, 'episode_preview', None)
+            if preview_ctrl is not None:
+                preview_ctrl.attach_row(
+                    row,
+                    number=number,
+                    title=row_title,
+                    cover_picture=cover_picture,
+                    anime=getattr(self, 'current_anime', None),
+                )
             self.episode_list.append(row)
             self.episode_rows.append((number, row))
             self.episode_watched_badges[number] = watched_badge
         self.episode_rendered_count = end
         return False
 
+    def navigate_back_from_anime(self: AnimeAppProtocol) -> None:
+        origin = getattr(self, '_anime_origin_page', 'catalog') or 'catalog'
+        if origin == 'popular':
+            self.show_popular()
+        elif origin == 'my-list':
+            self.show_my_list()
+        elif origin == 'history':
+            self.show_history()
+        else:
+            self.show_catalog()
+
     def add_episode_context_menu(self: AnimeAppProtocol, row, number, above_numbers, file=None):
+        row._episode_ctx = (number, above_numbers, file)  # type: ignore[attr-defined]
         gesture = Gtk.GestureClick.new()
         gesture.set_button(3)
         gesture.connect('pressed', self._show_episode_context_menu, row, number, above_numbers, file)
@@ -571,11 +732,28 @@ class DetailUI:
         self: AnimeAppProtocol, gesture, _presses, x, y, row, number, above_numbers, file=None
     ):
         gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+        rect = Gdk.Rectangle()
+        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
+        self._popup_episode_context_menu(row, rect, number, above_numbers, file)
+
+    def _show_episode_context_menu_at_row(self: AnimeAppProtocol, row) -> bool:
+        ctx = getattr(row, '_episode_ctx', None)
+        if ctx is None:
+            return False
+        number, above_numbers, file = ctx
+        rect = Gdk.Rectangle()
+        rect.x = max(1, row.get_width() // 2)
+        rect.y = max(1, row.get_height() // 2)
+        rect.width, rect.height = 1, 1
+        self._popup_episode_context_menu(row, rect, number, above_numbers, file)
+        return True
+
+    def _popup_episode_context_menu(
+        self: AnimeAppProtocol, row, rect: Gdk.Rectangle, number, above_numbers, file=None
+    ):
         builder = load_ui('episode_context_menu')
         popover = builder.get_object('popover')
         popover.set_parent(row)
-        rect = Gdk.Rectangle()
-        rect.x, rect.y, rect.width, rect.height = int(x), int(y), 1, 1
         popover.set_pointing_to(rect)
 
         is_watched = number in getattr(self, 'watched_episodes', set())
@@ -615,6 +793,16 @@ class DetailUI:
             )
             box.insert_child_after(clear_btn, above_watched_btn)
 
+        if file is not None and hasattr(self, 'open_batch_episode_options'):
+            box = popover.get_child()
+            options_btn = Gtk.Button(label=tr('Opções do episódio…'))
+            options_btn.add_css_class('flat')
+            options_btn.connect(
+                'clicked',
+                lambda *_args, selected=file, pop=popover: (pop.popdown(), self.open_batch_episode_options(selected)),
+            )
+            box.insert_child_after(options_btn, above_watched_btn)
+
         above_unwatched_btn = builder.get_object('mark_above_unwatched_button')
         above_unwatched_btn.set_sensitive(bool(above))
         above_unwatched_btn.connect('clicked', self._change_episode_progress, popover, above, False)
@@ -635,12 +823,21 @@ class DetailUI:
         self.refresh_watched_episodes()
         popover.popdown()
 
-    def _change_episode_progress(self: AnimeAppProtocol, _button, popover, numbers, watched):
+    def _apply_episode_progress(self: AnimeAppProtocol, numbers, watched: bool) -> bool:
         anime_id = (self.current_anime or {}).get('id')
-        if mal_sync.change(anime_id, numbers, watched):
-            self.refresh_watched_episodes()
-            if watched:
-                self.queue_mal_sync(self.current_anime, push_through=max(numbers))
+        if not mal_sync.change(anime_id, numbers, watched):
+            return False
+        self.refresh_watched_episodes()
+        if watched and numbers:
+            self.queue_mal_sync(self.current_anime, push_through=max(numbers))
+        return True
+
+    def _toggle_episode_watched(self: AnimeAppProtocol, number: int) -> None:
+        is_watched = number in getattr(self, 'watched_episodes', set())
+        self._apply_episode_progress([number], not is_watched)
+
+    def _change_episode_progress(self: AnimeAppProtocol, _button, popover, numbers, watched):
+        self._apply_episode_progress(numbers, watched)
         popover.popdown()
 
     def refresh_watched_episodes(self: AnimeAppProtocol):
@@ -730,7 +927,8 @@ class DetailUI:
     def search_episode(self: AnimeAppProtocol, number):
         self.search_mode = 'episode'
         self.active_episode = number
-        self.active_query = f'{anilist.torrent_query(self.current_anime)} {number:02d}'
+        base_query = anilist.torrent_query(self.current_anime)
+        self.active_query = base_query if nyaa.is_movie_media(self.current_anime) else f'{base_query} {number:02d}'
         self.results_heading.set_text(self.episode_row_title(number))
         if hasattr(self, 'episode_tab_stack'):
             self.episode_tab_stack.set_visible_child_name('results')

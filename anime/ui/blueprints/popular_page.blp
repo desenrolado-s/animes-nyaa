@@ -1,0 +1,393 @@
+using Gtk 4.0;
+using Adw 1;
+
+Gtk.Box popular_page {
+  orientation: vertical;
+  spacing: 14;
+
+  styles [
+    "popular-page",
+  ]
+
+  Gtk.Box {
+    orientation: horizontal;
+    spacing: 12;
+    valign: center;
+
+    Gtk.Box {
+      orientation: horizontal;
+      spacing: 10;
+      valign: center;
+      hexpand: true;
+
+      Gtk.Label {
+        label: _("Populares");
+        xalign: 0;
+        wrap: true;
+
+        styles [
+          "title-1",
+        ]
+      }
+
+      Gtk.Label popular_subtitle_badge {
+        label: _("MyAnimeList · Top 100+");
+        valign: center;
+
+        styles [
+          "caption",
+          "numeric",
+          "popular-badge-pill",
+        ]
+      }
+    }
+
+    Gtk.Box {
+      orientation: horizontal;
+      spacing: 8;
+      valign: center;
+
+      Gtk.Spinner popular_spinner {
+        valign: center;
+        visible: false;
+      }
+
+      Gtk.Label popular_status_label {
+        label: "";
+        valign: center;
+        single-line-mode: true;
+        ellipsize: end;
+        visible: false;
+
+        styles [
+          "caption",
+          "dimmed",
+        ]
+      }
+
+      Gtk.Button popular_refresh_button {
+        valign: center;
+        tooltip-text: _("Atualizar rankings do MyAnimeList");
+
+        styles [
+          "pill",
+          "popular-refresh-button",
+        ]
+
+        child: Gtk.Box {
+          orientation: horizontal;
+          spacing: 6;
+
+          Gtk.Image {
+            icon-name: "view-refresh-symbolic";
+            pixel-size: 16;
+          }
+
+          Gtk.Label {
+            label: _("Atualizar");
+          }
+        };
+      }
+    }
+  }
+
+  Gtk.Box popular_columns_box {
+    orientation: horizontal;
+    homogeneous: true;
+    spacing: 16;
+    vexpand: true;
+    hexpand: true;
+
+    styles [
+      "popular-columns",
+    ]
+
+    Gtk.Box popular_rated_column {
+      orientation: vertical;
+      spacing: 0;
+      hexpand: true;
+      vexpand: true;
+      overflow: hidden;
+
+      styles [
+        "card",
+        "popular-column",
+      ]
+
+      Gtk.Box {
+        orientation: horizontal;
+        spacing: 8;
+        valign: center;
+
+        styles [
+          "popular-column-header",
+        ]
+
+        Gtk.Image {
+          icon-name: "starred-symbolic";
+          pixel-size: 18;
+
+          styles [
+            "popular-column-icon-rated",
+          ]
+        }
+
+        Gtk.Label {
+          label: _("Top 100+ Melhores Notas (MAL)");
+          xalign: 0;
+          hexpand: true;
+          single-line-mode: true;
+          ellipsize: end;
+
+          styles [
+            "heading",
+          ]
+        }
+
+        Gtk.Label popular_rated_count {
+          label: "";
+          valign: center;
+          visible: false;
+
+          styles [
+            "caption",
+            "numeric",
+            "popular-count-pill",
+          ]
+        }
+      }
+
+      Gtk.ProgressBar popular_rated_progress {
+        visible: false;
+        fraction: 0.0;
+
+        styles [
+          "popular-load-progress",
+        ]
+      }
+
+      Gtk.Separator {
+        orientation: horizontal;
+      }
+
+      Gtk.Stack popular_rated_stack {
+        vexpand: true;
+        transition-type: crossfade;
+        transition-duration: 150;
+
+        Gtk.StackPage {
+          name: "loading";
+
+          child: Gtk.Box {
+            orientation: vertical;
+            spacing: 10;
+            halign: center;
+            valign: center;
+            vexpand: true;
+            margin-top: 24;
+            margin-bottom: 24;
+
+            Gtk.Spinner {
+              spinning: true;
+              width-request: 28;
+              height-request: 28;
+              halign: center;
+            }
+
+            Gtk.Label {
+              label: _("Carregando melhores notas…");
+
+              styles [
+                "dimmed",
+              ]
+            }
+          };
+        }
+
+        Gtk.StackPage {
+          name: "list";
+
+          child: Gtk.ScrolledWindow popular_rated_scrolled {
+            vexpand: true;
+            hscrollbar-policy: never;
+            vscrollbar-policy: automatic;
+
+            child: Gtk.ListBox popular_rated_list {
+              selection-mode: none;
+              valign: start;
+
+              styles [
+                "popular-list",
+              ]
+            };
+          };
+        }
+
+        Gtk.StackPage {
+          name: "error";
+
+          child: Adw.StatusPage popular_rated_error_status {
+            vexpand: true;
+            icon-name: "network-error-symbolic";
+            title: _("Não foi possível carregar");
+            description: _("Falha ao consultar o ranking de melhores notas.");
+
+            child: Gtk.Button popular_rated_retry_button {
+              label: _("Tentar novamente");
+              halign: center;
+
+              styles [
+                "pill",
+                "suggested-action",
+              ]
+            };
+          };
+        }
+      }
+    }
+
+    Gtk.Box popular_popular_column {
+      orientation: vertical;
+      spacing: 0;
+      hexpand: true;
+      vexpand: true;
+      overflow: hidden;
+
+      styles [
+        "card",
+        "popular-column",
+      ]
+
+      Gtk.Box {
+        orientation: horizontal;
+        spacing: 8;
+        valign: center;
+
+        styles [
+          "popular-column-header",
+        ]
+
+        Gtk.Image {
+          icon-name: "emblem-favorite-symbolic";
+          pixel-size: 18;
+
+          styles [
+            "popular-column-icon-popular",
+          ]
+        }
+
+        Gtk.Label {
+          label: _("Top 100+ Mais Populares (MAL)");
+          xalign: 0;
+          hexpand: true;
+          single-line-mode: true;
+          ellipsize: end;
+
+          styles [
+            "heading",
+          ]
+        }
+
+        Gtk.Label popular_popular_count {
+          label: "";
+          valign: center;
+          visible: false;
+
+          styles [
+            "caption",
+            "numeric",
+            "popular-count-pill",
+          ]
+        }
+      }
+
+      Gtk.ProgressBar popular_popular_progress {
+        visible: false;
+        fraction: 0.0;
+
+        styles [
+          "popular-load-progress",
+        ]
+      }
+
+      Gtk.Separator {
+        orientation: horizontal;
+      }
+
+      Gtk.Stack popular_popular_stack {
+        vexpand: true;
+        transition-type: crossfade;
+        transition-duration: 150;
+
+        Gtk.StackPage {
+          name: "loading";
+
+          child: Gtk.Box {
+            orientation: vertical;
+            spacing: 10;
+            halign: center;
+            valign: center;
+            vexpand: true;
+            margin-top: 24;
+            margin-bottom: 24;
+
+            Gtk.Spinner {
+              spinning: true;
+              width-request: 28;
+              height-request: 28;
+              halign: center;
+            }
+
+            Gtk.Label {
+              label: _("Carregando mais populares…");
+
+              styles [
+                "dimmed",
+              ]
+            }
+          };
+        }
+
+        Gtk.StackPage {
+          name: "list";
+
+          child: Gtk.ScrolledWindow popular_popular_scrolled {
+            vexpand: true;
+            hscrollbar-policy: never;
+            vscrollbar-policy: automatic;
+
+            child: Gtk.ListBox popular_popular_list {
+              selection-mode: none;
+              valign: start;
+
+              styles [
+                "popular-list",
+              ]
+            };
+          };
+        }
+
+        Gtk.StackPage {
+          name: "error";
+
+          child: Adw.StatusPage popular_popular_error_status {
+            vexpand: true;
+            icon-name: "network-error-symbolic";
+            title: _("Não foi possível carregar");
+            description: _("Falha ao consultar o ranking de mais populares.");
+
+            child: Gtk.Button popular_popular_retry_button {
+              label: _("Tentar novamente");
+              halign: center;
+
+              styles [
+                "pill",
+                "suggested-action",
+              ]
+            };
+          };
+        }
+      }
+    }
+  }
+}

@@ -11,7 +11,10 @@ import { spawn } from 'node:child_process'
 const [cliPath, magnet, indexText, outputPath, mpvPath] = process.argv.slice(2)
 const index = Number(indexText)
 
-if (!cliPath || !magnet || !Number.isInteger(index) || index < -1 || !outputPath || !mpvPath) {
+const downloadDest = (process.env.ANIME_NYAA_DOWNLOAD_DEST || '').trim()
+const isDownloadMode = Boolean(downloadDest)
+
+if (!cliPath || !magnet || !Number.isInteger(index) || index < -1 || !outputPath || (!isDownloadMode && !mpvPath)) {
   console.error('Uso: stream_episode.mjs <webtorrent-cli> <magnet> <índice> <pasta> <mpv>')
   process.exit(2)
 }
@@ -20,7 +23,8 @@ if (!cliPath || !magnet || !Number.isInteger(index) || index < -1 || !outputPath
 // Usar tmpdir() com um token aleatório por sessão garante tamanho curto (<35 bytes),
 // unicidade por execução e previne conflitos caso um PID antigo seja reutilizado.
 const sessionToken = randomBytes(4).toString('hex')
-const ipcSocketPath = join(tmpdir(), `nyaa-mpv-${process.pid}-${sessionToken}.sock`)
+const envIpcSocket = (process.env.ANIME_NYAA_IPC_SOCKET || '').trim()
+const ipcSocketPath = envIpcSocket || join(tmpdir(), `nyaa-mpv-${process.pid}-${sessionToken}.sock`)
 try { unlinkSync(ipcSocketPath) } catch {}
 try {
   const { writeFileSync } = await import('node:fs')
@@ -88,6 +92,9 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
     try { await new Promise(resolve => client.destroy(() => resolve())) } catch {}
     try { await new Promise(resolve => streamServer.close(resolve)) } catch {}
     try { unlinkSync(ipcSocketPath) } catch {}
+    if (isDownloadMode) {
+      try { unlinkSync(`${downloadDest}.part`) } catch {}
+    }
     await cleanupStorage()
     process.exit(1)
   })
@@ -95,6 +102,54 @@ for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
 
 try {
   const ready = torrent.ready ? Promise.resolve() : waitFor(torrent, 'ready')
+  if (isDownloadMode) {
+    await ready
+    console.log('STATUS: Metadados carregados. Preparando download…')
+    const selectedIndex = index === -1
+      ? torrent.files.reduce((best, candidate, i, files) => candidate.length > files[best].length ? i : best, 0)
+      : index
+    const file = torrent.files[selectedIndex]
+    if (!file) throw new Error(`Não existe arquivo no índice ${selectedIndex} deste torrent.`)
+    for (const candidate of torrent.files) candidate.deselect()
+    file.select(1)
+
+    const { createWriteStream, mkdirSync, renameSync, rmSync: removePartial } = await import('node:fs')
+    const { dirname } = await import('node:path')
+    mkdirSync(dirname(downloadDest), { recursive: true })
+    const partPath = `${downloadDest}.part`
+    const totalBytes = Number(file.length || 0)
+    let copied = 0
+    let lastEmitAt = 0
+
+    console.log(`DOWNLOAD:0.00:0:${totalBytes}`)
+    await new Promise((resolve, reject) => {
+      const readStream = file.createReadStream()
+      const writeStream = createWriteStream(partPath)
+      const fail = err => {
+        try { readStream.destroy() } catch {}
+        try { writeStream.destroy() } catch {}
+        try { removePartial(partPath, { force: true }) } catch {}
+        reject(err)
+      }
+      readStream.on('data', chunk => {
+        copied += chunk.length
+        const now = Date.now()
+        if ((now - lastEmitAt) >= 500 || (totalBytes > 0 && copied >= totalBytes)) {
+          lastEmitAt = now
+          const pct = totalBytes > 0 ? Math.min(100, (copied / totalBytes) * 100) : 0
+          console.log(`DOWNLOAD:${pct.toFixed(2)}:${copied}:${totalBytes}`)
+          console.log(`STATUS: Baixando episódio… ${Math.round(pct)}%`)
+        }
+      })
+      readStream.on('error', fail)
+      writeStream.on('error', fail)
+      writeStream.on('finish', resolve)
+      readStream.pipe(writeStream)
+    })
+    renameSync(partPath, downloadDest)
+    console.log(`DOWNLOAD_DONE:${downloadDest}`)
+    exitCode = 0
+  } else {
   const listening = waitFor(server, 'listening')
   server.listen(0)
   await Promise.all([ready, listening])
@@ -113,7 +168,25 @@ try {
 
   const url = `http://127.0.0.1:${server.address().port}${file.streamURL}`
 
+  if (process.env.ANIME_NYAA_SERVE_ONLY === '1') {
+    console.log(`STREAM_URL:${url}`)
+    await new Promise(resolve => {
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        resolve()
+      }
+      process.stdin.resume()
+      process.stdin.on('end', finish)
+      process.stdin.on('close', finish)
+      process.on('SIGINT', finish)
+      process.on('SIGTERM', finish)
+    })
+    exitCode = 0
+  } else {
   try { unlinkSync(ipcSocketPath) } catch {}
+  console.log(`STREAM_URL:${url}`)
   console.log('STATUS: Abrindo o reprodutor mpv…')
   const mpvArgs = [
     '--really-quiet',
@@ -125,6 +198,32 @@ try {
   if (Number.isFinite(startSeconds) && startSeconds > 0) {
     mpvArgs.push(`--start=${startSeconds}`)
   }
+  const subtitleSid = Number(process.env.ANIME_NYAA_SUBTITLE_SID || '0')
+  if (Number.isInteger(subtitleSid) && subtitleSid > 0) {
+    mpvArgs.push(`--sid=${subtitleSid}`)
+  }
+  const subtitleFile = (process.env.ANIME_NYAA_SUBTITLE_FILE || '').trim()
+  if (subtitleFile) {
+    mpvArgs.push(`--sub-file=${subtitleFile}`)
+  }
+  const rawSecondarySid = (process.env.ANIME_NYAA_SECONDARY_SID || '').trim()
+  const secondaryPos = (process.env.ANIME_NYAA_SECONDARY_SUB_POS || '100').trim() || '100'
+  const secondaryAssOverride = (process.env.ANIME_NYAA_SECONDARY_ASS_OVERRIDE || 'no').trim() || 'no'
+  if (rawSecondarySid.toLowerCase() === 'auto') {
+    mpvArgs.push('--secondary-sid=auto')
+    mpvArgs.push(`--secondary-sub-pos=${secondaryPos}`)
+    mpvArgs.push(`--secondary-sub-ass-override=${secondaryAssOverride}`)
+  } else {
+    const secondarySid = Number(rawSecondarySid || '0')
+    if (Number.isInteger(secondarySid) && secondarySid > 0) {
+      mpvArgs.push(`--secondary-sid=${secondarySid}`)
+      mpvArgs.push(`--secondary-sub-pos=${secondaryPos}`)
+      mpvArgs.push(`--secondary-sub-ass-override=${secondaryAssOverride}`)
+    } else if (subtitleFile && process.env.ANIME_NYAA_OVERLAY_MODE === '1') {
+      mpvArgs.push(`--secondary-sub-pos=${secondaryPos}`)
+      mpvArgs.push(`--secondary-sub-ass-override=${secondaryAssOverride}`)
+    }
+  }
   mpvArgs.push(url)
   player = spawn(mpvPath, mpvArgs, { stdio: 'inherit' })
 
@@ -135,6 +234,8 @@ try {
   let lastDur = 0
   let lastPct = 0
   let lastProgressEmitAt = 0
+  let overlayResolved = !(subtitleFile && process.env.ANIME_NYAA_OVERLAY_MODE === '1')
+  let overlayQueried = false
 
   const emitProgress = (force = false) => {
     if (!playingEmitted) return
@@ -167,6 +268,12 @@ try {
     if (pollInterval) clearInterval(pollInterval)
     console.log('STATUS:PLAYING Reproduzindo no mpv')
     pollInterval = setInterval(queryPlaybackState, 2000)
+    if (!overlayResolved && !overlayQueried && ipcSocket && !ipcSocket.destroyed) {
+      overlayQueried = true
+      try {
+        ipcSocket.write(JSON.stringify({ command: ['get_property', 'track-list'], request_id: 901 }) + '\n')
+      } catch {}
+    }
   }
 
   const connectIpc = () => {
@@ -196,6 +303,26 @@ try {
           let isMatch = false
           try {
             const msg = JSON.parse(line)
+            if (!overlayResolved && msg.request_id === 901 && msg.error === 'success' && Array.isArray(msg.data)) {
+              overlayResolved = true
+              const subs = msg.data.filter(t => t && t.type === 'sub' && t.id != null)
+              const extTrack = subs.find(t => t.external)
+              const embedded = subs.filter(t => !t.external)
+              if (extTrack && embedded.length > 0 && !embedded.some(t => t.selected && (t['main-selection'] || 0) === 0)) {
+                const bestEmb =
+                  embedded.find(t => t.default) ||
+                  embedded.find(t => ['por', 'pt', 'pt-br', 'pob', 'pb'].includes(String(t.lang || '').toLowerCase())) ||
+                  embedded.find(t => ['eng', 'en'].includes(String(t.lang || '').toLowerCase())) ||
+                  embedded.find(t => !t.image) ||
+                  embedded[0]
+                try {
+                  ipcSocket.write(JSON.stringify({ command: ['set_property', 'sid', bestEmb.id] }) + '\n')
+                  ipcSocket.write(JSON.stringify({ command: ['set_property', 'secondary-sid', extTrack.id] }) + '\n')
+                  ipcSocket.write(JSON.stringify({ command: ['set_property', 'secondary-sub-pos', Number(secondaryPos) || 100] }) + '\n')
+                  ipcSocket.write(JSON.stringify({ command: ['set_property', 'secondary-sub-ass-override', secondaryAssOverride] }) + '\n')
+                } catch {}
+              }
+            }
             if (msg.event === 'playback-restart' || msg.event === 'file-loaded') {
               isMatch = true
             } else if (msg.event === 'property-change') {
@@ -254,6 +381,8 @@ try {
       resolve(code ?? (signal ? 1 : 0))
     })
   })
+  }
+  }
 } catch (error) {
   console.error(error?.stack || String(error))
   exitCode = 1

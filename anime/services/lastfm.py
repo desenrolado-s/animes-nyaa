@@ -179,12 +179,11 @@ def _episode_matches(specification, episode_number):
     return False
 
 
-def episode_tracks(anilist_id, episode_number):
-    """Return this episode's OP and ED as Last.fm artist/track records."""
+def _select_episode_themes(anilist_id, episode_number):
     if not anilist_id or not isinstance(episode_number, int) or episode_number < 1:
         return []
     themes = _themes(anilist_id)
-    tracks = []
+    selected_pairs = []
     for kind in ('OP', 'ED'):
         candidates = [theme for theme in themes if theme['type'].startswith(kind)]
         matching = [theme for theme in candidates
@@ -195,8 +194,26 @@ def episode_tracks(anilist_id, episode_number):
             selected = [candidates[0]]
         if selected:
             theme = sorted(selected, key=lambda item: item['sequence'])[0]
-            if theme['artist']:
-                tracks.append({'artist': theme['artist'], 'track': theme['title']})
+            selected_pairs.append((kind.lower(), theme))
+    return selected_pairs
+
+
+def episode_themes_by_role(anilist_id, episode_number):
+    """Return a {'op': {'artist', 'track'}, 'ed': {'artist', 'track'}} mapping for this episode."""
+    result = {}
+    for role, theme in _select_episode_themes(anilist_id, episode_number):
+        title = str(theme.get('title') or '').strip()
+        if title:
+            result[role] = {'artist': str(theme.get('artist') or '').strip(), 'track': title}
+    return result
+
+
+def episode_tracks(anilist_id, episode_number):
+    """Return this episode's OP and ED as Last.fm artist/track records."""
+    tracks = []
+    for _role, theme in _select_episode_themes(anilist_id, episode_number):
+        if theme.get('artist'):
+            tracks.append({'artist': theme['artist'], 'track': theme['title']})
     return tracks
 
 

@@ -8,6 +8,7 @@ import time
 
 DEFAULT_TEMP_DIRECTORY = Path('/tmp')
 DEFAULT_WATCHED_THRESHOLD_PERCENT = 80
+DEFAULT_MCP_HTTP_PORT = 47832
 
 
 def settings_path():
@@ -40,9 +41,34 @@ def _is_process_alive(pid):
         return False
 
 
+def default_downloads_directory():
+    """Return the default persistent downloads directory under the user's home."""
+    return Path.home() / 'Downloads' / 'AnimeNyaa'
+
+
+def downloads_directory():
+    """Return the selected persistent episode download directory."""
+    value = load()
+    directory = value.get('downloads_directory')
+    if directory:
+        return Path(directory).expanduser()
+    return default_downloads_directory()
+
+
+def set_downloads_directory(directory):
+    """Persist a downloads directory path, or clear it to use the default."""
+    value = load()
+    value['downloads_directory'] = str(Path(directory).expanduser().resolve()) if directory else None
+    _save(value)
+
+
 def cleanup_temporary_directory(active_directories=None, min_age_seconds=300):
     """Remove verified orphan anime-nyaa-* temporary directories from storage folders."""
     active = {str(Path(p).resolve()) for p in (active_directories or ())}
+    try:
+        protected_downloads = downloads_directory().resolve()
+    except OSError:
+        protected_downloads = None
     target_dirs = {DEFAULT_TEMP_DIRECTORY, temporary_directory()}
     now = time.time()
     for parent in target_dirs:
@@ -51,8 +77,15 @@ def cleanup_temporary_directory(active_directories=None, min_age_seconds=300):
                 continue
             for item in parent.glob('anime-nyaa-*'):
                 try:
-                    resolved = str(item.resolve())
+                    resolved_path = item.resolve()
+                    resolved = str(resolved_path)
                     if resolved in active:
+                        continue
+                    if protected_downloads is not None and (
+                        resolved_path == protected_downloads
+                        or protected_downloads in resolved_path.parents
+                        or resolved_path in protected_downloads.parents
+                    ):
                         continue
                     if not item.is_dir():
                         if item.is_file():
@@ -134,6 +167,19 @@ def set_watched_threshold_percent(percent):
     _save(value)
 
 
+def close_to_tray():
+    """Return whether closing the main window should hide it to the system tray."""
+    raw = load().get('close_to_tray')
+    return True if raw is None else bool(raw)
+
+
+def set_close_to_tray(enabled):
+    """Persist whether closing the main window should hide it to the system tray."""
+    value = load()
+    value['close_to_tray'] = bool(enabled)
+    _save(value)
+
+
 def load():
     try:
         value = json.loads(settings_path().read_text(encoding='utf-8'))
@@ -186,11 +232,63 @@ def mal_credentials():
             'expires_at': value.get('expires_at', 0), 'username': value.get('username', '')}
 
 
+def mcp_http_enabled():
+    """Return whether the optional local HTTP MCP server should run alongside the desktop app."""
+    raw = load().get('mcp_http_enabled')
+    return True if raw is None else bool(raw)
+
+
+def set_mcp_http_enabled(enabled):
+    """Persist whether the optional local HTTP MCP server is enabled."""
+    value = load()
+    value['mcp_http_enabled'] = bool(enabled)
+    _save(value)
+
+
+def mcp_http_port():
+    """Return the local loopback port for the optional HTTP MCP server."""
+    raw = load().get('mcp_http_port')
+    if isinstance(raw, bool) or raw is None:
+        return DEFAULT_MCP_HTTP_PORT
+    try:
+        port = int(raw)
+        return port if 1024 <= port <= 65535 else DEFAULT_MCP_HTTP_PORT
+    except (TypeError, ValueError):
+        return DEFAULT_MCP_HTTP_PORT
+
+
+def set_mcp_http_port(port):
+    """Persist the local loopback port (1024-65535) for the optional HTTP MCP server."""
+    try:
+        numeric = int(port)
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Invalid MCP HTTP port') from exc
+    if not (1024 <= numeric <= 65535):
+        raise ValueError('MCP HTTP port must be between 1024 and 65535')
+    value = load()
+    value['mcp_http_port'] = numeric
+    _save(value)
+
+
 def set_mal_credentials(**changes):
     value = load()
     current = value.get('myanimelist') or {}
     current.update(changes)
     value['myanimelist'] = current
+    _save(value)
+
+
+def my_list_view():
+    """Return the preferred layout mode ('grid' or 'list') for My List."""
+    raw = str(load().get('my_list_view') or '').strip().lower()
+    return raw if raw in ('grid', 'list') else 'grid'
+
+
+def set_my_list_view(view):
+    """Persist the preferred layout mode ('grid' or 'list') for My List."""
+    normalized = 'list' if str(view or '').strip().lower() == 'list' else 'grid'
+    value = load()
+    value['my_list_view'] = normalized
     _save(value)
 
 

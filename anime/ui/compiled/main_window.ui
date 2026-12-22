@@ -20,7 +20,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <child type="start">
               <object class="GtkToggleButton" id="sidebar_toggle">
                 <property name="active">true</property>
-                <property name="tooltip-text" translatable="yes">Mostrar ou ocultar a barra lateral</property>
+                <property name="tooltip-text" translatable="yes">Mostrar ou ocultar a barra lateral (F9)</property>
                 <style>
                   <class name="sidebar-toggle-button"/>
                 </style>
@@ -34,6 +34,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <child type="title">
               <object class="GtkSearchEntry" id="query">
                 <property name="placeholder-text" translatable="yes">Buscar anime</property>
+                <property name="tooltip-text" translatable="yes">Buscar anime (Ctrl+K)</property>
                 <property name="width-chars">24</property>
                 <property name="max-width-chars">32</property>
                 <property name="search-delay">350</property>
@@ -43,9 +44,18 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
               </object>
             </child>
             <child type="end">
+              <object class="GtkButton" id="shortcuts_button">
+                <property name="icon-name">input-keyboard-symbolic</property>
+                <property name="tooltip-text" translatable="yes">Atalhos de teclado (F1)</property>
+                <style>
+                  <class name="shortcuts-button"/>
+                </style>
+              </object>
+            </child>
+            <child type="end">
               <object class="GtkButton" id="settings_button">
                 <property name="icon-name">emblem-system-symbolic</property>
-                <property name="tooltip-text" translatable="yes">Configurações</property>
+                <property name="tooltip-text" translatable="yes">Configurações (Ctrl+,)</property>
                 <style>
                   <class name="settings-button"/>
                 </style>
@@ -80,11 +90,11 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                         <property name="child">
                           <object class="GtkBox" id="sidebar">
                             <property name="orientation">1</property>
-                            <property name="spacing">8</property>
-                            <property name="margin-top">4</property>
-                            <property name="margin-bottom">4</property>
-                            <property name="margin-start">4</property>
-                            <property name="margin-end">4</property>
+                            <property name="spacing">4</property>
+                            <property name="margin-top">2</property>
+                            <property name="margin-bottom">2</property>
+                            <property name="margin-start">2</property>
+                            <property name="margin-end">8</property>
                             <style>
                               <class name="sidebar"/>
                               <class name="main-sidebar"/>
@@ -93,8 +103,10 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                               <object class="GtkLabel">
                                 <property name="label" translatable="yes">NAVEGAÇÃO</property>
                                 <property name="xalign">0</property>
-                                <property name="wrap">true</property>
-                                <property name="margin-start">8</property>
+                                <property name="ellipsize">3</property>
+                                <property name="margin-start">10</property>
+                                <property name="margin-top">4</property>
+                                <property name="margin-bottom">4</property>
                                 <style>
                                   <class name="caption-heading"/>
                                   <class name="sidebar-section-title"/>
@@ -106,24 +118,58 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="has-frame">false</property>
                                 <property name="hexpand">true</property>
                                 <property name="halign">0</property>
+                                <property name="tooltip-text" translatable="yes">Catálogo (Alt+1)</property>
                                 <style>
                                   <class name="sidebar-nav-button"/>
                                 </style>
                                 <property name="child">
                                   <object class="GtkBox">
                                     <property name="spacing">10</property>
-                                    <property name="margin-start">6</property>
-                                    <property name="margin-end">6</property>
+                                    <property name="margin-start">4</property>
+                                    <property name="margin-end">4</property>
                                     <child>
                                       <object class="GtkImage">
                                         <property name="icon-name">view-grid-symbolic</property>
+                                        <property name="pixel-size">16</property>
                                       </object>
                                     </child>
                                     <child>
                                       <object class="GtkLabel">
                                         <property name="label" translatable="yes">Catálogo</property>
                                         <property name="xalign">0</property>
-                                        <property name="wrap">true</property>
+                                        <property name="ellipsize">3</property>
+                                        <property name="hexpand">true</property>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="nav_popular_button">
+                                <property name="has-frame">false</property>
+                                <property name="hexpand">true</property>
+                                <property name="halign">0</property>
+                                <property name="tooltip-text" translatable="yes">Populares (Alt+2)</property>
+                                <style>
+                                  <class name="sidebar-nav-button"/>
+                                </style>
+                                <property name="child">
+                                  <object class="GtkBox">
+                                    <property name="spacing">10</property>
+                                    <property name="margin-start">4</property>
+                                    <property name="margin-end">4</property>
+                                    <child>
+                                      <object class="GtkImage">
+                                        <property name="icon-name">emblem-favorite-symbolic</property>
+                                        <property name="pixel-size">16</property>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkLabel">
+                                        <property name="label" translatable="yes">Populares</property>
+                                        <property name="xalign">0</property>
+                                        <property name="ellipsize">3</property>
                                         <property name="hexpand">true</property>
                                       </object>
                                     </child>
@@ -136,24 +182,26 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="has-frame">false</property>
                                 <property name="hexpand">true</property>
                                 <property name="halign">0</property>
+                                <property name="tooltip-text" translatable="yes">Minha lista (Alt+3)</property>
                                 <style>
                                   <class name="sidebar-nav-button"/>
                                 </style>
                                 <property name="child">
                                   <object class="GtkBox">
                                     <property name="spacing">10</property>
-                                    <property name="margin-start">6</property>
-                                    <property name="margin-end">6</property>
+                                    <property name="margin-start">4</property>
+                                    <property name="margin-end">4</property>
                                     <child>
                                       <object class="GtkImage">
                                         <property name="icon-name">starred-symbolic</property>
+                                        <property name="pixel-size">16</property>
                                       </object>
                                     </child>
                                     <child>
                                       <object class="GtkLabel">
                                         <property name="label" translatable="yes">Minha lista</property>
                                         <property name="xalign">0</property>
-                                        <property name="wrap">true</property>
+                                        <property name="ellipsize">3</property>
                                         <property name="hexpand">true</property>
                                       </object>
                                     </child>
@@ -166,24 +214,26 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="has-frame">false</property>
                                 <property name="hexpand">true</property>
                                 <property name="halign">0</property>
+                                <property name="tooltip-text" translatable="yes">Histórico (Alt+4)</property>
                                 <style>
                                   <class name="sidebar-nav-button"/>
                                 </style>
                                 <property name="child">
                                   <object class="GtkBox">
                                     <property name="spacing">10</property>
-                                    <property name="margin-start">6</property>
-                                    <property name="margin-end">6</property>
+                                    <property name="margin-start">4</property>
+                                    <property name="margin-end">4</property>
                                     <child>
                                       <object class="GtkImage">
                                         <property name="icon-name">document-open-recent-symbolic</property>
+                                        <property name="pixel-size">16</property>
                                       </object>
                                     </child>
                                     <child>
                                       <object class="GtkLabel">
                                         <property name="label" translatable="yes">Histórico</property>
                                         <property name="xalign">0</property>
-                                        <property name="wrap">true</property>
+                                        <property name="ellipsize">3</property>
                                         <property name="hexpand">true</property>
                                       </object>
                                     </child>
@@ -192,12 +242,20 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                               </object>
                             </child>
                             <child>
+                              <object class="GtkSeparator">
+                                <property name="orientation">0</property>
+                                <style>
+                                  <class name="sidebar-divider"/>
+                                </style>
+                              </object>
+                            </child>
+                            <child>
                               <object class="GtkLabel">
                                 <property name="label" translatable="yes">CATEGORIA DOS TORRENTS</property>
                                 <property name="xalign">0</property>
-                                <property name="wrap">true</property>
-                                <property name="margin-start">8</property>
-                                <property name="margin-top">18</property>
+                                <property name="ellipsize">3</property>
+                                <property name="margin-start">10</property>
+                                <property name="margin-bottom">4</property>
                                 <style>
                                   <class name="caption-heading"/>
                                   <class name="sidebar-section-title"/>
@@ -207,6 +265,8 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                             <child>
                               <object class="GtkDropDown" id="category">
                                 <property name="hexpand">true</property>
+                                <property name="halign">0</property>
+                                <property name="tooltip-text" translatable="yes">A categoria dos torrents</property>
                                 <style>
                                   <class name="sidebar-category-dropdown"/>
                                 </style>
@@ -303,87 +363,174 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                   </object>
                 </child>
                 <child type="overlay">
-                  <object class="GtkRevealer" id="playback_revealer">
-                    <property name="transition-type">4</property>
-                    <property name="transition-duration">200</property>
+                  <object class="GtkBox" id="bottom_overlays">
+                    <property name="orientation">1</property>
+                    <property name="spacing">8</property>
                     <property name="halign">3</property>
                     <property name="valign">2</property>
                     <property name="margin-bottom">24</property>
                     <property name="margin-start">16</property>
                     <property name="margin-end">16</property>
-                    <property name="child">
-                      <object class="GtkBox" id="playback_card">
-                        <property name="orientation">0</property>
-                        <property name="width-request">520</property>
-                        <style>
-                          <class name="card"/>
-                          <class name="playback-card"/>
-                        </style>
-                        <child>
-                          <object class="GtkBox" id="playback_content">
+                    <child>
+                      <object class="GtkRevealer" id="download_revealer">
+                        <property name="transition-type">4</property>
+                        <property name="transition-duration">200</property>
+                        <property name="halign">3</property>
+                        <property name="child">
+                          <object class="GtkBox" id="download_card">
                             <property name="orientation">0</property>
-                            <property name="spacing">14</property>
-                            <property name="margin-top">12</property>
-                            <property name="margin-bottom">12</property>
-                            <property name="margin-start">16</property>
-                            <property name="margin-end">16</property>
+                            <property name="width-request">520</property>
                             <style>
-                              <class name="playback-content"/>
+                              <class name="card"/>
+                              <class name="playback-card"/>
+                              <class name="download-card"/>
                             </style>
                             <child>
-                              <object class="GtkSpinner" id="playback_spinner">
-                                <property name="width-request">24</property>
-                                <property name="height-request">24</property>
-                                <property name="valign">3</property>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkBox" id="info_box">
-                                <property name="orientation">1</property>
-                                <property name="spacing">3</property>
-                                <property name="hexpand">true</property>
-                                <property name="valign">3</property>
-                                <child>
-                                  <object class="GtkLabel" id="playback_title_label">
-                                    <property name="label"></property>
-                                    <property name="xalign">0</property>
-                                    <property name="wrap">true</property>
-                                    <property name="lines">1</property>
-                                    <property name="ellipsize">3</property>
-                                    <style>
-                                      <class name="heading"/>
-                                    </style>
-                                  </object>
-                                </child>
-                                <child>
-                                  <object class="GtkLabel" id="playback_status_label">
-                                    <property name="label"></property>
-                                    <property name="xalign">0</property>
-                                    <property name="wrap">true</property>
-                                    <property name="lines">1</property>
-                                    <property name="ellipsize">3</property>
-                                    <style>
-                                      <class name="dim-label"/>
-                                    </style>
-                                  </object>
-                                </child>
-                              </object>
-                            </child>
-                            <child>
-                              <object class="GtkButton" id="playback_cancel_button">
-                                <property name="icon-name">process-stop-symbolic</property>
-                                <property name="tooltip-text" translatable="yes">Cancelar reprodução</property>
-                                <property name="valign">3</property>
+                              <object class="GtkBox" id="download_content">
+                                <property name="orientation">0</property>
+                                <property name="spacing">14</property>
+                                <property name="margin-top">12</property>
+                                <property name="margin-bottom">12</property>
+                                <property name="margin-start">16</property>
+                                <property name="margin-end">16</property>
                                 <style>
-                                  <class name="flat"/>
-                                  <class name="playback-cancel-button"/>
+                                  <class name="playback-content"/>
                                 </style>
+                                <child>
+                                  <object class="GtkImage">
+                                    <property name="icon-name">folder-download-symbolic</property>
+                                    <property name="valign">3</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkBox" id="download_info_box">
+                                    <property name="orientation">1</property>
+                                    <property name="spacing">3</property>
+                                    <property name="hexpand">true</property>
+                                    <property name="valign">3</property>
+                                    <child>
+                                      <object class="GtkLabel" id="download_title_label">
+                                        <property name="label"></property>
+                                        <property name="xalign">0</property>
+                                        <property name="wrap">true</property>
+                                        <property name="lines">1</property>
+                                        <property name="ellipsize">3</property>
+                                        <style>
+                                          <class name="heading"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkLabel" id="download_status_label">
+                                        <property name="label"></property>
+                                        <property name="xalign">0</property>
+                                        <property name="wrap">true</property>
+                                        <property name="lines">1</property>
+                                        <property name="ellipsize">3</property>
+                                        <style>
+                                          <class name="dim-label"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkButton" id="download_cancel_button">
+                                    <property name="icon-name">process-stop-symbolic</property>
+                                    <property name="tooltip-text" translatable="yes">Cancelar download</property>
+                                    <property name="valign">3</property>
+                                    <style>
+                                      <class name="flat"/>
+                                      <class name="playback-cancel-button"/>
+                                    </style>
+                                  </object>
+                                </child>
                               </object>
                             </child>
                           </object>
-                        </child>
+                        </property>
                       </object>
-                    </property>
+                    </child>
+                    <child>
+                      <object class="GtkRevealer" id="playback_revealer">
+                        <property name="transition-type">4</property>
+                        <property name="transition-duration">200</property>
+                        <property name="halign">3</property>
+                        <property name="child">
+                          <object class="GtkBox" id="playback_card">
+                            <property name="orientation">0</property>
+                            <property name="width-request">520</property>
+                            <style>
+                              <class name="card"/>
+                              <class name="playback-card"/>
+                            </style>
+                            <child>
+                              <object class="GtkBox" id="playback_content">
+                                <property name="orientation">0</property>
+                                <property name="spacing">14</property>
+                                <property name="margin-top">12</property>
+                                <property name="margin-bottom">12</property>
+                                <property name="margin-start">16</property>
+                                <property name="margin-end">16</property>
+                                <style>
+                                  <class name="playback-content"/>
+                                </style>
+                                <child>
+                                  <object class="GtkSpinner" id="playback_spinner">
+                                    <property name="width-request">24</property>
+                                    <property name="height-request">24</property>
+                                    <property name="valign">3</property>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkBox" id="info_box">
+                                    <property name="orientation">1</property>
+                                    <property name="spacing">3</property>
+                                    <property name="hexpand">true</property>
+                                    <property name="valign">3</property>
+                                    <child>
+                                      <object class="GtkLabel" id="playback_title_label">
+                                        <property name="label"></property>
+                                        <property name="xalign">0</property>
+                                        <property name="wrap">true</property>
+                                        <property name="lines">1</property>
+                                        <property name="ellipsize">3</property>
+                                        <style>
+                                          <class name="heading"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkLabel" id="playback_status_label">
+                                        <property name="label"></property>
+                                        <property name="xalign">0</property>
+                                        <property name="wrap">true</property>
+                                        <property name="lines">1</property>
+                                        <property name="ellipsize">3</property>
+                                        <style>
+                                          <class name="dim-label"/>
+                                        </style>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </child>
+                                <child>
+                                  <object class="GtkButton" id="playback_cancel_button">
+                                    <property name="icon-name">process-stop-symbolic</property>
+                                    <property name="tooltip-text" translatable="yes">Cancelar reprodução</property>
+                                    <property name="valign">3</property>
+                                    <style>
+                                      <class name="flat"/>
+                                      <class name="playback-cancel-button"/>
+                                    </style>
+                                  </object>
+                                </child>
+                              </object>
+                            </child>
+                          </object>
+                        </property>
+                      </object>
+                    </child>
                   </object>
                 </child>
               </object>

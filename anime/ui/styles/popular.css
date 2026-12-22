@@ -1,0 +1,198 @@
+/* Popular tab styles (popular_page.blp and ranked anime rows). */
+
+.popular-page {
+}
+
+.popular-badge-pill {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background-color: alpha(currentColor, 0.08);
+  border: 1px solid alpha(currentColor, 0.09);
+  color: alpha(currentColor, 0.82);
+  font-weight: 600;
+}
+
+.popular-refresh-button {
+  padding: 6px 14px;
+  border-radius: 8px;
+  font-weight: 600;
+}
+
+.popular-refresh-button:focus-visible {
+  outline: 2px solid alpha(currentColor, 0.28);
+  outline-offset: -2px;
+}
+
+.popular-columns {
+}
+
+.popular-column {
+  border-radius: 12px;
+  background-color: alpha(currentColor, 0.04);
+  border: 1px solid alpha(currentColor, 0.09);
+}
+
+.popular-column-header {
+  padding: 12px 14px;
+  background-color: alpha(currentColor, 0.04);
+}
+
+.popular-column-icon-rated {
+  color: @semantic_warning_fg;
+}
+
+.popular-column-icon-popular {
+  color: @semantic_danger_fg;
+}
+
+.popular-count-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: alpha(@accent_bg_color, 0.16);
+  color: @accent_color;
+  font-weight: 700;
+}
+
+.popular-load-progress {
+  min-height: 3px;
+  margin: 0;
+  padding: 0;
+}
+
+.popular-load-progress > trough {
+  min-height: 3px;
+  border-radius: 999px;
+  background-color: alpha(currentColor, 0.08);
+}
+
+.popular-load-progress > trough > progress {
+  min-height: 3px;
+  min-width: 0;
+  border-radius: 999px;
+  background-color: @accent_bg_color;
+}
+
+.popular-list {
+  background-color: transparent;
+  padding: 6px;
+}
+
+.popular-list > row.popular-row {
+  border-radius: 8px;
+  margin: 2px 0;
+  padding: 0;
+  border: 1px solid transparent;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.popular-list > row.popular-row:hover {
+  background-color: alpha(currentColor, 0.08);
+  border-color: alpha(currentColor, 0.14);
+}
+
+.popular-list > row.popular-row:focus {
+  outline: none;
+}
+
+.popular-list > row.popular-row:focus-visible {
+  outline: 2px solid alpha(currentColor, 0.28);
+  outline-offset: -2px;
+}
+
+.popular-row-box {
+  padding: 8px 10px;
+}
+
+.popular-rank-badge {
+  min-width: 34px;
+  padding: 4px 6px;
+  border-radius: 8px;
+  background-color: alpha(currentColor, 0.08);
+  border: 1px solid alpha(currentColor, 0.09);
+  color: alpha(currentColor, 0.85);
+  font-weight: 700;
+  font-size: 0.88em;
+}
+
+.popular-rank-badge.rank-gold {
+  background-color: alpha(@semantic_warning, 0.2);
+  color: @semantic_warning_fg;
+  border-color: alpha(@semantic_warning, 0.36);
+}
+
+.popular-rank-badge.rank-silver {
+  background-color: alpha(currentColor, 0.14);
+  color: alpha(currentColor, 0.92);
+  border-color: alpha(currentColor, 0.24);
+}
+
+.popular-rank-badge.rank-bronze {
+  background-color: alpha(@semantic_warning, 0.12);
+  color: alpha(@semantic_warning_fg, 0.86);
+  border-color: alpha(@semantic_warning, 0.26);
+}
+
+.popular-poster-frame {
+  border-radius: 8px;
+  background-color: alpha(currentColor, 0.06);
+  border: 1px solid alpha(currentColor, 0.09);
+}
+
+.popular-row-title {
+  font-size: 0.96em;
+  font-weight: 600;
+}
+
+.popular-score-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background-color: alpha(@semantic_warning, 0.16);
+  color: @semantic_warning_fg;
+  font-weight: 700;
+}
+
+.popular-members-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background-color: alpha(@accent_bg_color, 0.16);
+  color: @accent_color;
+  font-weight: 700;
+}
+
+.popular-mal-status {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 0.72em;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.popular-mal-status.mal-status-watching {
+  background-color: alpha(@semantic_info, 0.18);
+  color: @semantic_info_fg;
+  border: 1px solid alpha(@semantic_info, 0.36);
+}
+
+.popular-mal-status.mal-status-completed {
+  background-color: alpha(@semantic_success, 0.18);
+  color: @semantic_success_fg;
+  border: 1px solid alpha(@semantic_success, 0.36);
+}
+
+.popular-mal-status.mal-status-on-hold {
+  background-color: alpha(@semantic_warning, 0.18);
+  color: @semantic_warning_fg;
+  border: 1px solid alpha(@semantic_warning, 0.36);
+}
+
+.popular-mal-status.mal-status-dropped {
+  background-color: alpha(@semantic_danger, 0.18);
+  color: @semantic_danger_fg;
+  border: 1px solid alpha(@semantic_danger, 0.36);
+}
+
+.popular-mal-status.mal-status-plan {
+  background-color: alpha(currentColor, 0.08);
+  color: alpha(currentColor, 0.72);
+  border: 1px solid alpha(currentColor, 0.14);
+}

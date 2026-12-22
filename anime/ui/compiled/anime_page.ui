@@ -21,7 +21,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <child>
           <object class="GtkButton" id="back_to_catalog_button">
             <property name="icon-name">go-previous-symbolic</property>
-            <property name="tooltip-text" translatable="yes">Voltar ao catálogo</property>
+            <property name="tooltip-text" translatable="yes">Voltar (Esc)</property>
             <style>
               <class name="flat"/>
             </style>
@@ -252,6 +252,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                             <child>
                               <object class="GtkSearchEntry" id="episode_search">
                                 <property name="placeholder-text" translatable="yes">Filtrar episódios…</property>
+                                <property name="tooltip-text" translatable="yes">Filtrar episódios (Ctrl+F)</property>
                                 <property name="search-delay">120</property>
                                 <property name="margin-bottom">4</property>
                                 <style>
@@ -556,6 +557,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="child">
                                   <object class="GtkListBox" id="batch_list">
                                     <property name="selection-mode">1</property>
+                                    <property name="activate-on-single-click">false</property>
                                     <style>
                                       <class name="boxed-list"/>
                                       <class name="batch-list"/>
@@ -792,7 +794,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <child>
                                   <object class="GtkButton" id="back_to_batches_button">
                                     <property name="icon-name">go-previous-symbolic</property>
-                                    <property name="tooltip-text" translatable="yes">Voltar aos batches</property>
+                                    <property name="tooltip-text" translatable="yes">Voltar aos batches (Esc)</property>
                                     <style>
                                       <class name="flat"/>
                                     </style>
@@ -826,6 +828,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                             <child>
                               <object class="GtkSearchEntry" id="batch_episode_search">
                                 <property name="placeholder-text" translatable="yes">Filtrar arquivos do batch…</property>
+                                <property name="tooltip-text" translatable="yes">Filtrar arquivos do batch (Ctrl+F)</property>
                                 <property name="search-delay">120</property>
                                 <property name="margin-bottom">4</property>
                               </object>

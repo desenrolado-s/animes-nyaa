@@ -1,6 +1,7 @@
 """Pure-Python mpv JSON IPC helpers for monitoring direct stream playback."""
 
 import os
+from pathlib import Path
 import secrets
 import tempfile
 from typing import Any
@@ -96,3 +97,52 @@ def parse_progress_line(line: str) -> tuple[float, float, float] | None:
     except ValueError:
         return None
     return pos, dur, pct
+
+
+def pick_ipc_overlay_tracks(track_list: list[Any], overlay_path: str | os.PathLike[str]) -> tuple[int, int] | None:
+    """Pick (primary_embedded_sid, secondary_overlay_sid) from mpv's track-list when external OP/ED is primary."""
+    subs = [t for t in (track_list or ()) if isinstance(t, dict) and t.get('type') == 'sub' and t.get('id') is not None]
+    if not subs:
+        return None
+    target_str = str(overlay_path)
+    target_name = Path(target_str).name
+
+    ext_track = None
+    for track in subs:
+        if not track.get('external'):
+            continue
+        ext_fn = str(track.get('external-filename') or '')
+        if ext_fn == target_str or (ext_fn and Path(ext_fn).name == target_name) or str(track.get('title') or '') == target_name:
+            ext_track = track
+            break
+    if ext_track is None:
+        ext_tracks = [t for t in subs if t.get('external')]
+        if len(ext_tracks) == 1:
+            ext_track = ext_tracks[0]
+    if ext_track is None:
+        return None
+
+    embedded = [t for t in subs if not t.get('external')]
+    if not embedded:
+        return None
+
+    # Already dual-configured with an embedded track as main-selection=0 and external as selected
+    if any(t.get('selected') and int(t.get('main-selection') or 0) == 0 for t in embedded) and ext_track.get('selected'):
+        return None
+
+    best_emb = None
+    for pred in (
+        lambda t: bool(t.get('default')),
+        lambda t: str(t.get('lang') or '').lower() in {'por', 'pt', 'pt-br', 'pob', 'pb'},
+        lambda t: str(t.get('lang') or '').lower() in {'eng', 'en'},
+        lambda t: not bool(t.get('image')),
+    ):
+        for track in embedded:
+            if pred(track):
+                best_emb = track
+                break
+        if best_emb is not None:
+            break
+    if best_emb is None:
+        best_emb = embedded[0]
+    return int(best_emb['id']), int(ext_track['id'])

@@ -14,9 +14,19 @@ from typing import TextIO
 
 MODULE_LABELS = {
     'test_blueprints': 'Blueprints',
-    'test_core': 'Core',
+    'test_downloads': 'Downloads & Torrent Bridge',
+    'test_mcp_subtitles_and_playback': 'MCP Subtitles & Playback',
+    'test_mcp_transport': 'MCP Transport & Bridge',
+    'test_media_probe_and_subtitles': 'Media Probe & Subtitles',
     'test_myanimelist': 'MyAnimeList',
-    'test_ui_layout': 'UI Layout',
+    'test_persistence_and_playback': 'Persistence & Playback',
+    'test_search_and_metadata': 'Search & Metadata',
+    'test_ui_batches': 'UI Batches',
+    'test_ui_episode_options': 'UI Episode Options',
+    'test_ui_mal': 'UI MyAnimeList',
+    'test_ui_overview': 'UI Overview & Catalog',
+    'test_ui_playback': 'UI Playback',
+    'test_ui_shortcuts': 'UI Shortcuts & My List',
 }
 
 WORD_OVERRIDES = {
@@ -30,6 +40,7 @@ WORD_OVERRIDES = {
     'patch': 'PATCH',
     'url': 'URL',
     'mpv': 'mpv',
+    'mcp': 'MCP',
     'nyaa': 'Nyaa',
     'lastfm': 'Last.fm',
     'myanimelist': 'MyAnimeList',

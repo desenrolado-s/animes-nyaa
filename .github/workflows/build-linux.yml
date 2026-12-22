@@ -65,6 +65,12 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-pip-build-
 
+      - name: Cache minimal FFmpeg binary
+        uses: actions/cache@v6
+        with:
+          path: build/ffmpeg-7.1.1
+          key: ${{ runner.os }}-ffmpeg-min-${{ hashFiles('scripts/bundle-ffmpeg.sh') }}
+
       - name: Install GTK build dependencies
         run: |
           sudo apt-get update
@@ -95,6 +101,7 @@ jobs:
           bash scripts/bundle-ca-certificates.sh dist/anime-nyaa/_internal/certs
           bash scripts/bundle-gtk-typelibs.sh dist/anime-nyaa/_internal/gi_typelibs
           bash scripts/bundle-rust-streamer.sh dist/anime-nyaa/_internal
+          bash scripts/bundle-ffmpeg.sh dist/anime-nyaa/_internal
           mkdir -p dist/anime-nyaa
           sed -e "s|@APPIMAGE_VERSION@|${APPIMAGE_VERSION}|" \
             -e 's|@APPIMAGE_ARCH@|x86_64|' packaging/linux/anime-nyaa.desktop > dist/anime-nyaa/anime-nyaa.desktop
@@ -108,11 +115,15 @@ jobs:
           A small icon fallback is included; Adwaita icon copyright and license are in _internal/licenses.
           EOF
 
-      - name: Verify bundled Rust streamer
+      - name: Verify bundled Rust streamer and minimal FFmpeg
         run: |
           streamer=dist/anime-nyaa/_internal/bin/anime-stream
           test -x "$streamer"
           "$streamer" --help 2>&1 | grep -q 'anime-stream stream'
+          "$streamer" --help 2>&1 | grep -q 'anime-stream download'
+          ffmpeg_bin=dist/anime-nyaa/_internal/bin/ffmpeg
+          test -x "$ffmpeg_bin"
+          "$ffmpeg_bin" -version | grep -q 'ffmpeg version'
 
       - name: Smoke test packaged GTK app
         timeout-minutes: 3

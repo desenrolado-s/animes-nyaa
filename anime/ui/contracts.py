@@ -31,6 +31,9 @@ class AnimeAppProtocol(Protocol):
     current_playback_session_id: int | None
     cancelled_playback_sessions: set[int]
     _loading_direct_url: str | None
+    _active_mpv_ipc_socket: str | None
+    _active_playback_info: dict[str, Any] | None
+    _playback_sessions: dict[int, dict[str, Any]]
     playback_process: subprocess.Popen[str] | None
     playback_dismiss_timeout: int
     notification_timeout: int
@@ -38,13 +41,19 @@ class AnimeAppProtocol(Protocol):
     sidebar_animating: bool
     sidebar_animation_source: int
     settings_window: Adw.PreferencesWindow | None
+    shortcuts_window: Adw.PreferencesWindow | None
     folder_chooser: Gtk.FileChooserNative | None
+    _anime_origin_page: str
 
     # Main window widgets
     window: Adw.ApplicationWindow
     query: Gtk.SearchEntry
     sidebar_revealer: Gtk.Revealer
     sidebar_toggle: Gtk.ToggleButton
+    nav_catalog_button: Gtk.Button
+    nav_popular_button: Gtk.Button
+    nav_my_list_button: Gtk.Button
+    nav_history_button: Gtk.Button
     category: Gtk.DropDown
     stack: Gtk.Stack
     sidebar_paned: Gtk.Paned
@@ -179,6 +188,14 @@ class AnimeAppProtocol(Protocol):
     batch_watched_badges: dict[int, list[Gtk.Image]]
     batch_episode_cover_widgets: dict[int, tuple[Any, ...]]
     batch_episode_resume_bars: dict[int, Any]
+    batch_download_buttons: dict[int, Gtk.Button]
+    release_download_buttons: list[tuple[dict[str, Any], Gtk.Button]]
+    active_downloads: dict[str, dict[str, Any]]
+    download_revealer: Gtk.Revealer
+    download_title_label: Gtk.Label
+    download_status_label: Gtk.Label
+    download_cancel_button: Gtk.Button
+    episode_options_window: Any
 
     # HistoryUI widgets
     history_count: Gtk.Label
@@ -187,7 +204,18 @@ class AnimeAppProtocol(Protocol):
 
     # LibraryUI widgets
     my_list_count: Gtk.Label
+    my_list_grid_button: Gtk.ToggleButton
+    my_list_list_button: Gtk.ToggleButton
+    my_list_toolbar: Gtk.Box
+    my_list_search: Gtk.SearchEntry
+    my_list_status_filter: Gtk.DropDown
+    my_list_sort: Gtk.DropDown
+    my_list_content_stack: Gtk.Stack
+    my_list_grid_scrolled: Gtk.ScrolledWindow
+    my_list_grid: Gtk.FlowBox
+    my_list_list_scrolled: Gtk.ScrolledWindow
     my_list_rows: Gtk.ListBox
+    my_list_clear_filters_button: Gtk.Button
 
     # MalUI widgets and state
     mal_client_entry: Gtk.Entry
@@ -302,7 +330,8 @@ class AnimeAppProtocol(Protocol):
 
     # DetailUI methods
     def build_anime_page(self) -> Gtk.Widget: ...
-    def open_anime(self, media: dict[str, Any]) -> None: ...
+    def open_anime(self, media: dict[str, Any], *, origin: str | None = None) -> None: ...
+    def navigate_back_from_anime(self) -> None: ...
     def fetch_episode_titles(self, media: dict[str, Any]) -> None: ...
     def finish_episode_titles(
         self,
@@ -352,6 +381,8 @@ class AnimeAppProtocol(Protocol):
         above_numbers: Callable[[], Iterable[int]],
         file: dict[str, Any] | None = None,
     ) -> None: ...
+    def _show_episode_context_menu_at_row(self, row: Any) -> bool: ...
+    def _toggle_episode_watched(self, number: int) -> None: ...
     def _show_episode_context_menu(
         self,
         gesture: Gtk.GestureClick,
@@ -472,9 +503,71 @@ class AnimeAppProtocol(Protocol):
     def _batch_file_tracks_progress(self, file: dict[str, Any]) -> bool: ...
     def _batch_episode_row_title(self, number: int, file: dict[str, Any]) -> str: ...
     def batch_episodes_above(self, selected: dict[str, Any]) -> list[int]: ...
+    def _batch_file_action_kwargs(self, file: dict[str, Any]) -> dict[str, Any]: ...
+    def open_batch_episode_options(self, file: dict[str, Any]) -> None: ...
+    def trigger_batch_episode_download(self, file: dict[str, Any]) -> None: ...
     def play_batch_episode(self, file: dict[str, Any]) -> None: ...
     @staticmethod
     def _child_environment() -> dict[str, str]: ...
+    def _episode_download_hash(
+        self,
+        item: dict[str, Any],
+        *,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        stream_url: str | None = None,
+    ) -> str: ...
+    def find_downloaded_episode(
+        self,
+        item: dict[str, Any],
+        *,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        stream_url: str | None = None,
+    ) -> Path | None: ...
+    def cancel_active_download(self, dl_hash: str | None = None) -> None: ...
+    def refresh_download_indicators(self) -> bool: ...
+    def _sync_download_button_widget(
+        self,
+        button: Gtk.Button | None,
+        item: dict[str, Any],
+        *,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        stream_url: str | None = None,
+    ) -> None: ...
+    def trigger_row_download(
+        self,
+        item: dict[str, Any],
+        *,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        episode_number: int | None = None,
+        stream_url: str | None = None,
+        track_progress: bool = True,
+    ) -> None: ...
+    def start_episode_download(
+        self,
+        item: dict[str, Any],
+        *,
+        use_current_anime: bool = True,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        episode_number: int | None = None,
+        stream_url: str | None = None,
+        track_progress: bool = True,
+    ) -> str | None: ...
+    def open_episode_options(
+        self,
+        item: dict[str, Any],
+        *,
+        use_current_anime: bool = True,
+        file_index: int | None = None,
+        file_name: str | None = None,
+        episode_number: int | None = None,
+        stream_url: str | None = None,
+        track_progress: bool = True,
+    ) -> None: ...
     def play_item(
         self,
         item: dict[str, Any],
@@ -484,7 +577,13 @@ class AnimeAppProtocol(Protocol):
         episode_number: int | None = None,
         stream_url: str | None = None,
         track_progress: bool = True,
-    ) -> None: ...
+        subtitle_sid: int | None = None,
+        subtitle_file: str | Path | None = None,
+        use_local: bool = True,
+    ) -> dict[str, Any] | None: ...
+    def _register_playback_session(self, session_id: int, entry: dict[str, Any]) -> None: ...
+    def _update_playback_session(self, session_id: int | None, **fields: Any) -> None: ...
+    def _unregister_playback_session(self, session_id: int | None) -> dict[str, Any] | None: ...
     def scrobble_episode_themes(
         self,
         anime_id: Any,
@@ -519,6 +618,8 @@ class AnimeAppProtocol(Protocol):
         direct_stream: bool = False,
         ipc_socket_path: str | None = None,
         progress_context: dict[str, Any] | None = None,
+        *,
+        overlay_sub_file: str | None = None,
     ) -> None: ...
     def open_page(self) -> None: ...
 
@@ -534,10 +635,25 @@ class AnimeAppProtocol(Protocol):
 
     # LibraryUI methods
     def build_my_list_page(self) -> Gtk.Widget: ...
+    def _on_my_list_view_toggled(self, button: Gtk.ToggleButton, mode: str) -> None: ...
+    def clear_my_list_filters(self) -> None: ...
+    def active_my_list_container(self) -> Gtk.FlowBox | Gtk.ListBox | None: ...
     def show_my_list(self) -> None: ...
     def refresh_my_list(self) -> None: ...
+    def _append_library_grid_card(self, item: dict[str, Any]) -> None: ...
+    def _append_library_list_row(self, item: dict[str, Any]) -> None: ...
+    def _load_library_cover(
+        self,
+        media: dict[str, Any],
+        picture: Gtk.Picture,
+        cover_stack: Gtk.Stack | None = None,
+    ) -> None: ...
     @staticmethod
-    def set_library_cover(picture: Gtk.Picture, future: Future[Path]) -> bool: ...
+    def set_library_cover(
+        picture: Gtk.Picture,
+        future: Future[Path],
+        cover_stack: Gtk.Stack | None = None,
+    ) -> bool: ...
     def toggle_current_anime_in_list(self) -> None: ...
     def update_my_list_button(self, is_saved: bool | None = None) -> None: ...
     def remove_from_my_list(self, media: dict[str, Any]) -> None: ...
@@ -587,3 +703,29 @@ class AnimeAppProtocol(Protocol):
     ) -> bool: ...
     @staticmethod
     def format_mal_anime_status(status: dict[str, Any] | None) -> str: ...
+
+    # PopularMixin methods
+    def build_popular_page(self) -> Gtk.Widget: ...
+    def show_popular(self) -> None: ...
+    def refresh_popular(self, force: bool = True) -> None: ...
+
+    # ShortcutsUI methods
+    def setup_shortcuts(self) -> None: ...
+    def install_main_window_key_controller(self) -> None: ...
+    def install_modal_shortcuts(
+        self,
+        modal_window: Gtk.Window,
+        *,
+        on_close: Callable[[], None] | None = None,
+        on_primary: Callable[[], None] | None = None,
+        on_save: Callable[[], None] | None = None,
+        extra_handler: Callable[[int, Any], bool] | None = None,
+    ) -> None: ...
+    def handle_main_window_key(self, keyval: int, mods: Any = None) -> bool: ...
+    def toggle_sidebar_via_shortcut(self) -> None: ...
+    def focus_global_search(self) -> None: ...
+    def focus_page_search(self) -> None: ...
+    def cycle_active_tab(self, delta: int) -> None: ...
+    def navigate_back(self) -> bool: ...
+    def refresh_current_view(self) -> None: ...
+    def show_shortcuts_window(self) -> None: ...

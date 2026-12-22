@@ -103,24 +103,62 @@ class CommonUI:
 
     @staticmethod
     def _install_smooth_scroll(scrolled: Gtk.ScrolledWindow) -> None:
-        """Animate discrete mouse-wheel steps on a Gtk.ScrolledWindow."""
+        """Animate discrete mouse-wheel steps using a VSync tick callback."""
         vadj = scrolled.get_vadjustment()
-        state = {'target': vadj.get_value(), 'animating': False}
+        state = {
+            'target': vadj.get_value(),
+            'last_dir': 0,
+            'tick_id': 0,
+            'last_time_us': 0,
+            'writing': False,
+        }
 
-        def apply_value(value: float) -> None:
-            state['animating'] = True
+        def stop_tick() -> None:
+            tick_id = state['tick_id']
+            if tick_id:
+                scrolled.remove_tick_callback(tick_id)
+                state['tick_id'] = 0
+            state['last_time_us'] = 0
+            state['last_dir'] = 0
+
+        def on_tick(_widget: Gtk.Widget, frame_clock) -> int:
+            now_us = frame_clock.get_frame_time()
+            last_us = state['last_time_us']
+            state['last_time_us'] = now_us
+            dt = max(0.001, min((now_us - last_us) / 1_000_000.0, 0.05)) if last_us else 1.0 / 60.0
+
+            lower = vadj.get_lower()
+            max_y = max(lower, vadj.get_upper() - vadj.get_page_size())
+            target = max(lower, min(max_y, state['target']))
+            state['target'] = target
+            current = vadj.get_value()
+            delta = target - current
+
+            if abs(delta) < 0.5:
+                state['writing'] = True
+                try:
+                    vadj.set_value(target)
+                finally:
+                    state['writing'] = False
+                state['tick_id'] = 0
+                state['last_time_us'] = 0
+                state['last_dir'] = 0
+                return GLib.SOURCE_REMOVE
+
+            # Frame-rate-independent exponential ease-out.
+            alpha = 1.0 - (0.0005 ** dt)
+            next_val = current + delta * alpha
+            state['writing'] = True
             try:
-                vadj.set_value(value)
+                vadj.set_value(next_val)
             finally:
-                state['animating'] = False
+                state['writing'] = False
+            return GLib.SOURCE_CONTINUE
 
-        target = Adw.CallbackAnimationTarget.new(apply_value)
-        animation = Adw.TimedAnimation.new(scrolled, 0.0, 0.0, 180, target)
-        animation.set_easing(Adw.Easing.EASE_OUT_CUBIC)
-
-        def on_value_changed(_adj: Gtk.Adjustment) -> None:
-            if not state['animating'] and animation.get_state() == Adw.AnimationState.PLAYING:
-                animation.pause()
+        def on_value_changed(adj: Gtk.Adjustment) -> None:
+            if not state['writing']:
+                stop_tick()
+                state['target'] = adj.get_value()
 
         vadj.connect('value-changed', on_value_changed)
 
@@ -140,21 +178,24 @@ class CommonUI:
             if max_y <= lower:
                 return False
 
-            base = (
-                state['target'] if animation.get_state() == Adw.AnimationState.PLAYING else current
-            )
+            direction = 1 if dy > 0 else -1
+            is_active = state['tick_id'] != 0
+            reversing = is_active and state['last_dir'] != 0 and direction != state['last_dir']
+            base = state['target'] if (is_active and not reversing) else current
             base = max(lower, min(max_y, base))
             step = max(vadj.get_step_increment(), min(vadj.get_page_size() * 0.16, 140.0), 100.0)
             next_y = max(lower, min(max_y, base + dy * step))
-            if next_y == current and base == current:
-                return False
+
+            if abs(next_y - current) < 0.5:
+                stop_tick()
+                state['target'] = current
+                return True
 
             state['target'] = next_y
-            animation.pause()
-            animation.set_value_from(current)
-            animation.set_value_to(next_y)
-            animation.reset()
-            animation.play()
+            state['last_dir'] = direction
+            if not state['tick_id']:
+                state['last_time_us'] = 0
+                state['tick_id'] = scrolled.add_tick_callback(on_tick)
             return True
 
         controller.connect('scroll', on_scroll)

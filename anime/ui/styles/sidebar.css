@@ -1,13 +1,89 @@
 /* Navigation sidebar styles (main_window.blp). */
 
 .main-sidebar {
+  padding: 12px 10px;
+  border-radius: 12px;
+  background-color: alpha(currentColor, 0.04);
+  border: 1px solid alpha(currentColor, 0.09);
 }
 
 .sidebar-section-title {
+  color: alpha(currentColor, 0.55);
+  font-size: 0.74em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
 }
 
 .sidebar-nav-button {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background-color: transparent;
+  color: alpha(currentColor, 0.88);
+  font-weight: 500;
+  transition: background-color 140ms ease, color 140ms ease;
 }
 
-.sidebar-category-dropdown {
+.sidebar-nav-button:hover {
+  background-color: alpha(currentColor, 0.08);
+  color: currentColor;
+}
+
+.sidebar-nav-button:active {
+  background-color: alpha(currentColor, 0.12);
+}
+
+.sidebar-nav-button:focus {
+  outline: none;
+}
+
+.sidebar-nav-button:focus-visible {
+  outline: 2px solid alpha(currentColor, 0.28);
+  outline-offset: -2px;
+}
+
+.sidebar-nav-button.active {
+  background-color: alpha(@accent_bg_color, 0.16);
+  color: @accent_color;
+  font-weight: 600;
+}
+
+.sidebar-nav-button.active:hover {
+  background-color: alpha(@accent_bg_color, 0.22);
+}
+
+.sidebar-divider {
+  margin: 10px 6px;
+  background-color: alpha(currentColor, 0.09);
+  min-height: 1px;
+}
+
+.sidebar-category-dropdown > button {
+  min-height: 36px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background-color: alpha(currentColor, 0.04);
+  border: 1px solid alpha(currentColor, 0.09);
+  box-shadow: none;
+  transition: background-color 140ms ease, border-color 140ms ease;
+}
+
+.sidebar-category-dropdown > button:hover {
+  background-color: alpha(currentColor, 0.08);
+  border-color: alpha(currentColor, 0.14);
+}
+
+.sidebar-category-dropdown > button:active,
+.sidebar-category-dropdown > button:checked {
+  background-color: alpha(currentColor, 0.12);
+  border-color: alpha(currentColor, 0.16);
+}
+
+.sidebar-category-dropdown > button:focus {
+  outline: none;
+}
+
+.sidebar-category-dropdown > button:focus-visible {
+  outline: 2px solid alpha(currentColor, 0.28);
+  outline-offset: -2px;
 }

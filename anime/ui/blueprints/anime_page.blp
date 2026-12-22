@@ -16,7 +16,7 @@ Gtk.Box anime_page {
 
     Gtk.Button back_to_catalog_button {
       icon-name: "go-previous-symbolic";
-      tooltip-text: _("Voltar ao catálogo");
+      tooltip-text: _("Voltar (Esc)");
 
       styles [
         "flat",
@@ -242,6 +242,7 @@ Gtk.Box anime_page {
 
               Gtk.SearchEntry episode_search {
                 placeholder-text: _("Filtrar episódios…");
+                tooltip-text: _("Filtrar episódios (Ctrl+F)");
                 search-delay: 120;
                 margin-bottom: 4;
 
@@ -524,6 +525,7 @@ Gtk.Box anime_page {
 
                 child: Gtk.ListBox batch_list {
                   selection-mode: single;
+                  activate-on-single-click: false;
 
                   styles [
                     "boxed-list",
@@ -749,7 +751,7 @@ Gtk.Box anime_page {
 
                 Gtk.Button back_to_batches_button {
                   icon-name: "go-previous-symbolic";
-                  tooltip-text: _("Voltar aos batches");
+                  tooltip-text: _("Voltar aos batches (Esc)");
 
                   styles [
                     "flat",
@@ -782,6 +784,7 @@ Gtk.Box anime_page {
 
               Gtk.SearchEntry batch_episode_search {
                 placeholder-text: _("Filtrar arquivos do batch…");
+                tooltip-text: _("Filtrar arquivos do batch (Ctrl+F)");
                 search-delay: 120;
                 margin-bottom: 4;
               }

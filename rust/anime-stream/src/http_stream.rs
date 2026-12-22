@@ -1,11 +1,11 @@
 use std::io::SeekFrom;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use anyhow::{Context, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::task::JoinHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 
 const MAX_HEADER_BYTES: usize = 16 * 1024;
 
@@ -91,6 +91,7 @@ pub fn parse_byte_range(header_value: &str, file_len: u64) -> RangeResult {
 pub struct StreamServer {
     addr: SocketAddr,
     task: JoinHandle<()>,
+    background_tasks: Mutex<Vec<AbortHandle>>,
 }
 
 impl StreamServer {
@@ -119,7 +120,11 @@ impl StreamServer {
             }
         });
 
-        Ok(Self { addr, task })
+        Ok(Self {
+            addr,
+            task,
+            background_tasks: Mutex::new(Vec::new()),
+        })
     }
 
     #[must_use]
@@ -127,8 +132,21 @@ impl StreamServer {
         format!("http://{}/stream", self.addr)
     }
 
+    pub fn attach_task(&self, handle: AbortHandle) {
+        if let Ok(mut guard) = self.background_tasks.lock() {
+            guard.push(handle);
+        } else {
+            handle.abort();
+        }
+    }
+
     pub fn shutdown(self) {
         self.task.abort();
+        if let Ok(mut guard) = self.background_tasks.lock() {
+            for handle in guard.drain(..) {
+                handle.abort();
+            }
+        }
     }
 }
 

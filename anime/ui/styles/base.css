@@ -1,5 +1,53 @@
 /* Global tokens and shared utility classes loaded before screen stylesheets. */
 
+/* Libadwaita Sólido semantic palette */
+@define-color semantic_success #2ec27e;
+@define-color semantic_success_fg #57e389;
+@define-color semantic_warning #e5a50a;
+@define-color semantic_warning_fg #f8e45c;
+@define-color semantic_danger #e01b24;
+@define-color semantic_danger_fg #f66151;
+@define-color semantic_info #3584e4;
+@define-color semantic_info_fg #62a0ea;
+
 .muted {
   color: alpha(currentColor, 0.65);
+}
+
+.shortcut-keycap {
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid alpha(@window_fg_color, 0.22);
+  background-color: alpha(@window_fg_color, 0.08);
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+/* Shared surface, badge, and media utilities */
+.surface-card {
+  border-radius: 12px;
+  background-color: alpha(currentColor, 0.04);
+  border: 1px solid alpha(currentColor, 0.09);
+}
+
+.count-pill {
+  border-radius: 999px;
+  padding: 3px 10px;
+  background-color: alpha(currentColor, 0.08);
+  color: alpha(currentColor, 0.78);
+  font-size: 0.78em;
+  font-weight: 600;
+}
+
+.status-pill {
+  border-radius: 999px;
+  padding: 2px 8px;
+  font-size: 0.74em;
+  font-weight: 700;
+}
+
+.poster-frame {
+  border-radius: 8px;
+  background-color: alpha(currentColor, 0.06);
+  border: 1px solid alpha(currentColor, 0.08);
 }

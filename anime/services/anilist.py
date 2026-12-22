@@ -47,6 +47,14 @@ query ($page: Int, $perPage: Int, $search: String) {{
 }}
 '''
 
+_ID_QUERY = f'''
+query ($id: Int) {{
+  Media(id: $id, type: ANIME) {{
+    {_MEDIA_FIELDS}
+  }}
+}}
+'''
+
 _ID_MAL_QUERY = '''
 query ($id: Int) {
   Media(id: $id, type: ANIME) { id idMal }
@@ -54,7 +62,7 @@ query ($id: Int) {
 '''
 
 
-def _query(query, variables):
+def _post_graphql(query, variables, *, max_bytes=2_000_000):
     payload = json.dumps({'query': query, 'variables': variables}).encode('utf-8')
     request = Request(
         API_URL,
@@ -67,7 +75,7 @@ def _query(query, variables):
     )
     try:
         with urlopen(request, timeout=20) as response:
-            result = json.loads(response.read(2_000_000).decode('utf-8'))
+            result = json.loads(response.read(max_bytes).decode('utf-8'))
     except HTTPError as error:
         if error.code == 429:
             raise RuntimeError(
@@ -77,6 +85,11 @@ def _query(query, variables):
     if result.get('errors'):
         messages = '; '.join(error.get('message', 'Erro GraphQL') for error in result['errors'])
         raise RuntimeError(messages)
+    return result
+
+
+def _query(query, variables):
+    result = _post_graphql(query, variables)
     page = result.get('data', {}).get('Page') or {}
     return page.get('media', []), page.get('pageInfo', {})
 
@@ -92,32 +105,16 @@ def search(title, page=1):
     return _query(_SEARCH_QUERY, {'page': page, 'perPage': PER_PAGE, 'search': title})
 
 
+def media_by_id(media_id):
+    """Fetch full AniList media metadata for a specific numeric ID."""
+    result = _post_graphql(_ID_QUERY, {'id': int(media_id)})
+    media = result.get('data', {}).get('Media')
+    return media if isinstance(media, dict) else None
+
+
 def mal_id(media_id):
     """Resolve the MyAnimeList ID for older saved entries missing idMal."""
-    payload = json.dumps({'query': _ID_MAL_QUERY, 'variables': {'id': int(media_id)}}).encode(
-        'utf-8'
-    )
-    request = Request(
-        API_URL,
-        data=payload,
-        headers={
-            'Content-Type': 'application/json',
-            'Accept': 'application/json',
-            'User-Agent': 'AnimeNyaa/1.0',
-        },
-    )
-    try:
-        with urlopen(request, timeout=20) as response:
-            result = json.loads(response.read(1_000_000).decode('utf-8'))
-    except HTTPError as error:
-        if error.code == 429:
-            raise RuntimeError(
-                'AniList limitou temporariamente as consultas. Aguarde um pouco e tente novamente.'
-            ) from error
-        raise RuntimeError(f'AniList respondeu com HTTP {error.code}.') from error
-    if result.get('errors'):
-        messages = '; '.join(error.get('message', 'Erro GraphQL') for error in result['errors'])
-        raise RuntimeError(messages)
+    result = _post_graphql(_ID_MAL_QUERY, {'id': int(media_id)}, max_bytes=1_000_000)
     media = result.get('data', {}).get('Media') or {}
     return media.get('idMal')
 

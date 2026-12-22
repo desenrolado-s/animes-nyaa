@@ -6,43 +6,200 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
 -->
 <interface>
   <requires lib="gtk" version="4.0"/>
-  <object class="AdwActionRow" id="row">
-    <property name="use-markup">false</property>
+  <object class="GtkListBoxRow" id="row">
+    <property name="activatable">true</property>
     <style>
       <class name="library-row"/>
     </style>
-    <child type="prefix">
-      <object class="GtkOverlay" id="poster_overlay">
-        <property name="width-request">64</property>
-        <property name="height-request">90</property>
-        <style>
-          <class name="library-poster"/>
-        </style>
-        <property name="child">
-          <object class="GtkImage">
-            <property name="icon-name">image-x-generic-symbolic</property>
+    <property name="child">
+      <object class="GtkBox">
+        <property name="orientation">0</property>
+        <property name="spacing">14</property>
+        <property name="margin-top">10</property>
+        <property name="margin-bottom">10</property>
+        <property name="margin-start">12</property>
+        <property name="margin-end">12</property>
+        <child>
+          <object class="GtkOverlay" id="poster_overlay">
+            <property name="width-request">72</property>
+            <property name="height-request">102</property>
+            <property name="valign">3</property>
+            <property name="overflow">1</property>
+            <style>
+              <class name="card"/>
+              <class name="library-poster"/>
+            </style>
+            <property name="child">
+              <object class="GtkImage">
+                <property name="icon-name">image-x-generic-symbolic</property>
+                <style>
+                  <class name="dimmed"/>
+                </style>
+              </object>
+            </property>
+            <child type="overlay">
+              <object class="GtkPicture" id="cover_picture">
+                <property name="width-request">72</property>
+                <property name="height-request">102</property>
+                <property name="content-fit">2</property>
+                <property name="can-shrink">true</property>
+                <property name="visible">false</property>
+              </object>
+            </child>
+            <child type="overlay">
+              <object class="GtkProgressBar" id="poster_progress">
+                <property name="valign">2</property>
+                <property name="halign">0</property>
+                <property name="visible">false</property>
+                <property name="can-target">false</property>
+                <style>
+                  <class name="library-cover-progress-bar"/>
+                </style>
+              </object>
+            </child>
           </object>
-        </property>
-        <child type="overlay">
-          <object class="GtkPicture" id="cover_picture">
-            <property name="width-request">64</property>
-            <property name="height-request">90</property>
-            <property name="content-fit">2</property>
-            <property name="can-shrink">true</property>
-            <property name="visible">false</property>
+        </child>
+        <child>
+          <object class="GtkBox">
+            <property name="orientation">1</property>
+            <property name="spacing">5</property>
+            <property name="hexpand">true</property>
+            <property name="valign">3</property>
+            <child>
+              <object class="GtkBox">
+                <property name="orientation">0</property>
+                <property name="spacing">8</property>
+                <property name="valign">3</property>
+                <child>
+                  <object class="GtkLabel" id="title_label">
+                    <property name="label"></property>
+                    <property name="xalign">0</property>
+                    <property name="wrap">true</property>
+                    <property name="wrap-mode">2</property>
+                    <property name="lines">2</property>
+                    <property name="ellipsize">3</property>
+                    <style>
+                      <class name="heading"/>
+                      <class name="library-row-title"/>
+                    </style>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkLabel" id="status_badge">
+                    <property name="label"></property>
+                    <property name="valign">3</property>
+                    <property name="visible">false</property>
+                    <style>
+                      <class name="caption"/>
+                      <class name="library-status-pill"/>
+                    </style>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel" id="meta_label">
+                <property name="label"></property>
+                <property name="xalign">0</property>
+                <property name="single-line-mode">true</property>
+                <property name="ellipsize">3</property>
+                <style>
+                  <class name="caption"/>
+                  <class name="dimmed"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel" id="genres_label">
+                <property name="label"></property>
+                <property name="xalign">0</property>
+                <property name="single-line-mode">true</property>
+                <property name="ellipsize">3</property>
+                <property name="visible">false</property>
+                <style>
+                  <class name="caption"/>
+                  <class name="muted"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkBox" id="progress_row">
+                <property name="orientation">0</property>
+                <property name="spacing">10</property>
+                <property name="valign">3</property>
+                <property name="visible">false</property>
+                <property name="margin-top">2</property>
+                <child>
+                  <object class="GtkProgressBar" id="row_progress">
+                    <property name="width-request">170</property>
+                    <property name="valign">3</property>
+                    <style>
+                      <class name="library-row-progress-bar"/>
+                    </style>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkLabel" id="progress_label">
+                    <property name="label"></property>
+                    <property name="xalign">0</property>
+                    <property name="single-line-mode">true</property>
+                    <style>
+                      <class name="caption"/>
+                      <class name="numeric"/>
+                      <class name="dimmed"/>
+                    </style>
+                  </object>
+                </child>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
+          <object class="GtkBox">
+            <property name="orientation">0</property>
+            <property name="spacing">6</property>
+            <property name="valign">3</property>
+            <child>
+              <object class="GtkButton" id="open_button">
+                <property name="valign">3</property>
+                <style>
+                  <class name="pill"/>
+                  <class name="library-open-button"/>
+                </style>
+                <property name="child">
+                  <object class="GtkBox">
+                    <property name="orientation">0</property>
+                    <property name="spacing">6</property>
+                    <child>
+                      <object class="GtkImage">
+                        <property name="icon-name">media-playback-start-symbolic</property>
+                        <property name="pixel-size">14</property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkLabel">
+                        <property name="label" translatable="yes">Abrir</property>
+                      </object>
+                    </child>
+                  </object>
+                </property>
+              </object>
+            </child>
+            <child>
+              <object class="GtkButton" id="remove_button">
+                <property name="icon-name">user-trash-symbolic</property>
+                <property name="tooltip-text" translatable="yes">Remover da Minha lista</property>
+                <property name="valign">3</property>
+                <style>
+                  <class name="flat"/>
+                  <class name="circular"/>
+                  <class name="library-remove-button"/>
+                </style>
+              </object>
+            </child>
           </object>
         </child>
       </object>
-    </child>
-    <child type="suffix">
-      <object class="GtkButton" id="open_button">
-        <property name="label" translatable="yes">Abrir</property>
-      </object>
-    </child>
-    <child type="suffix">
-      <object class="GtkButton" id="remove_button">
-        <property name="label" translatable="yes">Remover</property>
-      </object>
-    </child>
+    </property>
   </object>
 </interface>
