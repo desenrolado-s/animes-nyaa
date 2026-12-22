@@ -140,3 +140,41 @@
   color: @accent_color;
   font-weight: 700;
 }
+
+.popular-mal-status {
+  padding: 1px 7px;
+  border-radius: 9999px;
+  font-size: 0.72em;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.popular-mal-status.mal-status-watching {
+  background-color: rgba(53, 132, 228, 0.2);
+  color: #62a0ea;
+  border: 1px solid rgba(53, 132, 228, 0.42);
+}
+
+.popular-mal-status.mal-status-completed {
+  background-color: rgba(46, 194, 126, 0.18);
+  color: #57e389;
+  border: 1px solid rgba(46, 194, 126, 0.4);
+}
+
+.popular-mal-status.mal-status-on-hold {
+  background-color: rgba(246, 211, 45, 0.18);
+  color: #f8e45c;
+  border: 1px solid rgba(246, 211, 45, 0.4);
+}
+
+.popular-mal-status.mal-status-dropped {
+  background-color: rgba(224, 27, 36, 0.18);
+  color: #f66151;
+  border: 1px solid rgba(224, 27, 36, 0.42);
+}
+
+.popular-mal-status.mal-status-plan {
+  background-color: alpha(currentColor, 0.1);
+  color: alpha(currentColor, 0.72);
+  border: 1px solid alpha(currentColor, 0.18);
+}

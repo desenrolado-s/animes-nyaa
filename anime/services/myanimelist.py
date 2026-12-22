@@ -124,3 +124,23 @@ def set_progress(mal_id, count):
 def update_list_status(mal_id, changes):
     return _request(f'{API_URL}/anime/{int(mal_id)}/my_list_status', changes,
                     method='PATCH', token=access_token())
+
+
+def get_user_anime_statuses(max_pages=10):
+    """Return a ``mal_id -> list_status`` mapping for the connected MAL account."""
+    token = access_token()
+    url = f'{API_URL}/users/@me/animelist?fields=list_status&limit=1000&nsfw=true'
+    statuses = {}
+    for _ in range(max(1, int(max_pages))):
+        payload = _request(url, token=token)
+        for entry in payload.get('data') or []:
+            node = entry.get('node') or {}
+            list_status = entry.get('list_status') or {}
+            mal_id = node.get('id')
+            if isinstance(mal_id, int) and mal_id > 0 and list_status.get('status'):
+                statuses[mal_id] = list_status
+        next_url = (payload.get('paging') or {}).get('next')
+        if not next_url:
+            break
+        url = next_url
+    return statuses

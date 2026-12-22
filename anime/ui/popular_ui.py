@@ -11,7 +11,8 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from ..services import popular  # noqa: E402
+from ..services import myanimelist, popular  # noqa: E402
+from ..storage import settings  # noqa: E402
 from .common import IMAGE_POOL  # noqa: E402
 from .i18n import tr  # noqa: E402
 from .loader import bind_widgets, load_ui  # noqa: E402
@@ -27,6 +28,45 @@ _POPULAR_SYMBOLIC_ICONS = (
     'network-error-symbolic',
     'image-x-generic-symbolic',
 )
+
+_MAL_STATUS_META = {
+    'watching': ('Assistindo', 'mal-status-watching'),
+    'completed': ('Concluído', 'mal-status-completed'),
+    'on_hold': ('Em espera', 'mal-status-on-hold'),
+    'dropped': ('Abandonado', 'mal-status-dropped'),
+    'plan_to_watch': ('Planejo assistir', 'mal-status-plan'),
+}
+
+
+def _apply_mal_status_badge(label: Gtk.Label, status_info: dict[str, Any] | None) -> None:
+    """Update a row's MAL status pill label from a user list status dict."""
+    for _, css_class in _MAL_STATUS_META.values():
+        label.remove_css_class(css_class)
+
+    raw_status = str((status_info or {}).get('status') or '').strip().lower()
+    meta = _MAL_STATUS_META.get(raw_status)
+    if not meta:
+        label.set_visible(False)
+        return
+
+    text_pt, css_class = meta
+    label.set_text(tr(text_pt))
+    label.add_css_class(css_class)
+
+    tooltip_parts = [tr(text_pt)]
+    user_score = (status_info or {}).get('score')
+    if isinstance(user_score, int) and user_score > 0:
+        tooltip_parts.append(f'{user_score}/10')
+    watched = (status_info or {}).get('num_episodes_watched')
+    if (
+        isinstance(watched, int)
+        and watched > 0
+        and raw_status in ('watching', 'on_hold', 'dropped')
+    ):
+        tooltip_parts.append(f'{watched} eps.')
+    label.set_tooltip_text(' · '.join(tooltip_parts))
+    label.set_visible(True)
+
 
 _FORMAT_LABELS = {
     'TV': 'TV',
@@ -169,11 +209,55 @@ class PopularMixin:
             self.refresh_popular(force=False)
 
     def refresh_popular(self: AnimeAppProtocol, force: bool = True) -> None:
-        """Fetch both MAL rankings in parallel background threads."""
+        """Fetch both MAL rankings and connected account list statuses in parallel."""
         self._popular_request_id = getattr(self, '_popular_request_id', 0) + 1
         self._popular_loaded_once = True
+        self._load_popular_mal_statuses()
         self._load_popular_column(popular.RANKING_TOP, force=force)
         self._load_popular_column(popular.RANKING_POPULAR, force=force)
+
+    def _load_popular_mal_statuses(self: AnimeAppProtocol) -> None:
+        """Fetch the connected MyAnimeList user's anime statuses silently in background."""
+        creds = settings.mal_credentials()
+        if not creds.get('refresh_token'):
+            self._popular_mal_statuses = {}
+            self._apply_all_popular_mal_statuses()
+            return
+
+        request_id = getattr(self, '_popular_request_id', 0)
+
+        def worker() -> None:
+            try:
+                statuses = myanimelist.get_user_anime_statuses()
+            except Exception:
+                return
+            GLib.idle_add(self._on_popular_mal_statuses_loaded, request_id, statuses)
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _on_popular_mal_statuses_loaded(
+        self: AnimeAppProtocol, request_id: int, statuses: dict[int, dict[str, Any]]
+    ) -> bool:
+        if request_id != getattr(self, '_popular_request_id', 0):
+            return False
+        self._popular_mal_statuses = statuses or {}
+        self._apply_all_popular_mal_statuses()
+        return False
+
+    def _apply_all_popular_mal_statuses(self: AnimeAppProtocol) -> None:
+        statuses = getattr(self, '_popular_mal_statuses', {})
+        registry = getattr(self, '_popular_status_labels', {})
+        for mal_id, labels in list(registry.items()):
+            alive: list[Gtk.Label] = []
+            info = statuses.get(mal_id)
+            for label in labels:
+                if label.get_parent() is not None:
+                    _apply_mal_status_badge(label, info)
+                    alive.append(label)
+            if alive:
+                registry[mal_id] = alive
+            else:
+                registry.pop(mal_id, None)
 
     def _popular_column_widgets(
         self: AnimeAppProtocol, ranking: str
@@ -421,6 +505,25 @@ class PopularMixin:
             meta_label.add_css_class('caption')
             meta_label.add_css_class('dimmed')
             text_box.append(meta_label)
+
+        # Connected MyAnimeList user status pill (hidden if not connected or not in list).
+        status_label = Gtk.Label()
+        status_label.set_xalign(0.0)
+        status_label.set_halign(Gtk.Align.START)
+        status_label.add_css_class('popular-mal-status')
+        status_label.set_visible(False)
+        mal_id_key = media.get('mal_id') or media.get('idMal')
+        if isinstance(mal_id_key, int) and mal_id_key > 0:
+            registry = getattr(self, '_popular_status_labels', None)
+            if registry is None:
+                registry = {}
+                self._popular_status_labels = registry
+            registry.setdefault(mal_id_key, []).append(status_label)
+            _apply_mal_status_badge(
+                status_label,
+                getattr(self, '_popular_mal_statuses', {}).get(mal_id_key),
+            )
+        text_box.append(status_label)
 
         container.append(text_box)
 
