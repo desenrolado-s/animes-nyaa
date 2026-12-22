@@ -192,6 +192,18 @@ class PopularMixin:
 
         self._install_smooth_scroll(self.popular_rated_scrolled)
         self._install_smooth_scroll(self.popular_popular_scrolled)
+        rated_vadj = self.popular_rated_scrolled.get_vadjustment()
+        if rated_vadj is not None:
+            rated_vadj.connect(
+                'value-changed',
+                lambda adj: self._on_popular_scroll_changed(popular.RANKING_TOP, adj),
+            )
+        pop_vadj = self.popular_popular_scrolled.get_vadjustment()
+        if pop_vadj is not None:
+            pop_vadj.connect(
+                'value-changed',
+                lambda adj: self._on_popular_scroll_changed(popular.RANKING_POPULAR, adj),
+            )
         self.set_pointer_cursor(
             self.popular_refresh_button,
             self.popular_rated_retry_button,
@@ -346,6 +358,28 @@ class PopularMixin:
 
         threading.Thread(target=worker, daemon=True).start()
 
+    def _on_popular_scroll_changed(
+        self: AnimeAppProtocol, ranking: str, adj: Gtk.Adjustment
+    ) -> None:
+        items = self._popular_items.get(ranking, [])
+        rendered = self._popular_rendered_counts.get(ranking, 0)
+        if rendered >= len(items):
+            return
+        if adj.get_value() + adj.get_page_size() >= adj.get_upper() - 240.0:
+            self._append_popular_batch(ranking)
+
+    def _append_popular_batch(self: AnimeAppProtocol, ranking: str, batch_size: int = 20) -> None:
+        listbox, _stack, _count_label, _progress = self._popular_column_widgets(ranking)
+        items = self._popular_items.get(ranking, [])
+        start = self._popular_rendered_counts.get(ranking, 0)
+        end = min(start + batch_size, len(items))
+        if start >= end:
+            return
+        for idx in range(start, end):
+            row = self._build_popular_row(items[idx], idx + 1, ranking)
+            listbox.append(row)
+        self._popular_rendered_counts[ranking] = end
+
     def _apply_popular_page(
         self: AnimeAppProtocol,
         ranking: str,
@@ -357,14 +391,10 @@ class PopularMixin:
         if request_id != getattr(self, '_popular_request_id', -1):
             return False
 
-        listbox, stack, count_label, progress = self._popular_column_widgets(ranking)
+        _listbox, stack, count_label, progress = self._popular_column_widgets(ranking)
         self._popular_items[ranking] = items
-        already_rendered = self._popular_rendered_counts.get(ranking, 0)
-
-        for idx in range(already_rendered, len(items)):
-            row = self._build_popular_row(items[idx], idx + 1, ranking)
-            listbox.append(row)
-        self._popular_rendered_counts[ranking] = len(items)
+        if self._popular_rendered_counts.get(ranking, 0) < 20:
+            self._append_popular_batch(ranking, batch_size=20)
 
         if items:
             stack.set_visible_child_name('list')
@@ -405,7 +435,7 @@ class PopularMixin:
             self._sync_popular_header_status()
             return False
 
-        if items and self._popular_rendered_counts.get(ranking, 0) < len(items):
+        if items and not self._popular_rendered_counts.get(ranking, 0):
             self._apply_popular_page(ranking, request_id, items, 1, False)
 
         if not items:
