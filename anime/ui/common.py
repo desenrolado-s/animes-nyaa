@@ -105,7 +105,7 @@ class CommonUI:
     def _install_smooth_scroll(scrolled: Gtk.ScrolledWindow) -> None:
         """Animate discrete mouse-wheel steps on a Gtk.ScrolledWindow."""
         vadj = scrolled.get_vadjustment()
-        state = {'target': vadj.get_value(), 'animating': False}
+        state = {'target': vadj.get_value(), 'animating': False, 'last_dir': 0}
 
         def apply_value(value: float) -> None:
             state['animating'] = True
@@ -118,9 +118,12 @@ class CommonUI:
         animation = Adw.TimedAnimation.new(scrolled, 0.0, 0.0, 180, target)
         animation.set_easing(Adw.Easing.EASE_OUT_CUBIC)
 
-        def on_value_changed(_adj: Gtk.Adjustment) -> None:
-            if not state['animating'] and animation.get_state() == Adw.AnimationState.PLAYING:
-                animation.pause()
+        def on_value_changed(adj: Gtk.Adjustment) -> None:
+            if not state['animating']:
+                if animation.get_state() == Adw.AnimationState.PLAYING:
+                    animation.pause()
+                state['target'] = adj.get_value()
+                state['last_dir'] = 0
 
         vadj.connect('value-changed', on_value_changed)
 
@@ -140,21 +143,35 @@ class CommonUI:
             if max_y <= lower:
                 return False
 
-            base = (
-                state['target'] if animation.get_state() == Adw.AnimationState.PLAYING else current
-            )
+            direction = 1 if dy > 0 else -1
+            is_playing = animation.get_state() == Adw.AnimationState.PLAYING
+            reversing = is_playing and state['last_dir'] != 0 and direction != state['last_dir']
+            # Start from current position on direction reversal so scrolling up reacts immediately.
+            base = state['target'] if (is_playing and not reversing) else current
             base = max(lower, min(max_y, base))
             step = max(vadj.get_step_increment(), min(vadj.get_page_size() * 0.16, 140.0), 100.0)
             next_y = max(lower, min(max_y, base + dy * step))
-            if next_y == current and base == current:
+            if next_y == current:
+                state['animating'] = True
+                try:
+                    animation.pause()
+                finally:
+                    state['animating'] = False
+                state['target'] = current
+                state['last_dir'] = 0
                 return False
 
             state['target'] = next_y
-            animation.pause()
-            animation.set_value_from(current)
-            animation.set_value_to(next_y)
-            animation.reset()
-            animation.play()
+            state['last_dir'] = direction
+            state['animating'] = True
+            try:
+                animation.pause()
+                animation.set_value_from(current)
+                animation.set_value_to(next_y)
+                animation.reset()
+                animation.play()
+            finally:
+                state['animating'] = False
             return True
 
         controller.connect('scroll', on_scroll)
