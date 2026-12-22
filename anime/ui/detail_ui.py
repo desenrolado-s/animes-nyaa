@@ -251,7 +251,11 @@ class DetailUI:
 
     def open_anime(self: AnimeAppProtocol, media, *, origin: str | None = None):
         current_page = self.stack.get_visible_child_name() if hasattr(self, 'stack') else None
-        if current_page == 'catalog' and getattr(self, 'catalog_scrolled', None) is not None:
+        if (
+            current_page == 'catalog'
+            and getattr(self, 'catalog_scrolled', None) is not None
+            and not getattr(self, '_restoring_catalog_scroll', False)
+        ):
             vadj = self.catalog_scrolled.get_vadjustment()
             if vadj is not None:
                 self._catalog_saved_scroll = vadj.get_value()
@@ -271,7 +275,17 @@ class DetailUI:
             anilist_id=media.get('id'),
         )
         self.update_my_list_button()
-        self.query.set_text(self.current_anime['display_title'])
+        # Gtk.SearchEntry synchronously emits 'search-changed' with '' when replacing
+        # non-empty text, and also schedules a delayed emission for the new text.
+        # Guard both so opening an anime never resets the catalog scroll position.
+        display_title = self.current_anime['display_title']
+        self._updating_query = True
+        try:
+            self.query.set_text(display_title)
+        finally:
+            self._updating_query = False
+        self._suppress_query_search_text = display_title
+        self._suppress_query_search_until = GLib.get_monotonic_time() + 1_500_000
         self.overview_title.set_text(self.current_anime['display_title'])
 
         count = anilist.episode_count(media)

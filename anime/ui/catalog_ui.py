@@ -37,15 +37,29 @@ class CatalogUI:
         catalog_scrolled: Gtk.ScrolledWindow
 
     def catalog_search_changed(self: AnimeAppProtocol, *_args):
+        if getattr(self, '_updating_query', False):
+            return
+        suppress_text = getattr(self, '_suppress_query_search_text', None)
+        suppress_until = getattr(self, '_suppress_query_search_until', 0)
+        if suppress_text is not None:
+            is_within_window = GLib.get_monotonic_time() <= suppress_until
+            if is_within_window and self.query.get_text() == suppress_text:
+                self._suppress_query_search_text = None
+                self._suppress_query_search_until = 0
+                return
+            if not is_within_window:
+                self._suppress_query_search_text = None
+                self._suppress_query_search_until = 0
         if self.stack.get_visible_child_name() == 'catalog':
             self.search_catalog()
 
     def show_catalog(self: AnimeAppProtocol):
         saved_scroll = float(getattr(self, '_catalog_saved_scroll', 0.0) or 0.0)
-        pending_restore = getattr(self, '_catalog_restore_sources', [])
-        for src_id in pending_restore:
+        pending_restore = getattr(self, '_catalog_restore_sources', None) or set()
+        for src_id in list(pending_restore):
             GLib.source_remove(src_id)
-        self._catalog_restore_sources = []
+        pending_restore.clear()
+        self._catalog_restore_sources = pending_restore
 
         if saved_scroll > 0.0 and getattr(self, 'catalog_scrolled', None) is not None:
             # Lock tracking BEFORE switching stack pages so GTK's transient 0.0 reset
@@ -53,7 +67,11 @@ class CatalogUI:
             self._restoring_catalog_scroll = True
             self.stack.set_visible_child_name('catalog')
 
-            def _apply_scroll(target: float = saved_scroll, *, unlock: bool = False) -> bool:
+            def _apply_scroll(
+                target: float, source_ref: list[int], *, unlock: bool = False
+            ) -> bool:
+                if source_ref:
+                    pending_restore.discard(source_ref[0])
                 scrolled = getattr(self, 'catalog_scrolled', None)
                 if scrolled is not None and self.stack.get_visible_child_name() == 'catalog':
                     last_card = getattr(self, '_last_catalog_card', None)
@@ -66,14 +84,25 @@ class CatalogUI:
                             vadj.set_value(min(target, max_val))
                 if unlock:
                     self._restoring_catalog_scroll = False
-                    self._catalog_restore_sources = []
+                    pending_restore.clear()
                 return False
 
-            self._catalog_restore_sources = [
-                GLib.idle_add(lambda: _apply_scroll(saved_scroll, unlock=False)),
-                GLib.timeout_add(60, lambda: _apply_scroll(saved_scroll, unlock=False)),
-                GLib.timeout_add(180, lambda: _apply_scroll(saved_scroll, unlock=True)),
-            ]
+            for delay_ms, unlock in ((None, False), (60, False), (180, True)):
+                source_ref: list[int] = []
+
+                def callback(
+                    ref: list[int] = source_ref,
+                    target: float = saved_scroll,
+                    is_unlock: bool = unlock,
+                ) -> bool:
+                    return _apply_scroll(target, ref, unlock=is_unlock)
+
+                if delay_ms is None:
+                    src_id = GLib.idle_add(callback)
+                else:
+                    src_id = GLib.timeout_add(delay_ms, callback)
+                source_ref.append(src_id)
+                pending_restore.add(src_id)
         else:
             self._restoring_catalog_scroll = False
             self.stack.set_visible_child_name('catalog')
