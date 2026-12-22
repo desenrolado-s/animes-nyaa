@@ -561,6 +561,15 @@ class DetailUI:
             )
             row.connect('activated', lambda *_args, episode=number: self.search_episode(episode))
             self.add_episode_context_menu(row, number, lambda episode=number: range(1, episode))
+            preview_ctrl = getattr(self, 'episode_preview', None)
+            if preview_ctrl is not None:
+                preview_ctrl.attach_row(
+                    row,
+                    number=number,
+                    title=row_title,
+                    cover_picture=cover_picture,
+                    anime=getattr(self, 'current_anime', None),
+                )
             self.episode_list.append(row)
             self.episode_rows.append((number, row))
             self.episode_watched_badges[number] = watched_badge

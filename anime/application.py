@@ -234,6 +234,10 @@ class AnimeApp(
         self.playback_cancel_button.connect('clicked', lambda *_: self.cancel_current_playback())
         self.download_cancel_button.connect('clicked', lambda *_: self.cancel_active_download())
 
+        from .ui.preview_overlay import EpisodePreviewController
+        self.episode_preview = EpisodePreviewController(self)
+        self.episode_preview.attach_overlay(self.main_overlay)
+
         self.playback_process = None
         self.playback_dismiss_timeout = 0
         self.notification_timeout = 0
