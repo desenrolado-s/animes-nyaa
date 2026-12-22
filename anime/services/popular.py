@@ -1,9 +1,15 @@
-"""Public Jikan v4 client for MyAnimeList top-rated and most-popular anime rankings."""
+"""Client for MyAnimeList top-rated and most-popular anime rankings.
+
+Fetches the official MyAnimeList ``topanime.php`` pages first (50 entries per
+page), falling back to Jikan v4 and finally AniList GraphQL if unavailable.
+"""
 
 from __future__ import annotations
 
+import html as html_lib
 import json
 import random
+import re
 import threading
 import time
 from collections.abc import Callable
@@ -13,6 +19,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+MAL_TOP_URL = 'https://myanimelist.net/topanime.php'
+MAL_PAGE_LIMIT = 50
 API_URL = 'https://api.jikan.moe/v4/top/anime'
 ANILIST_API_URL = 'https://graphql.anilist.co'
 ANILIST_PAGE_LIMIT = 50
@@ -378,6 +386,189 @@ def fetch_page(
     return entries, page_info
 
 
+def _mal_full_poster_url(url: str) -> str:
+    """Convert a MAL resized thumbnail URL into its full-resolution CDN image URL."""
+    cleaned = url.strip()
+    if not cleaned:
+        return ''
+    match = re.match(
+        r'^(https://cdn\.myanimelist\.net)/r/\d+x\d+(/images/anime/[^?\s]+)',
+        cleaned,
+    )
+    if match:
+        return f'{match.group(1)}{match.group(2)}'
+    return cleaned
+
+
+def _parse_mal_ranking_html(page_html: str, ranking: str = RANKING_TOP) -> list[dict[str, Any]]:
+    """Parse ``<tr class="ranking-list">`` rows from ``myanimelist.net/topanime.php``."""
+    rows = re.findall(r'<tr\s+class="ranking-list".*?</tr>', page_html, re.S)
+    entries: list[dict[str, Any]] = []
+    for row in rows:
+        link_match = re.search(
+            r'<h3[^>]*anime_ranking_h3[^>]*>\s*<a[^>]+href="(https://myanimelist\.net/anime/(\d+)/[^"]*)"[^>]*>(.*?)</a>',
+            row,
+            re.S,
+        )
+        if not link_match:
+            continue
+        site_url = html_lib.unescape(link_match.group(1).strip())
+        mal_id = _positive_int(int(link_match.group(2)))
+        if mal_id is None:
+            continue
+        title_raw = re.sub(r'<[^>]+>', '', link_match.group(3))
+        title = html_lib.unescape(title_raw).strip() or 'Anime sem título'
+
+        rank_match = re.search(r'top-anime-rank-text[^>]*>\s*(\d+)\s*<', row)
+        rank_num = _positive_int(int(rank_match.group(1))) if rank_match else (len(entries) + 1)
+
+        img_match = re.search(r'data-src="(https://cdn\.myanimelist\.net/[^"]+)"', row)
+        if not img_match:
+            img_match = re.search(r'<img[^>]+src="(https://cdn\.myanimelist\.net/[^"]+)"', row)
+        thumb_url = html_lib.unescape(img_match.group(1).strip()) if img_match else ''
+        large_cover = _mal_full_poster_url(thumb_url)
+        image_url = large_cover or thumb_url
+
+        info_match = re.search(r'<div\s+class="information[^"]*">(.*?)</div>', row, re.S)
+        media_type = ''
+        episodes: int | None = None
+        year: int | None = None
+        members: int | None = None
+        if info_match:
+            info_text = html_lib.unescape(re.sub(r'<br\s*/?>', '\n', info_match.group(1)))
+            info_lines = [line.strip() for line in info_text.splitlines() if line.strip()]
+            if info_lines:
+                type_ep = re.match(r'^([A-Za-z0-9 \-]+?)\s*\(([^)]*)\)$', info_lines[0])
+                if type_ep:
+                    media_type = type_ep.group(1).strip()
+                    ep_digits = re.search(r'(\d+)', type_ep.group(2))
+                    if ep_digits:
+                        episodes = _positive_int(int(ep_digits.group(1)))
+                else:
+                    media_type = info_lines[0]
+            if len(info_lines) >= 2:
+                year_match = re.search(r'(19\d{2}|20\d{2})', info_lines[1])
+                if year_match:
+                    year = int(year_match.group(1))
+            for line in info_lines:
+                mem_match = re.match(r'^([\d,]+)\s+members?$', line, re.I)
+                if mem_match:
+                    members = _positive_int(int(mem_match.group(1).replace(',', '')))
+                    break
+
+        score: float | None = None
+        average_score: int | None = None
+        score_match = re.search(
+            r'js-top-ranking-score-col.*?score-label[^>]*>\s*(\d+(?:\.\d+)?)\s*<',
+            row,
+            re.S,
+        )
+        if score_match:
+            score = round(float(score_match.group(1)), 2)
+            average_score = round(score * 10)
+
+        media_format = _FORMAT_MAP.get(media_type.lower(), media_type.upper() if media_type else '')
+        entries.append({
+            'id': mal_id,
+            'idMal': mal_id,
+            'mal_id': mal_id,
+            'title': {
+                'romaji': title,
+                'english': '',
+                'native': '',
+            },
+            'display_title': title,
+            'coverImage': {
+                'large': large_cover,
+                'medium': thumb_url or large_cover,
+            },
+            'image_url': image_url,
+            'format': media_format,
+            'media_type': media_type or media_format,
+            'status': '',
+            'seasonYear': year,
+            'year': year,
+            'episodes': episodes,
+            'averageScore': average_score,
+            'score': score,
+            'rank': rank_num if ranking == RANKING_TOP else None,
+            'popularity': rank_num if ranking == RANKING_POPULAR else None,
+            'members': members,
+            'favorites': None,
+            'description': '',
+            'synopsis': '',
+            'genres': [],
+            'siteUrl': site_url,
+            'source': 'myanimelist',
+        })
+    return entries
+
+
+def _fetch_mal_ranking(
+    ranking: str,
+    *,
+    min_items: int = DEFAULT_MIN_ITEMS,
+    max_pages: int = 3,
+    on_page: Callable[[list[dict[str, Any]], int, bool], None] | None = None,
+    request_interval: float = REQUEST_INTERVAL,
+    timeout: float = TIMEOUT,
+) -> list[dict[str, Any]]:
+    """Fetch 100+ official MyAnimeList ranking entries directly from ``topanime.php``."""
+    collected: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    pages_needed = max(1, min(int(max_pages), 4))
+
+    for page_idx in range(pages_needed):
+        if page_idx > 0 and request_interval > 0:
+            time.sleep(request_interval)
+        params: dict[str, Any] = {'limit': page_idx * MAL_PAGE_LIMIT}
+        if ranking == RANKING_POPULAR:
+            params['type'] = 'bypopularity'
+        url = f'{MAL_TOP_URL}?{urlencode(params)}'
+        request = Request(
+            url,
+            headers={
+                'User-Agent': (
+                    'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 '
+                    '(KHTML, like Gecko) Chrome/126.0 Safari/537.36'
+                ),
+                'Accept': 'text/html,application/xhtml+xml',
+                'Accept-Language': 'en-US,en;q=0.9',
+            },
+        )
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                page_html = response.read(4_000_000).decode('utf-8', errors='replace')
+        except (HTTPError, TimeoutError, URLError, OSError) as error:
+            if page_idx == 0:
+                raise RuntimeError('MyAnimeList indisponível na rede.') from error
+            break
+
+        page_items = _parse_mal_ranking_html(page_html, ranking=ranking)
+        if not page_items:
+            if page_idx == 0:
+                raise RuntimeError('Não foi possível ler o ranking do MyAnimeList.')
+            break
+
+        for entry in page_items:
+            mal_id = entry['mal_id']
+            if mal_id not in seen_ids:
+                seen_ids.add(mal_id)
+                collected.append(entry)
+
+        has_more = (
+            len(page_items) >= MAL_PAGE_LIMIT
+            and len(collected) < min_items
+            and (page_idx + 1) < pages_needed
+        )
+        if on_page is not None:
+            on_page([dict(item) for item in collected], page_idx + 1, has_more)
+        if not has_more:
+            break
+
+    return collected
+
+
 def _normalize_anilist_entry(
     item: dict[str, Any],
     rank: int,
@@ -540,6 +731,24 @@ def fetch_ranking(
             if on_page is not None:
                 on_page(list(cached), 1, False)
             return cached
+
+    # Primary source: official MyAnimeList topanime.php (50 entries per page).
+    try:
+        mal_items = _fetch_mal_ranking(
+            ranking,
+            min_items=min_items,
+            on_page=on_page,
+            request_interval=request_interval,
+            timeout=timeout,
+        )
+    except RuntimeError:
+        mal_items = []
+    if mal_items:
+        now = time.time()
+        with _cache_lock:
+            _memory_cache[ranking] = (now, [dict(item) for item in mal_items])
+        _write_disk_cache(ranking, mal_items, now)
+        return [dict(item) for item in mal_items]
 
     collected: list[dict[str, Any]] = []
     seen_ids: set[int] = set()

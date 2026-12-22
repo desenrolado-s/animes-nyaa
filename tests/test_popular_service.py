@@ -161,7 +161,10 @@ class PopularServiceTests(unittest.TestCase):
 
         progress: list[tuple[int, int, bool]] = []
 
-        with mock.patch.object(popular, 'urlopen', side_effect=fake_urlopen):
+        with (
+            mock.patch.object(popular, '_fetch_mal_ranking', side_effect=RuntimeError('offline')),
+            mock.patch.object(popular, 'urlopen', side_effect=fake_urlopen),
+        ):
             result = popular.fetch_ranking(
                 popular.RANKING_TOP,
                 min_items=100,
@@ -190,7 +193,10 @@ class PopularServiceTests(unittest.TestCase):
                 'pagination': {'has_next_page': page_num < 4, 'last_visible_page': 4},
             })
 
-        with mock.patch.object(popular, 'urlopen', side_effect=fake_urlopen):
+        with (
+            mock.patch.object(popular, '_fetch_mal_ranking', side_effect=RuntimeError('offline')),
+            mock.patch.object(popular, 'urlopen', side_effect=fake_urlopen),
+        ):
             first = popular.fetch_ranking(
                 popular.RANKING_POPULAR,
                 min_items=100,
@@ -210,6 +216,49 @@ class PopularServiceTests(unittest.TestCase):
             third = popular.fetch_ranking(popular.RANKING_POPULAR, min_items=100)
             self.assertEqual(len(third), 100)
             self.assertEqual(call_count, 4)
+
+    def test_parse_mal_ranking_html_extracts_official_fields(self):
+        sample_html = """
+        <tr class="ranking-list">
+          <td class="rank ac"><span class="lightLink top-anime-rank-text rank1">1</span></td>
+          <td class="title al">
+            <a class="hoverinfo_trigger" href="https://myanimelist.net/anime/16498/Shingeki_no_Kyojin">
+              <img data-src="https://cdn.myanimelist.net/r/50x70/images/anime/10/47347.jpg?s=abc" />
+            </a>
+            <div class="detail">
+              <h3 class="fl-l fs14 fw-b anime_ranking_h3">
+                <a href="https://myanimelist.net/anime/16498/Shingeki_no_Kyojin"
+                >Shingeki no Kyojin &amp; Co</a>
+              </h3>
+              <div class="information di-ib mt4">
+                TV (25 eps)<br>
+                Apr 2013 - Sep 2013<br>
+                4,468,642 members
+              </div>
+            </div>
+          </td>
+          <td class="score ac">
+            <div class="js-top-ranking-score-col">
+              <span class="text on score-label score-8">8.58</span>
+            </div>
+          </td>
+        </tr>
+        """
+        items = popular._parse_mal_ranking_html(sample_html, ranking=popular.RANKING_POPULAR)
+        self.assertEqual(len(items), 1)
+        entry = items[0]
+        self.assertEqual(entry['mal_id'], 16498)
+        self.assertEqual(entry['display_title'], 'Shingeki no Kyojin & Co')
+        self.assertEqual(entry['popularity'], 1)
+        self.assertIsNone(entry['rank'])
+        self.assertEqual(entry['members'], 4468642)
+        self.assertEqual(entry['score'], 8.58)
+        self.assertEqual(entry['averageScore'], 86)
+        self.assertEqual(entry['episodes'], 25)
+        self.assertEqual(entry['year'], 2013)
+        self.assertEqual(entry['media_type'], 'TV')
+        self.assertEqual(entry['source'], 'myanimelist')
+        self.assertEqual(entry['image_url'], 'https://cdn.myanimelist.net/images/anime/10/47347.jpg')
 
     def test_retries_on_http_429_and_recovers(self):
         attempts = 0
@@ -273,7 +322,10 @@ class PopularServiceTests(unittest.TestCase):
                 })
             raise URLError('network drop')
 
-        with mock.patch.object(popular, 'urlopen', side_effect=fake_urlopen):
+        with (
+            mock.patch.object(popular, '_fetch_mal_ranking', side_effect=RuntimeError('offline')),
+            mock.patch.object(popular, 'urlopen', side_effect=fake_urlopen),
+        ):
             result = popular.fetch_ranking(
                 popular.RANKING_TOP,
                 min_items=100,
