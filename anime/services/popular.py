@@ -378,7 +378,11 @@ def fetch_page(
     return entries, page_info
 
 
-def _normalize_anilist_entry(item: dict[str, Any], rank: int) -> dict[str, Any] | None:
+def _normalize_anilist_entry(
+    item: dict[str, Any],
+    rank: int,
+    ranking: str = RANKING_TOP,
+) -> dict[str, Any] | None:
     """Normalize an AniList GraphQL anime entry to the same schema as Jikan entries."""
     if not isinstance(item, dict):
         return None
@@ -432,8 +436,8 @@ def _normalize_anilist_entry(item: dict[str, Any], rank: int) -> dict[str, Any] 
         'episodes': _positive_int(item.get('episodes')),
         'averageScore': average_score,
         'score': score,
-        'rank': rank,
-        'popularity': _positive_int(item.get('popularity')),
+        'rank': rank if ranking == RANKING_TOP else None,
+        'popularity': rank if ranking == RANKING_POPULAR else None,
         'members': _positive_int(item.get('popularity')),
         'favorites': _positive_int(item.get('favourites')),
         'description': synopsis,
@@ -485,7 +489,11 @@ def _fetch_anilist_ranking(
         page_data = ((data or {}).get('data') or {}).get('Page') or {}
         media_list = page_data.get('media') or []
         for raw in media_list:
-            normalized = _normalize_anilist_entry(raw, rank=len(collected) + 1)
+            normalized = _normalize_anilist_entry(
+                raw,
+                rank=len(collected) + 1,
+                ranking=ranking,
+            )
             if normalized is None:
                 continue
             key = normalized['mal_id']
