@@ -14,6 +14,8 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 API_URL = 'https://api.jikan.moe/v4/top/anime'
+ANILIST_API_URL = 'https://graphql.anilist.co'
+ANILIST_PAGE_LIMIT = 50
 PAGE_LIMIT = 25
 DEFAULT_MIN_ITEMS = 100
 DEFAULT_MAX_PAGES = 5
@@ -21,6 +23,41 @@ CACHE_TTL = 6 * 60 * 60
 REQUEST_INTERVAL = 0.4
 MAX_RETRIES = 3
 TIMEOUT = 15
+
+_ANILIST_RANKING_QUERY = """
+query ($page: Int, $perPage: Int, $sort: [MediaSort]) {
+  Page(page: $page, perPage: $perPage) {
+    pageInfo {
+      currentPage
+      hasNextPage
+      lastPage
+    }
+    media(type: ANIME, sort: $sort) {
+      id
+      idMal
+      title {
+        romaji
+        english
+        native
+      }
+      coverImage {
+        large
+        medium
+      }
+      format
+      status
+      seasonYear
+      episodes
+      averageScore
+      popularity
+      favourites
+      description(asHtml: false)
+      genres
+      siteUrl
+    }
+  }
+}
+"""
 
 RANKING_TOP = 'top'
 RANKING_POPULAR = 'popular'
@@ -286,7 +323,9 @@ def _request_json(url: str, *, timeout: float = TIMEOUT, max_retries: int = MAX_
                 raise RuntimeError(f'Jikan respondeu com HTTP {error.code}.') from error
             retry_after = error.headers.get('Retry-After') if error.headers else None
         except (TimeoutError, URLError, OSError) as error:
-            if attempt == max_retries - 1:
+            reason = getattr(error, 'reason', error)
+            errno = getattr(reason, 'errno', None)
+            if errno == 101 or attempt == max_retries - 1:
                 raise RuntimeError('Jikan indisponível na rede.') from error
             retry_after = None
         except ValueError as error:
@@ -339,6 +378,135 @@ def fetch_page(
     return entries, page_info
 
 
+def _normalize_anilist_entry(item: dict[str, Any], rank: int) -> dict[str, Any] | None:
+    """Normalize an AniList GraphQL anime entry to the same schema as Jikan entries."""
+    if not isinstance(item, dict):
+        return None
+    anilist_id = _positive_int(item.get('id'))
+    mal_id = _positive_int(item.get('idMal')) or anilist_id
+    if mal_id is None:
+        return None
+
+    title_obj = item.get('title') if isinstance(item.get('title'), dict) else {}
+    romaji = str(title_obj.get('romaji') or '').strip()
+    english = str(title_obj.get('english') or '').strip()
+    native = str(title_obj.get('native') or '').strip()
+    display_title = english or romaji or native or 'Anime sem título'
+
+    average_score = _positive_int(item.get('averageScore'))
+    score = round(average_score / 10.0, 2) if average_score is not None else None
+
+    cover_obj = item.get('coverImage') if isinstance(item.get('coverImage'), dict) else {}
+    large_cover = str(cover_obj.get('large') or '').strip()
+    medium_cover = str(cover_obj.get('medium') or '').strip()
+    image_url = large_cover or medium_cover
+
+    media_format = str(item.get('format') or '').strip()
+    year = _positive_int(item.get('seasonYear'))
+    synopsis = str(item.get('description') or '').strip()
+    genres = [str(g).strip() for g in (item.get('genres') or []) if str(g).strip()]
+    site_url = str(item.get('siteUrl') or '').strip()
+    if not site_url:
+        site_url = f'https://myanimelist.net/anime/{mal_id}'
+
+    return {
+        'id': anilist_id or mal_id,
+        'idMal': _positive_int(item.get('idMal')),
+        'mal_id': mal_id,
+        'title': {
+            'romaji': romaji,
+            'english': english,
+            'native': native,
+        },
+        'display_title': display_title,
+        'coverImage': {
+            'large': large_cover,
+            'medium': medium_cover,
+        },
+        'image_url': image_url,
+        'format': media_format,
+        'media_type': media_format,
+        'status': str(item.get('status') or '').strip(),
+        'seasonYear': year,
+        'year': year,
+        'episodes': _positive_int(item.get('episodes')),
+        'averageScore': average_score,
+        'score': score,
+        'rank': rank,
+        'popularity': _positive_int(item.get('popularity')),
+        'members': _positive_int(item.get('popularity')),
+        'favorites': _positive_int(item.get('favourites')),
+        'description': synopsis,
+        'synopsis': synopsis,
+        'genres': genres,
+        'siteUrl': site_url,
+        'source': 'anilist',
+    }
+
+
+def _fetch_anilist_ranking(
+    ranking: str,
+    *,
+    min_items: int = DEFAULT_MIN_ITEMS,
+    max_pages: int = 3,
+    on_page: Callable[[list[dict[str, Any]], int, bool], None] | None = None,
+    timeout: float = TIMEOUT,
+) -> list[dict[str, Any]]:
+    """Fallback ranking fetch via AniList GraphQL when Jikan is unreachable."""
+    sort_key = 'SCORE_DESC' if ranking == RANKING_TOP else 'POPULARITY_DESC'
+    collected: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    page_limit = ANILIST_PAGE_LIMIT
+    pages_needed = max(1, min(int(max_pages), 4))
+
+    for page_num in range(1, pages_needed + 1):
+        payload = json.dumps({
+            'query': _ANILIST_RANKING_QUERY,
+            'variables': {'page': page_num, 'perPage': page_limit, 'sort': [sort_key]},
+        }).encode('utf-8')
+        request = Request(
+            ANILIST_API_URL,
+            data=payload,
+            headers={
+                'Content-Type': 'application/json',
+                'Accept': 'application/json',
+                'User-Agent': 'AnimeNyaa/1.0 (popular anime rankings)',
+            },
+            method='POST',
+        )
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                data = json.loads(response.read(4_000_000).decode('utf-8'))
+        except (HTTPError, TimeoutError, URLError, OSError, ValueError) as error:
+            if page_num == 1:
+                raise RuntimeError('Serviços de ranking indisponíveis no momento.') from error
+            break
+
+        page_data = ((data or {}).get('data') or {}).get('Page') or {}
+        media_list = page_data.get('media') or []
+        for raw in media_list:
+            normalized = _normalize_anilist_entry(raw, rank=len(collected) + 1)
+            if normalized is None:
+                continue
+            key = normalized['mal_id']
+            if key not in seen_ids:
+                seen_ids.add(key)
+                collected.append(normalized)
+
+        page_info = page_data.get('pageInfo') or {}
+        has_next_api = bool(page_info.get('hasNextPage'))
+        need_more = len(collected) < min_items and page_num < pages_needed
+        has_more = has_next_api and need_more
+
+        if on_page is not None:
+            on_page([dict(item) for item in collected], page_num, has_more)
+
+        if not has_more:
+            break
+
+    return collected
+
+
 def fetch_ranking(
     ranking: str = RANKING_TOP,
     *,
@@ -387,6 +555,21 @@ def fetch_ranking(
                     if on_page is not None:
                         on_page(list(stale), 1, False)
                     return stale
+                try:
+                    fallback = _fetch_anilist_ranking(
+                        ranking,
+                        min_items=min_items,
+                        on_page=on_page,
+                        timeout=timeout,
+                    )
+                except RuntimeError:
+                    fallback = []
+                if fallback:
+                    now = time.time()
+                    with _cache_lock:
+                        _memory_cache[ranking] = (now, [dict(item) for item in fallback])
+                    _write_disk_cache(ranking, fallback, now)
+                    return [dict(item) for item in fallback]
                 raise
             completed = False
             break

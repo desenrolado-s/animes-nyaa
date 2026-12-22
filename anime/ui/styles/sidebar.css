@@ -53,16 +53,29 @@
   min-height: 36px;
   padding: 6px 10px;
   border-radius: 10px;
-  background-color: alpha(currentColor, 0.05);
-  border: 1px solid alpha(currentColor, 0.1);
+  background-color: alpha(currentColor, 0.055);
+  border: 1px solid transparent;
+  box-shadow: none;
   transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 .sidebar-category-dropdown > button:hover {
-  background-color: alpha(currentColor, 0.085);
-  border-color: alpha(@accent_bg_color, 0.45);
+  background-color: alpha(currentColor, 0.1);
+  border-color: alpha(currentColor, 0.08);
+}
+
+.sidebar-category-dropdown > button:active,
+.sidebar-category-dropdown > button:checked {
+  background-color: alpha(currentColor, 0.13);
+  border-color: alpha(currentColor, 0.12);
 }
 
 .sidebar-category-dropdown > button:focus {
-  border-color: @accent_bg_color;
+  border-color: transparent;
+  outline: none;
+}
+
+.sidebar-category-dropdown > button:focus-visible {
+  outline: 2px solid alpha(currentColor, 0.25);
+  outline-offset: -2px;
 }
