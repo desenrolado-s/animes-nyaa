@@ -46,6 +46,23 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
           </object>
         </child>
         <child>
+          <object class="AdwPreferencesGroup" id="tray_group">
+            <property name="title" translatable="yes">Bandeja do sistema</property>
+            <child>
+              <object class="AdwActionRow">
+                <property name="title" translatable="yes">Minimizar para a bandeja ao fechar</property>
+                <property name="subtitle" translatable="yes">Mantém o aplicativo ativo em segundo plano quando um ícone de bandeja estiver disponível.</property>
+                <property name="activatable-widget">close_to_tray_switch</property>
+                <child type="suffix">
+                  <object class="GtkSwitch" id="close_to_tray_switch">
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
           <object class="AdwPreferencesGroup" id="playback_group">
             <property name="title" translatable="yes">Reprodução</property>
             <child>

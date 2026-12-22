@@ -6,6 +6,12 @@ from ..storage import settings
 
 _PT_TO_EN = {
     'Sincronize o progresso sequencial ao abrir ou assistir um anime.': 'Sync sequential progress when opening or watching an anime.',
+    'Bandeja do sistema': 'System tray',
+    'Minimizar para a bandeja ao fechar': 'Minimize to tray on close',
+    'Mantém o aplicativo ativo em segundo plano quando um ícone de bandeja estiver disponível.': 'Keep the app running in the background when a system tray is available.',
+    'Mostrar Anime Nyaa': 'Show Anime Nyaa',
+    'Ocultar Anime Nyaa': 'Hide Anime Nyaa',
+    'Sair': 'Quit',
     'ID do cliente MyAnimeList': 'MyAnimeList client ID',
     'Acompanhe apenas os animes que você escolher.': 'Track only the anime you choose.',
     'Acompanhar no MyAnimeList': 'Track on MyAnimeList', 'Parar de acompanhar': 'Stop tracking',

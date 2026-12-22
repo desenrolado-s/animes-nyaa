@@ -40,6 +40,21 @@ Adw.PreferencesWindow settings_window {
       }
     }
 
+    Adw.PreferencesGroup tray_group {
+      title: _("Bandeja do sistema");
+
+      Adw.ActionRow {
+        title: _("Minimizar para a bandeja ao fechar");
+        subtitle: _("Mantém o aplicativo ativo em segundo plano quando um ícone de bandeja estiver disponível.");
+        activatable-widget: close_to_tray_switch;
+
+        [suffix]
+        Gtk.Switch close_to_tray_switch {
+          valign: center;
+        }
+      }
+    }
+
     Adw.PreferencesGroup playback_group {
       title: _("Reprodução");
 

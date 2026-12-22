@@ -19,7 +19,7 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
-from .services import anilist, app_control, lastfm, mcp_core, mcp_transport
+from .services import anilist, app_control, lastfm, mcp_core, mcp_transport, tray
 from .storage import settings
 from .ui.catalog_ui import CatalogUI
 from .ui.common import CommonUI
@@ -114,6 +114,10 @@ class AnimeApp(
         self._playback_sessions_lock = threading.RLock()
         self._control_socket_server: app_control.ControlSocketServer | None = None
         self._mcp_http_server: mcp_transport.McpHttpServer | None = None
+        self._tray: tray.SystemTray | None = None
+        self._quitting = False
+        self._reloading_window = False
+        self._tray_hold_active = False
         self.shortcuts_window = None
         self._anime_origin_page = 'catalog'
 
@@ -188,6 +192,7 @@ class AnimeApp(
             'download_status_label', 'download_cancel_button',
         )
         self.window.set_application(self)
+        self.window.connect('close-request', self.on_main_window_close_request)
 
         self.query.connect('activate', lambda *_: self.search_catalog())
         self.query.connect('search-changed', self.catalog_search_changed)
@@ -225,14 +230,86 @@ class AnimeApp(
         if not self.smoke:
             threading.Thread(target=settings.cleanup_temporary_directory, daemon=True).start()
             self._ensure_mcp_bridges()
+            self._ensure_tray()
+        if self._tray is not None:
+            self._tray.set_window_visible(True)
         if self.smoke:
             GLib.timeout_add(300, lambda: (self.quit(), False)[1])
         else:
             self.load_catalog(reset=True)
 
     def do_shutdown(self):
+        self._stop_tray()
         self._stop_mcp_bridges()
         Adw.Application.do_shutdown(self)
+
+    def _ensure_tray(self) -> None:
+        if self._tray is None:
+            self._tray = tray.create_system_tray(
+                title='Anime Nyaa',
+                on_toggle_window=self.toggle_window_visibility,
+                on_quit=self.quit_from_tray,
+            )
+        self._tray.start()
+
+    def _stop_tray(self) -> None:
+        if self._tray_hold_active:
+            self.release()
+            self._tray_hold_active = False
+        if self._tray is not None:
+            self._tray.stop()
+            self._tray = None
+
+    def show_main_window(self) -> None:
+        window = getattr(self, 'window', None)
+        if window is None:
+            return
+        if self._tray_hold_active:
+            self.release()
+            self._tray_hold_active = False
+        window.set_visible(True)
+        window.present()
+        if self._tray is not None:
+            self._tray.set_window_visible(True)
+
+    def hide_to_tray(self) -> None:
+        window = getattr(self, 'window', None)
+        if window is None:
+            return
+        if not self._tray_hold_active:
+            # Keep the Adw.Application main loop alive while the main window is hidden.
+            # (On Windows with GTK 4, `hold()` / `release()` behaves the same way.)
+            self.hold()
+            self._tray_hold_active = True
+        window.set_visible(False)
+        if self._tray is not None:
+            self._tray.set_window_visible(False)
+
+    def toggle_window_visibility(self) -> None:
+        window = getattr(self, 'window', None)
+        if window is None:
+            return
+        if window.get_visible():
+            self.hide_to_tray()
+        else:
+            self.show_main_window()
+
+    def quit_from_tray(self) -> None:
+        self._quitting = True
+        if self._tray_hold_active:
+            self.release()
+            self._tray_hold_active = False
+        self.quit()
+
+    def on_main_window_close_request(self, _window) -> bool:
+        if self._quitting or self._reloading_window or self.smoke:
+            return False
+        if settings.close_to_tray() and self._tray is not None and self._tray.is_registered:
+            self.hide_to_tray()
+            # Return True to prevent window destruction (identical on Windows with GTK 4;
+            # with raw Win32 HWNDs, intercept WM_CLOSE and call ShowWindow(hwnd, SW_HIDE)).
+            return True
+        return False
 
     def _ensure_mcp_bridges(self) -> None:
         if self._control_socket_server is None:
@@ -810,6 +887,11 @@ class AnimeApp(
         self.language_dropdown.set_selected(0 if settings.language() == 'en' else 1)
         self.language_dropdown.connect('notify::selected', self.language_changed)
 
+        close_to_tray_switch = builder.get_object('close_to_tray_switch')
+        if close_to_tray_switch is not None:
+            close_to_tray_switch.set_active(settings.close_to_tray())
+            close_to_tray_switch.connect('notify::active', self.close_to_tray_changed)
+
         self.resume_playback_switch.set_active(settings.resume_playback())
         self.resume_playback_switch.connect('notify::active', self.resume_playback_changed)
         self.watched_threshold_spin.set_value(settings.watched_threshold_percent())
@@ -924,9 +1006,13 @@ class AnimeApp(
         settings_window = getattr(self, 'settings_window', None)
         if settings_window:
             settings_window.close()
-        self.window.close()
-        self.window = None  # type: ignore[assignment]
-        self.do_activate()
+        self._reloading_window = True
+        try:
+            self.window.close()
+            self.window = None  # type: ignore[assignment]
+            self.do_activate()
+        finally:
+            self._reloading_window = False
 
         def restore_page():
             if current_anime:
@@ -938,6 +1024,12 @@ class AnimeApp(
             return False
 
         GLib.idle_add(restore_page)
+
+    def close_to_tray_changed(self, switch, *_args):
+        try:
+            settings.set_close_to_tray(switch.get_active())
+        except OSError as error:
+            self.show_notice(tr(f'Não foi possível salvar a configuração da bandeja: {error}'))
 
     def resume_playback_changed(self, switch, *_args):
         try:

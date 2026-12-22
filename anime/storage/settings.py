@@ -167,6 +167,19 @@ def set_watched_threshold_percent(percent):
     _save(value)
 
 
+def close_to_tray():
+    """Return whether closing the main window should hide it to the system tray."""
+    raw = load().get('close_to_tray')
+    return True if raw is None else bool(raw)
+
+
+def set_close_to_tray(enabled):
+    """Persist whether closing the main window should hide it to the system tray."""
+    value = load()
+    value['close_to_tray'] = bool(enabled)
+    _save(value)
+
+
 def load():
     try:
         value = json.loads(settings_path().read_text(encoding='utf-8'))
