@@ -59,6 +59,41 @@ class SearchParsingTests(unittest.TestCase):
         )
         self.assertEqual(nyaa.streaming_sources('[Judas] Show (BD 1080p) [CRC32]'), [])
 
+    def test_movie_batch_query_sets_and_filtering(self):
+        self.assertTrue(nyaa.is_movie_media({'format': 'MOVIE'}))
+        self.assertFalse(nyaa.is_movie_media({'format': 'TV'}))
+        self.assertFalse(nyaa.is_movie_media(None))
+
+        query_sets = nyaa.build_batch_query_sets(
+            ['Neon Genesis Evangelion: The End of Evangelion', 'Shin Seiki Evangelion Movie'],
+            is_movie=True,
+        )
+        self.assertEqual(
+            query_sets,
+            [
+                ['Neon Genesis Evangelion: The End of Evangelion'],
+                ['Shin Seiki Evangelion Movie'],
+                ['The End of Evangelion'],
+            ],
+        )
+
+        fake_results = [
+            {'title': '[Judas] Koe no Katachi [BD 1080p]', 'magnet': 'magnet:?xt=urn:btih:1', 'seeders': '205'},
+        ]
+        with patch('anime.services.nyaa.search', return_value=fake_results) as mock_search:
+            rows, searched = nyaa.search_batches_for_queries([['A Silent Voice']], is_movie=True, limit=10)
+        mock_search.assert_called_once_with('A Silent Voice', category='1_0', limit=10)
+        self.assertEqual(searched, ['A Silent Voice'])
+        self.assertEqual(len(rows), 1)
+        self.assertTrue(rows[0]['is_batch'])
+
+        with patch('anime.services.nyaa.search', return_value=fake_results):
+            tv_rows, _ = nyaa.search_batches_for_queries([['A Silent Voice batch']], is_movie=False, limit=10)
+        self.assertEqual(tv_rows, [])
+
+        curly_sets = nyaa.build_batch_query_sets(['Howl\u2018s Moving Castle'], is_movie=True)
+        self.assertEqual(curly_sets, [["Howl's Moving Castle"]])
+
     def test_parse_view_url(self):
         self.assertEqual(nyaa.parse_view_url('https://nyaa.si/view/2126205'), 'https://nyaa.si/view/2126205')
         self.assertEqual(nyaa.parse_view_url('http://www.nyaa.si/view/2126205/#comments'), 'https://nyaa.si/view/2126205')

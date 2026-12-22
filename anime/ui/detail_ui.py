@@ -927,7 +927,8 @@ class DetailUI:
     def search_episode(self: AnimeAppProtocol, number):
         self.search_mode = 'episode'
         self.active_episode = number
-        self.active_query = f'{anilist.torrent_query(self.current_anime)} {number:02d}'
+        base_query = anilist.torrent_query(self.current_anime)
+        self.active_query = base_query if nyaa.is_movie_media(self.current_anime) else f'{base_query} {number:02d}'
         self.results_heading.set_text(self.episode_row_title(number))
         if hasattr(self, 'episode_tab_stack'):
             self.episode_tab_stack.set_visible_child_name('results')

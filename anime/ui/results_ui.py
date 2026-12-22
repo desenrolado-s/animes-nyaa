@@ -256,12 +256,13 @@ class ResultsUI:
             self._start_batch_search_loading(loading_msg)
         else:
             self.show_notice('Buscando releases no Nyaa…')
+        is_movie = nyaa.is_movie_media(self.current_anime)
         if direct_url:
             display_queries = [direct_url]
             editable_query = direct_url
             self._last_auto_batch_url = direct_url
         else:
-            base_query_sets = [[query]] if edited else self.default_query_sets(mode, episode)
+            base_query_sets = [[query]] if edited else self.default_query_sets(mode, episode, is_movie=is_movie)
             query_sets = [[f'{term} {extra_pattern}'.strip() for term in terms] for terms in base_query_sets]
             display_queries = list(dict.fromkeys(term for terms in query_sets for term in terms))
             editable_query = query if edited else (base_query_sets[0][0] if base_query_sets and base_query_sets[0] else query)
@@ -297,9 +298,9 @@ class ResultsUI:
                             searched.append(search_query)
                             for result in nyaa.search(search_query, category):
                                 batch = nyaa.is_batch_title(result['title'])
-                                if mode == 'batch' and not edited and not batch:
+                                if mode == 'batch' and not edited and not is_movie and not batch:
                                     continue
-                                if mode == 'episode' and (batch or (not edited and not nyaa.matches_episode(
+                                if mode == 'episode' and not is_movie and (batch or (not edited and not nyaa.matches_episode(
                                         result['title'], episode, season=season))):
                                     continue
                                 result['is_batch'] = True if mode == 'batch' else batch
@@ -316,16 +317,17 @@ class ResultsUI:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def default_query_sets(self: AnimeAppProtocol, mode, episode):
+    def default_query_sets(self: AnimeAppProtocol, mode, episode, *, is_movie=False):
         titles = self.current_anime.get('title') if self.current_anime else {}
         anime_titles = list(dict.fromkeys(titles.get(key, '') for key in ('english', 'romaji', 'native')))
         anime_titles = [title for title in anime_titles if title]
         if not anime_titles:
             anime_titles = [self.active_query]
-        if mode == 'batch':
+        if mode == 'batch' or is_movie:
             return nyaa.build_batch_query_sets(
                 [titles.get(key, '') for key in ('english', 'romaji', 'native')],
                 fallback_query=self.active_query,
+                is_movie=is_movie,
             )
         seasons = [nyaa.season_number_from_title(title) for title in anime_titles]
         season = next((value for value in seasons if value is not None), None)
@@ -413,11 +415,19 @@ class ResultsUI:
         return False
 
     def sort_batches_by_favorite(self: AnimeAppProtocol, rows):
+        is_movie = nyaa.is_movie_media(self.current_anime)
+
         def _sort_key(item):
             title = item.get('title', '')
             is_fav = library.is_favorite_batch(self.current_anime, item)
             is_batch = nyaa.is_batch_title(title)
             is_trusted = nyaa.is_trusted_group(title)
+            if is_movie:
+                try:
+                    seeders = int(item.get('seeders') or 0)
+                except (TypeError, ValueError):
+                    seeders = 0
+                return (0 if is_fav else 1, 0 if is_trusted else 1, -seeders)
             return (0 if is_fav else 1, 0 if is_batch else 1, 0 if is_trusted else 1)
 
         return sorted(rows, key=_sort_key)

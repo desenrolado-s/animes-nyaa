@@ -558,10 +558,14 @@ class AnimeMcpServer:
             item['is_batch'] = True
             rows.append(item)
         else:
+            is_movie = nyaa.is_movie_media(media)
             if media is not None:
                 titles_dict = media.get('title') if isinstance(media.get('title'), dict) else {}
                 raw_titles = [titles_dict.get(k, '') for k in ('english', 'romaji', 'native')]
-                query_sets = [[query]] if (edited and query) else nyaa.build_batch_query_sets(raw_titles, fallback_query=query)
+                query_sets = (
+                    [[query]] if (edited and query)
+                    else nyaa.build_batch_query_sets(raw_titles, fallback_query=query, is_movie=is_movie)
+                )
             else:
                 if not query:
                     raise ValueError('Informe query, anime_id ou uma URL do Nyaa/Internet Archive.')
@@ -571,6 +575,7 @@ class AnimeMcpServer:
                 query_sets,
                 category=category,
                 edited=edited,
+                is_movie=is_movie,
                 limit=limit,
             )
             # Fallback to raw query without batch regex filter if strict batch filter found nothing
