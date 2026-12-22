@@ -22,6 +22,7 @@ patterns = (
     'libgtk-4.so*',
     'libgtk-3.so*',
     'libgdk-3.so*',
+    'librsvg-2.so*',
 )
 roots = {path for pattern in patterns for path in bundle.rglob(pattern)}
 if not roots:

@@ -17,7 +17,9 @@ smoothly when the pointer moves outside it, on click, Escape, or after 15s.
 from __future__ import annotations
 
 import hashlib
+import os
 import subprocess
+import sys
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -167,6 +169,25 @@ def _episode_initial_cache_path(anime: dict[str, Any] | None, episode_number: in
     return full.with_name(f'{full.stem}_15s.mp4')
 
 
+def _host_subprocess_env() -> dict[str, str]:
+    """Return an environment free of PyInstaller library overrides for host tools."""
+    env = os.environ.copy()
+    bundle = getattr(sys, '_MEIPASS', None)
+    if bundle:
+        if 'LD_LIBRARY_PATH_ORIG' in env:
+            env['LD_LIBRARY_PATH'] = env['LD_LIBRARY_PATH_ORIG']
+        elif 'LD_LIBRARY_PATH' in env:
+            parts = [
+                part for part in env['LD_LIBRARY_PATH'].split(os.pathsep)
+                if part and not part.startswith(str(bundle))
+            ]
+            if parts:
+                env['LD_LIBRARY_PATH'] = os.pathsep.join(parts)
+            else:
+                env.pop('LD_LIBRARY_PATH', None)
+    return env
+
+
 def _extract_preview_clip(
     source: str | Path,
     destination: Path,
@@ -211,9 +232,10 @@ def _extract_preview_clip(
             str(tmp),
         ],
     )
+    host_env = _host_subprocess_env()
     for cmd in commands:
         try:
-            result = subprocess.run(cmd, timeout=timeout, check=False)
+            result = subprocess.run(cmd, timeout=timeout, env=host_env, check=False)
             if result.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 1024:
                 tmp.replace(destination)
                 return destination
