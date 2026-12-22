@@ -138,12 +138,15 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                     <property name="selection-mode">0</property>
                     <property name="min-children-per-line">2</property>
                     <property name="max-children-per-line">20</property>
-                    <property name="row-spacing">14</property>
-                    <property name="column-spacing">12</property>
+                    <property name="row-spacing">12</property>
+                    <property name="column-spacing">10</property>
                     <property name="homogeneous">true</property>
                     <property name="valign">1</property>
                     <property name="vexpand">false</property>
                     <property name="activate-on-single-click">true</property>
+                    <property name="margin-top">2</property>
+                    <property name="margin-start">2</property>
+                    <property name="margin-end">2</property>
                     <property name="margin-bottom">24</property>
                     <style>
                       <class name="library-grid"/>

@@ -41,7 +41,42 @@ class CatalogUI:
             self.search_catalog()
 
     def show_catalog(self: AnimeAppProtocol):
-        self.stack.set_visible_child_name('catalog')
+        saved_scroll = float(getattr(self, '_catalog_saved_scroll', 0.0) or 0.0)
+        pending_restore = getattr(self, '_catalog_restore_sources', [])
+        for src_id in pending_restore:
+            GLib.source_remove(src_id)
+        self._catalog_restore_sources = []
+
+        if saved_scroll > 0.0 and getattr(self, 'catalog_scrolled', None) is not None:
+            # Lock tracking BEFORE switching stack pages so GTK's transient 0.0 reset
+            # or auto-focus on Card #1 cannot overwrite the saved scroll position.
+            self._restoring_catalog_scroll = True
+            self.stack.set_visible_child_name('catalog')
+
+            def _apply_scroll(target: float = saved_scroll, *, unlock: bool = False) -> bool:
+                scrolled = getattr(self, 'catalog_scrolled', None)
+                if scrolled is not None and self.stack.get_visible_child_name() == 'catalog':
+                    last_card = getattr(self, '_last_catalog_card', None)
+                    if last_card is not None and last_card.get_parent() is not None:
+                        last_card.grab_focus()
+                    vadj = scrolled.get_vadjustment()
+                    if vadj is not None:
+                        max_val = max(0.0, vadj.get_upper() - vadj.get_page_size())
+                        if max_val > 0.0:
+                            vadj.set_value(min(target, max_val))
+                if unlock:
+                    self._restoring_catalog_scroll = False
+                    self._catalog_restore_sources = []
+                return False
+
+            self._catalog_restore_sources = [
+                GLib.idle_add(lambda: _apply_scroll(saved_scroll, unlock=False)),
+                GLib.timeout_add(60, lambda: _apply_scroll(saved_scroll, unlock=False)),
+                GLib.timeout_add(180, lambda: _apply_scroll(saved_scroll, unlock=True)),
+            ]
+        else:
+            self._restoring_catalog_scroll = False
+            self.stack.set_visible_child_name('catalog')
         self.show_notice('Escolha um anime do catálogo para pesquisar releases no Nyaa.')
 
     def build_catalog_page(self: AnimeAppProtocol):
@@ -74,6 +109,19 @@ class CatalogUI:
         self.set_pointer_cursor(self.more_button)
 
         self._install_smooth_scroll(self.catalog_scrolled)
+        self._catalog_saved_scroll = 0.0
+        self._restoring_catalog_scroll = False
+        vadj = self.catalog_scrolled.get_vadjustment()
+        if vadj is not None:
+            def _track_scroll(adj: Gtk.Adjustment) -> None:
+                if getattr(self, '_restoring_catalog_scroll', False):
+                    return
+                if hasattr(self, 'stack') and self.stack.get_visible_child_name() == 'catalog':
+                    val = adj.get_value()
+                    if val > 0.0 or (adj.get_upper() - adj.get_page_size()) > 0.0:
+                        self._catalog_saved_scroll = val
+
+            vadj.connect('value-changed', _track_scroll)
 
         return builder.get_object('catalog_page')
 
@@ -178,6 +226,8 @@ class CatalogUI:
         request_id = self._catalog_request_id
 
         if reset:
+            self._catalog_saved_scroll = 0.0
+            self._last_catalog_card = None
             self._set_more_controls(visible=False, loading=False)
             self.catalog_page = 0
             self.clear_list(self.catalog_grid)
@@ -290,7 +340,11 @@ class CatalogUI:
             details.append(str(media['seasonYear']))
         detail_label.set_text(' · '.join(details))
         choice.set_tooltip_text(title)
-        choice.connect('clicked', lambda *_args, item=media: self.open_anime(item, origin='catalog'))
+        def _open_card(*_args, item=media, btn=choice):
+            self._last_catalog_card = btn
+            self.open_anime(item, origin='catalog')
+
+        choice.connect('clicked', _open_card)
         self.catalog_grid.append(choice)
 
         cover = (media.get('coverImage') or {}).get('large') or (media.get('coverImage') or {}).get(

@@ -12,6 +12,8 @@ Gtk.Box catalog_page {
     label: _("Em alta no AniList");
     xalign: 0;
     wrap: true;
+    margin-start: 2;
+    margin-end: 2;
 
     styles [
       "catalog-heading",
@@ -31,9 +33,13 @@ Gtk.Box catalog_page {
         row-spacing: 12;
         column-spacing: 10;
         homogeneous: true;
+        valign: start;
         vexpand: false;
         activate-on-single-click: true;
-        margin-bottom: 64;
+        margin-top: 2;
+        margin-start: 2;
+        margin-end: 2;
+        margin-bottom: 72;
 
         styles [
           "catalog-grid",

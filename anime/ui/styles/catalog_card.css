@@ -32,11 +32,11 @@
 }
 
 .catalog-cover {
-  border-radius: 8px;
+  border-radius: 11px 11px 0 0;
 }
 
 .catalog-cover-placeholder {
-  border-radius: 8px;
+  border-radius: 11px 11px 0 0;
   background-color: alpha(currentColor, 0.06);
 }
 

@@ -677,7 +677,7 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
             with (
                 patch('anime.services.app_control.send_mpv_ipc_command', side_effect=_fake_ipc),
                 patch('anime.services.downloader.custom_subtitles_index_path', return_value=tmp_path / 'subtitles.json'),
-                patch('anime.services.downloader.downloads_dir', return_value=tmp_path),
+                patch('anime.storage.settings.downloads_directory', return_value=tmp_path),
             ):
                 res = json.loads(srv.handle_message({
                     'jsonrpc': '2.0',
@@ -704,6 +704,8 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                 self.assertTrue(any(c[0] == 'sub-add' for c in sent_cmds))
                 self.assertIn(['set_property', 'sid', 12], sent_cmds)
                 self.assertIn(['set_property', 'secondary-sid', 18], sent_cmds)
+                self.assertIn(['set_property', 'secondary-sub-pos', 100], sent_cmds)
+                self.assertIn(['set_property', 'secondary-sub-ass-override', 'no'], sent_cmds)
 
                 # Re-checking status with magnet alone (no proxy port) still finds it
                 status = json.loads(srv.handle_message({

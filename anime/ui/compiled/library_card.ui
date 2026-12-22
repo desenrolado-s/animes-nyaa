@@ -15,7 +15,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
     </style>
     <property name="child">
       <object class="GtkButton" id="card_button">
-        <property name="width-request">164</property>
+        <property name="width-request">150</property>
         <property name="halign">3</property>
         <property name="valign">1</property>
         <property name="vexpand">false</property>
@@ -32,8 +32,8 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
               <object class="GtkOverlay">
                 <child>
                   <object class="GtkBox">
-                    <property name="width-request">164</property>
-                    <property name="height-request">232</property>
+                    <property name="width-request">150</property>
+                    <property name="height-request">215</property>
                   </object>
                 </child>
                 <child type="overlay">
@@ -152,8 +152,8 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <child>
               <object class="GtkBox">
                 <property name="orientation">1</property>
-                <property name="spacing">3</property>
-                <property name="margin-top">9</property>
+                <property name="spacing">2</property>
+                <property name="margin-top">8</property>
                 <property name="margin-bottom">10</property>
                 <property name="margin-start">10</property>
                 <property name="margin-end">10</property>
@@ -164,7 +164,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                     <property name="valign">1</property>
                     <property name="wrap">true</property>
                     <property name="wrap-mode">2</property>
-                    <property name="max-width-chars">18</property>
+                    <property name="max-width-chars">16</property>
                     <property name="lines">2</property>
                     <property name="ellipsize">3</property>
                     <style>
@@ -179,7 +179,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                     <property name="label"></property>
                     <property name="xalign">0</property>
                     <property name="single-line-mode">true</property>
-                    <property name="max-width-chars">20</property>
+                    <property name="max-width-chars">16</property>
                     <property name="ellipsize">3</property>
                     <style>
                       <class name="caption"/>

@@ -172,7 +172,7 @@ class DetailUI:
         self.episode_tab_stack.add_named(self.build_results_page(), 'results')
 
         back_to_catalog = builder.get_object('back_to_catalog_button')
-        back_to_catalog.connect('clicked', lambda *_: self.navigate_back_from_anime())
+        back_to_catalog.connect('clicked', lambda *_: self.navigate_back())
         self.anime_tabs.connect('notify::visible-child-name', self.anime_view_changed)
         self.my_list_button.connect('clicked', lambda *_: self.toggle_current_anime_in_list())
         self.mal_track_button.connect('clicked', self.toggle_mal_tracking)
@@ -250,10 +250,15 @@ class DetailUI:
         return builder.get_object('anime_page')
 
     def open_anime(self: AnimeAppProtocol, media, *, origin: str | None = None):
+        current_page = self.stack.get_visible_child_name() if hasattr(self, 'stack') else None
+        if current_page == 'catalog' and getattr(self, 'catalog_scrolled', None) is not None:
+            vadj = self.catalog_scrolled.get_vadjustment()
+            if vadj is not None:
+                self._catalog_saved_scroll = vadj.get_value()
         if origin is not None:
             self._anime_origin_page = origin
-        elif hasattr(self, 'stack') and self.stack.get_visible_child_name() in ('catalog', 'my-list'):
-            self._anime_origin_page = self.stack.get_visible_child_name()
+        elif current_page in ('catalog', 'popular', 'my-list', 'history'):
+            self._anime_origin_page = current_page
         elif not getattr(self, '_anime_origin_page', None):
             self._anime_origin_page = 'catalog'
         self.current_anime = dict(media)
@@ -577,8 +582,13 @@ class DetailUI:
         return False
 
     def navigate_back_from_anime(self: AnimeAppProtocol) -> None:
-        if getattr(self, '_anime_origin_page', 'catalog') == 'my-list':
+        origin = getattr(self, '_anime_origin_page', 'catalog') or 'catalog'
+        if origin == 'popular':
+            self.show_popular()
+        elif origin == 'my-list':
             self.show_my_list()
+        elif origin == 'history':
+            self.show_history()
         else:
             self.show_catalog()
 

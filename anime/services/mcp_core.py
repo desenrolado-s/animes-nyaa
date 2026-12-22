@@ -1326,6 +1326,8 @@ class AnimeMcpServer:
                 if subtitle_sid is not None and int(subtitle_sid) > 0:
                     app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'sid', int(subtitle_sid)])
                 app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'secondary-sid', int(ext_id)])
+                app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'secondary-sub-pos', 100])
+                app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'secondary-sub-ass-override', 'no'])
             else:
                 app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'sid', int(ext_id)])
             return True
