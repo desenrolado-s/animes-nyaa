@@ -14,36 +14,74 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
     </style>
     <child>
       <object class="GtkBox" id="heading">
+        <property name="orientation">0</property>
         <property name="spacing">10</property>
         <property name="valign">3</property>
+        <style>
+          <class name="history-header"/>
+        </style>
         <child>
-          <object class="GtkLabel">
-            <property name="label" translatable="yes">Histórico</property>
-            <property name="xalign">0</property>
-            <property name="wrap">true</property>
+          <object class="GtkBox">
+            <property name="orientation">0</property>
+            <property name="spacing">10</property>
+            <property name="valign">3</property>
             <property name="hexpand">true</property>
-            <style>
-              <class name="title-1"/>
-            </style>
+            <child>
+              <object class="GtkLabel">
+                <property name="label" translatable="yes">Histórico</property>
+                <property name="xalign">0</property>
+                <property name="wrap">true</property>
+                <style>
+                  <class name="title-1"/>
+                </style>
+              </object>
+            </child>
+            <child>
+              <object class="GtkLabel" id="history_count">
+                <property name="label"></property>
+                <property name="xalign">0</property>
+                <property name="valign">3</property>
+                <style>
+                  <class name="history-count-pill"/>
+                </style>
+              </object>
+            </child>
           </object>
         </child>
         <child>
-          <object class="GtkLabel" id="history_count">
-            <property name="label"></property>
-            <property name="xalign">0</property>
-            <property name="wrap">true</property>
+          <object class="GtkSearchEntry" id="history_search_entry">
+            <property name="placeholder-text" translatable="yes">Filtrar histórico…</property>
+            <property name="width-chars">20</property>
+            <property name="max-width-chars">28</property>
+            <property name="valign">3</property>
             <style>
-              <class name="dim-label"/>
+              <class name="history-search-entry"/>
             </style>
           </object>
         </child>
         <child>
           <object class="GtkButton" id="clear_history_button">
-            <property name="label" translatable="yes">Limpar histórico</property>
+            <property name="valign">3</property>
+            <property name="tooltip-text" translatable="yes">Limpar histórico</property>
             <style>
-              <class name="destructive-action"/>
               <class name="history-clear-button"/>
             </style>
+            <property name="child">
+              <object class="GtkBox">
+                <property name="orientation">0</property>
+                <property name="spacing">6</property>
+                <child>
+                  <object class="GtkImage">
+                    <property name="icon-name">user-trash-symbolic</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkLabel">
+                    <property name="label" translatable="yes">Limpar histórico</property>
+                  </object>
+                </child>
+              </object>
+            </property>
           </object>
         </child>
       </object>
@@ -59,6 +97,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <property name="vexpand">true</property>
             <style>
               <class name="boxed-list"/>
+              <class name="history-list"/>
             </style>
             <child type="placeholder">
               <object class="AdwStatusPage">

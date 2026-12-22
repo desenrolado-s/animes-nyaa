@@ -88,6 +88,7 @@ _PT_TO_EN = {
     '{count} episódios': '{count} episodes', 'Abrir': 'Open', 'Remover': 'Remove',
     'Anime adicionado à Minha lista.': 'Anime added to My List.', 'Anime removido da Minha lista.': 'Anime removed from My List.',
     'Histórico': 'History', 'Limpar histórico': 'Clear history', 'Seu histórico está vazio': 'Your history is empty',
+    'Filtrar histórico…': 'Filter history…',
     'Os animes reproduzidos aparecerão aqui.': 'Played anime will appear here.',
     '{count} reproduções no histórico.': '{count} plays in history.', '{count} reproduções': '{count} plays',
     'Anime sem título': 'Untitled anime', 'Reproduzir': 'Play', 'Voltar ao catálogo': 'Back to catalog',

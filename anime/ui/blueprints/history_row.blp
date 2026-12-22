@@ -10,17 +10,91 @@ Adw.ActionRow row {
   ]
 
   [prefix]
-  Gtk.Image {
-    icon-name: "media-playback-start-symbolic";
+  Gtk.Overlay poster_overlay {
+    width-request: 46;
+    height-request: 64;
+    valign: center;
+    overflow: hidden;
+
+    styles [
+      "history-poster-frame",
+    ]
+
+    child: Gtk.Image fallback_icon {
+      icon-name: "media-playback-start-symbolic";
+      pixel-size: 20;
+      halign: center;
+      valign: center;
+
+      styles [
+        "history-poster-fallback",
+      ]
+    };
+
+    [overlay]
+    Gtk.Picture cover_picture {
+      width-request: 46;
+      height-request: 64;
+      content-fit: cover;
+      visible: false;
+
+      styles [
+        "history-poster",
+      ]
+    }
   }
 
   [suffix]
-  Gtk.Button play_button {
-    label: _("Reproduzir");
-  }
+  Gtk.Box row_actions {
+    orientation: horizontal;
+    spacing: 8;
+    valign: center;
 
-  [suffix]
-  Gtk.Button remove_button {
-    label: _("Remover");
+    Gtk.Box progress_box {
+      orientation: vertical;
+      spacing: 4;
+      valign: center;
+      visible: false;
+
+      Gtk.Label resume_badge {
+        label: "";
+        xalign: 1;
+        valign: center;
+
+        styles [
+          "history-resume-pill",
+        ]
+      }
+
+      Gtk.ProgressBar progress_bar {
+        valign: center;
+        width-request: 96;
+
+        styles [
+          "history-progress",
+        ]
+      }
+    }
+
+    Gtk.Button play_button {
+      label: _("Reproduzir");
+      valign: center;
+
+      styles [
+        "history-play-button",
+      ]
+    }
+
+    Gtk.Button remove_button {
+      icon-name: "user-trash-symbolic";
+      tooltip-text: _("Remover");
+      valign: center;
+
+      styles [
+        "flat",
+        "circular",
+        "history-remove-button",
+      ]
+    }
   }
 }

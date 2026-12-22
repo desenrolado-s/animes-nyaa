@@ -3,8 +3,111 @@
 .history-page {
 }
 
+.history-header {
+  padding-bottom: 4px;
+}
+
+.history-count-pill {
+  font-size: 0.78em;
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background-color: alpha(currentColor, 0.08);
+  color: alpha(currentColor, 0.72);
+}
+
+.history-search-entry {
+  min-height: 34px;
+  border-radius: 10px;
+}
+
 .history-clear-button {
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: 10px;
+  background-color: alpha(currentColor, 0.055);
+  border: 1px solid alpha(currentColor, 0.08);
+  color: alpha(currentColor, 0.82);
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.history-clear-button:hover:not(:disabled) {
+  background-color: alpha(@destructive_bg_color, 0.14);
+  border-color: alpha(@destructive_bg_color, 0.28);
+  color: @destructive_color;
+}
+
+.history-clear-button:disabled {
+  opacity: 0.45;
+}
+
+.history-list {
+  border-radius: 14px;
 }
 
 .history-row {
+  min-height: 82px;
+  padding-top: 6px;
+  padding-bottom: 6px;
+  transition: background-color 140ms ease;
+}
+
+.history-row:hover {
+  background-color: alpha(currentColor, 0.03);
+}
+
+.history-poster-frame {
+  border-radius: 8px;
+  background-color: alpha(currentColor, 0.08);
+  border: 1px solid alpha(currentColor, 0.08);
+  margin-top: 4px;
+  margin-bottom: 4px;
+}
+
+.history-poster-fallback {
+  opacity: 0.5;
+}
+
+.history-poster {
+  border-radius: 7px;
+}
+
+.history-resume-pill {
+  font-size: 0.75em;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: alpha(@accent_bg_color, 0.16);
+  color: @accent_color;
+}
+
+.history-progress trough {
+  min-height: 4px;
+  border-radius: 999px;
+  background-color: alpha(currentColor, 0.12);
+}
+
+.history-progress progress {
+  min-height: 4px;
+  border-radius: 999px;
+  background-color: @accent_bg_color;
+}
+
+.history-play-button {
+  min-height: 32px;
+  min-width: 96px;
+  padding: 4px 12px;
+  border-radius: 999px;
+}
+
+.history-remove-button {
+  min-width: 32px;
+  min-height: 32px;
+  color: alpha(currentColor, 0.55);
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.history-remove-button:hover {
+  background-color: alpha(@destructive_bg_color, 0.14);
+  color: @destructive_color;
 }
