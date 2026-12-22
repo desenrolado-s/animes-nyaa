@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections import deque
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.request import Request, urlopen
@@ -23,6 +24,10 @@ if TYPE_CHECKING:
     from .contracts import AnimeAppProtocol
 
 _CATALOG_CHUNK_SIZE = 6
+_CATALOG_MAX_MOUNTED_CARDS = 60
+_CATALOG_WINDOW_STEP = 12
+_CATALOG_EDGE_MARGIN_PX = 240.0
+_CATALOG_DEFAULT_COLUMNS = 6
 
 
 class CatalogUI:
@@ -139,20 +144,249 @@ class CatalogUI:
 
         self._install_smooth_scroll(self.catalog_scrolled)
         self._catalog_saved_scroll = 0.0
+        self._catalog_last_scroll_val = 0.0
         self._restoring_catalog_scroll = False
+        self._reset_catalog_window_state()
         vadj = self.catalog_scrolled.get_vadjustment()
         if vadj is not None:
             def _track_scroll(adj: Gtk.Adjustment) -> None:
-                if getattr(self, '_restoring_catalog_scroll', False):
+                if getattr(self, '_restoring_catalog_scroll', False) or getattr(
+                    self, '_adjusting_catalog_window', False
+                ):
                     return
                 if hasattr(self, 'stack') and self.stack.get_visible_child_name() == 'catalog':
                     val = adj.get_value()
+                    prev_val = float(getattr(self, '_catalog_last_scroll_val', val))
+                    self._catalog_last_scroll_val = val
                     if val > 0.0 or (adj.get_upper() - adj.get_page_size()) > 0.0:
                         self._catalog_saved_scroll = val
+                    direction = -1 if val < prev_val - 0.5 else (1 if val > prev_val + 0.5 else 0)
+                    if direction != 0:
+                        self._schedule_catalog_window_update(direction)
 
             vadj.connect('value-changed', _track_scroll)
 
         return builder.get_object('catalog_page')
+
+    def _schedule_catalog_window_update(self: AnimeAppProtocol, direction: int) -> None:
+        self._catalog_pending_scroll_dir = direction
+        if getattr(self, '_catalog_window_source', 0):
+            return
+
+        def _run_update() -> bool:
+            self._catalog_window_source = 0
+            if getattr(self, '_restoring_catalog_scroll', False) or getattr(
+                self, '_adjusting_catalog_window', False
+            ):
+                return False
+            scrolled = getattr(self, 'catalog_scrolled', None)
+            if scrolled is None:
+                return False
+            vadj = scrolled.get_vadjustment()
+            if vadj is None:
+                return False
+            pending_dir = int(getattr(self, '_catalog_pending_scroll_dir', 0))
+            self._catalog_pending_scroll_dir = 0
+            self._update_catalog_window_for_scroll(vadj, direction=pending_dir)
+            return False
+
+        self._catalog_window_source = GLib.idle_add(_run_update)
+
+    def _reset_catalog_window_state(self: AnimeAppProtocol) -> None:
+        window_source = getattr(self, '_catalog_window_source', 0)
+        if window_source:
+            GLib.source_remove(window_source)
+        self._catalog_window_source = 0
+        self._catalog_pending_scroll_dir = 0
+        self._catalog_last_scroll_val = 0.0
+        self._release_mounted_catalog_cards()
+        self._catalog_items = []
+        self._catalog_window_start = 0
+        self._catalog_window_end = 0
+        self._catalog_mounted_cards = deque()
+        self._adjusting_catalog_window = False
+
+    def _release_mounted_catalog_cards(self: AnimeAppProtocol) -> None:
+        mounted = getattr(self, '_catalog_mounted_cards', None)
+        if not mounted:
+            return
+        while mounted:
+            _choice, picture = mounted.popleft()
+            picture.set_paintable(None)
+
+    def _catalog_column_count(self: AnimeAppProtocol) -> int:
+        grid = getattr(self, 'catalog_grid', None)
+        if grid is None:
+            return _CATALOG_DEFAULT_COLUMNS
+        first = grid.get_first_child()
+        if first is None:
+            return _CATALOG_DEFAULT_COLUMNS
+        first_y = first.get_allocation().y
+        if first.get_width() <= 0 or first.get_height() <= 0:
+            return _CATALOG_DEFAULT_COLUMNS
+        cols = 0
+        child = first
+        while child is not None:
+            alloc = child.get_allocation()
+            if alloc.y != first_y:
+                break
+            cols += 1
+            child = child.get_next_sibling()
+        return max(1, cols)
+
+    def _catalog_row_height(self: AnimeAppProtocol, cols: int) -> float:
+        grid = getattr(self, 'catalog_grid', None)
+        if grid is None:
+            return 0.0
+        first = grid.get_first_child()
+        if first is None:
+            return 0.0
+        row_spacing = float(grid.get_row_spacing())
+        first_height = float(first.get_height())
+        if cols > 0:
+            idx = 0
+            child = first
+            while child is not None and idx < cols:
+                child = child.get_next_sibling()
+                idx += 1
+            if child is not None:
+                delta = float(child.get_allocation().y - first.get_allocation().y)
+                if delta > 0.0:
+                    return delta
+        if first_height > 0.0:
+            return first_height + row_spacing
+        return 0.0
+
+    def _remove_flowbox_card(
+        self: AnimeAppProtocol, choice: Gtk.Widget, picture: Gtk.Picture
+    ) -> None:
+        picture.set_paintable(None)
+        grid = getattr(self, 'catalog_grid', None)
+        if grid is None:
+            return
+        parent = choice.get_parent()
+        if isinstance(parent, Gtk.FlowBoxChild) and parent.get_parent() is grid:
+            grid.remove(parent)
+        elif parent is grid:
+            grid.remove(choice)
+
+    def _trim_catalog_top(
+        self: AnimeAppProtocol, *, max_cards: int = _CATALOG_MAX_MOUNTED_CARDS
+    ) -> tuple[int, float]:
+        mounted = getattr(self, '_catalog_mounted_cards', None)
+        if not mounted or len(mounted) <= max_cards:
+            return 0, 0.0
+        cols = self._catalog_column_count()
+        excess = len(mounted) - max_cards
+        drop = ((excess + cols - 1) // cols) * cols
+        max_drop = max(0, len(mounted) - cols)
+        drop = min(drop, max_drop)
+        if drop <= 0:
+            return 0, 0.0
+        row_height = self._catalog_row_height(cols)
+        removed = 0
+        while removed < drop and mounted:
+            choice, picture = mounted.popleft()
+            self._remove_flowbox_card(choice, picture)
+            removed += 1
+        self._catalog_window_start = getattr(self, '_catalog_window_start', 0) + removed
+        rows_removed = removed / cols if cols > 0 else 0.0
+        return removed, rows_removed * row_height
+
+    def _trim_catalog_bottom(
+        self: AnimeAppProtocol, *, max_cards: int = _CATALOG_MAX_MOUNTED_CARDS
+    ) -> int:
+        mounted = getattr(self, '_catalog_mounted_cards', None)
+        if not mounted or len(mounted) <= max_cards:
+            return 0
+        cols = self._catalog_column_count()
+        excess = len(mounted) - max_cards
+        drop = ((excess + cols - 1) // cols) * cols
+        max_drop = max(0, len(mounted) - cols)
+        drop = min(drop, max_drop)
+        if drop <= 0:
+            return 0
+        removed = 0
+        while removed < drop and mounted:
+            choice, picture = mounted.pop()
+            self._remove_flowbox_card(choice, picture)
+            removed += 1
+        self._catalog_window_end = getattr(self, '_catalog_window_end', 0) - removed
+        return removed
+
+    def _adjust_catalog_scroll(self: AnimeAppProtocol, delta_y: float) -> None:
+        if abs(delta_y) < 0.5:
+            return
+        scrolled = getattr(self, 'catalog_scrolled', None)
+        if scrolled is None:
+            return
+        vadj = scrolled.get_vadjustment()
+        if vadj is None:
+            return
+        shifter = getattr(scrolled, '_shift_smooth_scroll', None)
+        if callable(shifter):
+            shifter(delta_y)
+            new_val = vadj.get_value()
+        else:
+            new_val = max(0.0, vadj.get_value() + delta_y)
+            vadj.set_value(new_val)
+        self._catalog_saved_scroll = new_val
+        self._catalog_last_scroll_val = new_val
+
+    def _update_catalog_window_for_scroll(
+        self: AnimeAppProtocol, adj: Gtk.Adjustment, *, direction: int = 0
+    ) -> None:
+        items = getattr(self, '_catalog_items', None)
+        mounted = getattr(self, '_catalog_mounted_cards', None)
+        if not items or mounted is None:
+            return
+        if getattr(self, '_catalog_append_source', 0):
+            return
+        upper = adj.get_upper()
+        page_size = adj.get_page_size()
+        if upper <= page_size:
+            return
+        val = adj.get_value()
+        window_start = getattr(self, '_catalog_window_start', 0)
+        window_end = getattr(self, '_catalog_window_end', 0)
+        cols = self._catalog_column_count()
+        step = max(cols, ((_CATALOG_WINDOW_STEP + cols - 1) // cols) * cols)
+        row_height = self._catalog_row_height(cols)
+
+        # Scrolling near the top: re-mount earlier cards and trim excess from the bottom.
+        if direction <= 0 and val <= _CATALOG_EDGE_MARGIN_PX and window_start > 0:
+            self._adjusting_catalog_window = True
+            try:
+                new_start = max(0, window_start - step)
+                to_prepend = items[new_start:window_start]
+                for media in reversed(to_prepend):
+                    self.add_media_card(media, prepend=True)
+                self._catalog_window_start = new_start
+                self._trim_catalog_bottom()
+                rows_added = len(to_prepend) / cols if cols > 0 else 0.0
+                self._adjust_catalog_scroll(rows_added * row_height)
+            finally:
+                self._adjusting_catalog_window = False
+            return
+
+        # Scrolling near the bottom: re-mount later cards and trim excess from the top.
+        distance_from_bottom = upper - (val + page_size)
+        if (
+            direction >= 0
+            and distance_from_bottom <= _CATALOG_EDGE_MARGIN_PX
+            and window_end < len(items)
+        ):
+            self._adjusting_catalog_window = True
+            try:
+                new_end = min(len(items), window_end + step)
+                to_append = items[window_end:new_end]
+                for media in to_append:
+                    self.add_media_card(media)
+                self._catalog_window_end = new_end
+                _removed, shift_y = self._trim_catalog_top()
+                self._adjust_catalog_scroll(-shift_y)
+            finally:
+                self._adjusting_catalog_window = False
 
     def _start_more_spinner(self: AnimeAppProtocol) -> None:
         """Start the VSync-synchronized frame-clock spinner animation."""
@@ -259,6 +493,7 @@ class CatalogUI:
             self._last_catalog_card = None
             self._set_more_controls(visible=False, loading=False)
             self.catalog_page = 0
+            self._reset_catalog_window_state()
             self.clear_list(self.catalog_grid)
             self.show_notice('Buscando no AniList…')
         else:
@@ -317,15 +552,39 @@ class CatalogUI:
             else 'Nenhum anime encontrado no AniList.'
         )
 
+        if reset:
+            self._reset_catalog_window_state()
+        if not hasattr(self, '_catalog_items'):
+            self._catalog_items = []
+        if not hasattr(self, '_catalog_mounted_cards'):
+            self._catalog_mounted_cards = deque()
+        if not hasattr(self, '_catalog_window_start'):
+            self._catalog_window_start = 0
+        if not hasattr(self, '_catalog_window_end'):
+            self._catalog_window_end = 0
+
         if not rows:
             self._set_more_controls(visible=self.catalog_has_next, loading=False)
             return False
 
+        self._catalog_items.extend(rows)
+
+        def _append_batch(batch_rows):
+            self._adjusting_catalog_window = True
+            try:
+                for media in batch_rows:
+                    self.add_media_card(media)
+                self._catalog_window_end += len(batch_rows)
+                _removed, shift_y = self._trim_catalog_top()
+                if shift_y > 0.0:
+                    self._adjust_catalog_scroll(-shift_y)
+            finally:
+                self._adjusting_catalog_window = False
+
         # Append cards in small idle batches so the frame clock keeps animations fluid.
         index = 0
         if reset:
-            for media in rows[:_CATALOG_CHUNK_SIZE]:
-                self.add_media_card(media)
+            _append_batch(rows[:_CATALOG_CHUNK_SIZE])
             index = _CATALOG_CHUNK_SIZE
             if index >= len(rows):
                 self._set_more_controls(visible=self.catalog_has_next, loading=False)
@@ -340,8 +599,7 @@ class CatalogUI:
                 return False
             start = pending['index']
             end = min(start + _CATALOG_CHUNK_SIZE, len(rows))
-            for media in rows[start:end]:
-                self.add_media_card(media)
+            _append_batch(rows[start:end])
             pending['index'] = end
             if end >= len(rows):
                 self._catalog_append_source = 0
@@ -352,7 +610,7 @@ class CatalogUI:
         self._catalog_append_source = GLib.idle_add(append_chunk)
         return False
 
-    def add_media_card(self: AnimeAppProtocol, media):
+    def add_media_card(self: AnimeAppProtocol, media, *, prepend: bool = False):
         title = anilist.display_title(media)
         builder = load_ui('catalog_card')
         choice = builder.get_object('card_button')
@@ -374,7 +632,19 @@ class CatalogUI:
             self.open_anime(item, origin='catalog')
 
         choice.connect('clicked', _open_card)
-        self.catalog_grid.append(choice)
+        if prepend:
+            self.catalog_grid.insert(choice, 0)
+        else:
+            self.catalog_grid.append(choice)
+
+        mounted = getattr(self, '_catalog_mounted_cards', None)
+        if mounted is None:
+            mounted = deque()
+            self._catalog_mounted_cards = mounted
+        if prepend:
+            mounted.appendleft((choice, picture))
+        else:
+            mounted.append((choice, picture))
 
         cover = (media.get('coverImage') or {}).get('large') or (media.get('coverImage') or {}).get(
             'medium'
@@ -408,6 +678,8 @@ class CatalogUI:
 
     @staticmethod
     def set_cover(picture, cover_stack, future):
+        if picture.get_parent() is None or cover_stack.get_parent() is None:
+            return False
         try:
             result = future.result()
             texture = (
