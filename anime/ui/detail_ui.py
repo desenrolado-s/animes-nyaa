@@ -175,6 +175,12 @@ class DetailUI:
         back_to_catalog.connect('clicked', lambda *_: self.navigate_back())
         self.anime_tabs.connect('notify::visible-child-name', self.anime_view_changed)
         self.my_list_button.connect('clicked', lambda *_: self.toggle_current_anime_in_list())
+        self.set_pointer_cursor(self.anime_poster)
+        self.anime_poster.set_tooltip_text(tr('Clique para ampliar a capa'))
+        poster_click = Gtk.GestureClick.new()
+        poster_click.set_button(1)
+        poster_click.connect('released', lambda *_: self.open_poster_lightbox())
+        self.anime_poster.add_controller(poster_click)
         self.mal_track_button.connect('clicked', self.toggle_mal_tracking)
         self.mal_edit_button.connect('clicked', self.open_mal_editor)
         self.episode_search.connect('search-changed', self.filter_episodes)
@@ -480,6 +486,115 @@ class DetailUI:
         except Exception:
             self.anime_poster.set_paintable(None)
         return False
+
+    def _ensure_poster_lightbox(self: AnimeAppProtocol):
+        existing = getattr(self, '_poster_lightbox_revealer', None)
+        if existing is not None:
+            return existing
+        overlay = getattr(self, 'main_overlay', None)
+        if overlay is None:
+            return None
+
+        revealer = Gtk.Revealer()
+        revealer.set_transition_type(Gtk.RevealerTransitionType.CROSSFADE)
+        revealer.set_transition_duration(200)
+        revealer.set_halign(Gtk.Align.FILL)
+        revealer.set_valign(Gtk.Align.FILL)
+        revealer.set_can_target(False)
+        revealer.set_reveal_child(False)
+
+        backdrop = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        backdrop.set_hexpand(True)
+        backdrop.set_vexpand(True)
+        backdrop.set_halign(Gtk.Align.FILL)
+        backdrop.set_valign(Gtk.Align.FILL)
+        backdrop.add_css_class('poster-lightbox-backdrop')
+
+        close_button = Gtk.Button.new_from_icon_name('window-close-symbolic')
+        close_button.set_tooltip_text(tr('Fechar'))
+        close_button.set_halign(Gtk.Align.END)
+        close_button.set_valign(Gtk.Align.START)
+        close_button.add_css_class('circular')
+        close_button.add_css_class('poster-lightbox-close')
+        close_button.connect('clicked', lambda *_: self.close_poster_lightbox())
+        self.set_pointer_cursor(close_button)
+
+        content_overlay = Gtk.Overlay()
+        content_overlay.set_hexpand(True)
+        content_overlay.set_vexpand(True)
+
+        center_box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)
+        center_box.set_halign(Gtk.Align.CENTER)
+        center_box.set_valign(Gtk.Align.CENTER)
+        center_box.set_margin_top(28)
+        center_box.set_margin_bottom(28)
+        center_box.set_margin_start(36)
+        center_box.set_margin_end(36)
+
+        picture = Gtk.Picture()
+        picture.set_content_fit(Gtk.ContentFit.CONTAIN)
+        picture.set_can_shrink(True)
+        picture.set_size_request(360, 510)
+        picture.add_css_class('poster-lightbox-image')
+        center_box.append(picture)
+
+        title_label = Gtk.Label()
+        title_label.set_halign(Gtk.Align.CENTER)
+        title_label.set_justify(Gtk.Justification.CENTER)
+        title_label.set_wrap(True)
+        title_label.add_css_class('poster-lightbox-title')
+        center_box.append(title_label)
+
+        content_overlay.set_child(center_box)
+        content_overlay.add_overlay(close_button)
+        backdrop.append(content_overlay)
+        revealer.set_child(backdrop)
+        overlay.add_overlay(revealer)
+
+        dismiss_click = Gtk.GestureClick.new()
+        dismiss_click.set_button(1)
+        dismiss_click.connect('released', lambda *_: self.close_poster_lightbox())
+        backdrop.add_controller(dismiss_click)
+
+        key_ctrl = Gtk.EventControllerKey.new()
+        key_ctrl.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+
+        def on_key(_ctrl, keyval, _keycode, _state):
+            if keyval == Gdk.KEY_Escape and revealer.get_reveal_child():
+                self.close_poster_lightbox()
+                return True
+            return False
+
+        key_ctrl.connect('key-pressed', on_key)
+        window = getattr(self, 'window', None)
+        if window is not None:
+            window.add_controller(key_ctrl)
+
+        self._poster_lightbox_revealer = revealer
+        self._poster_lightbox_picture = picture
+        self._poster_lightbox_title = title_label
+        return revealer
+
+    def open_poster_lightbox(self: AnimeAppProtocol) -> None:
+        paintable = self.anime_poster.get_paintable()
+        if paintable is None:
+            return
+        revealer = self._ensure_poster_lightbox()
+        if revealer is None:
+            return
+        self._poster_lightbox_picture.set_paintable(paintable)
+        title = (self.current_anime or {}).get('display_title') or ''
+        self._poster_lightbox_title.set_text(title)
+        self._poster_lightbox_title.set_visible(bool(title))
+        revealer.set_can_target(True)
+        revealer.set_reveal_child(True)
+
+    def close_poster_lightbox(self: AnimeAppProtocol) -> None:
+        revealer = getattr(self, '_poster_lightbox_revealer', None)
+        if revealer is None:
+            return
+        revealer.set_can_target(False)
+        revealer.set_reveal_child(False)
 
     def populate_episodes(self: AnimeAppProtocol, count):
         self.clear_list(self.episode_list)

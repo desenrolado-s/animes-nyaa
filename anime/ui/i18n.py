@@ -96,6 +96,7 @@ _PT_TO_EN = {
     'Prévia · 15s': 'Preview · 15s',
     'Prévia · 1 min': 'Preview · 1 min',
     'Prévia · carregando 1 min…': 'Preview · buffering 1 min…',
+    'Clique para ampliar a capa': 'Click to enlarge cover',
     'Os animes reproduzidos aparecerão aqui.': 'Played anime will appear here.',
     '{count} reproduções no histórico.': '{count} plays in history.', '{count} reproduções': '{count} plays',
     'Anime sem título': 'Untitled anime', 'Reproduzir': 'Play', 'Voltar ao catálogo': 'Back to catalog',

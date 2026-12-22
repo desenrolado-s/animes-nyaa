@@ -4,6 +4,36 @@
 }
 
 .anime-poster {
+  border-radius: 10px;
+}
+
+.poster-lightbox-backdrop {
+  background-color: rgba(10, 10, 14, 0.84);
+}
+
+.poster-lightbox-image {
+  border-radius: 12px;
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.65);
+}
+
+.poster-lightbox-title {
+  color: #f4f4f5;
+  font-size: 1.08em;
+  font-weight: 700;
+}
+
+.poster-lightbox-close {
+  margin-top: 18px;
+  margin-right: 18px;
+  min-width: 36px;
+  min-height: 36px;
+  background-color: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  transition: background-color 140ms ease;
+}
+
+.poster-lightbox-close:hover {
+  background-color: rgba(255, 255, 255, 0.24);
 }
 
 .anime-overview-title {
