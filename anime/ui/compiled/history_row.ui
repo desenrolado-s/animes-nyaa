@@ -16,6 +16,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
       <object class="GtkOverlay" id="poster_overlay">
         <property name="width-request">46</property>
         <property name="height-request">64</property>
+        <property name="halign">3</property>
         <property name="valign">3</property>
         <property name="overflow">1</property>
         <style>
@@ -36,6 +37,7 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
           <object class="GtkPicture" id="cover_picture">
             <property name="width-request">46</property>
             <property name="height-request">64</property>
+            <property name="can-shrink">true</property>
             <property name="content-fit">2</property>
             <property name="visible">false</property>
             <style>
@@ -53,13 +55,15 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <child>
           <object class="GtkBox" id="progress_box">
             <property name="orientation">1</property>
-            <property name="spacing">4</property>
+            <property name="spacing">5</property>
             <property name="valign">3</property>
+            <property name="halign">2</property>
             <property name="visible">false</property>
             <child>
               <object class="GtkLabel" id="resume_badge">
                 <property name="label"></property>
-                <property name="xalign">1</property>
+                <property name="xalign">0.5</property>
+                <property name="halign">2</property>
                 <property name="valign">3</property>
                 <style>
                   <class name="history-resume-pill"/>
@@ -69,7 +73,8 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             <child>
               <object class="GtkProgressBar" id="progress_bar">
                 <property name="valign">3</property>
-                <property name="width-request">96</property>
+                <property name="halign">2</property>
+                <property name="width-request">120</property>
                 <style>
                   <class name="history-progress"/>
                 </style>

@@ -13,28 +13,38 @@
   padding: 3px 10px;
   border-radius: 999px;
   background-color: alpha(currentColor, 0.08);
-  color: alpha(currentColor, 0.72);
+  color: alpha(currentColor, 0.78);
 }
 
 .history-search-entry {
   min-height: 34px;
-  border-radius: 10px;
+  border-radius: 8px;
+}
+
+.history-search-entry:focus-visible {
+  outline: 2px solid alpha(currentColor, 0.28);
+  outline-offset: -2px;
 }
 
 .history-clear-button {
   min-height: 34px;
   padding: 4px 12px;
-  border-radius: 10px;
-  background-color: alpha(currentColor, 0.055);
-  border: 1px solid alpha(currentColor, 0.08);
+  border-radius: 8px;
+  background-color: alpha(currentColor, 0.04);
+  border: 1px solid alpha(currentColor, 0.09);
   color: alpha(currentColor, 0.82);
   transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
 }
 
 .history-clear-button:hover:not(:disabled) {
-  background-color: alpha(@destructive_bg_color, 0.14);
-  border-color: alpha(@destructive_bg_color, 0.28);
-  color: @destructive_color;
+  background-color: alpha(currentColor, 0.08);
+  border-color: alpha(currentColor, 0.14);
+  color: @semantic_danger_fg;
+}
+
+.history-clear-button:focus-visible {
+  outline: 2px solid alpha(currentColor, 0.28);
+  outline-offset: -2px;
 }
 
 .history-clear-button:disabled {
@@ -42,7 +52,9 @@
 }
 
 .history-list {
-  border-radius: 14px;
+  border-radius: 12px;
+  background-color: alpha(currentColor, 0.04);
+  border: 1px solid alpha(currentColor, 0.09);
 }
 
 .history-row {
@@ -53,13 +65,17 @@
 }
 
 .history-row:hover {
-  background-color: alpha(currentColor, 0.03);
+  background-color: alpha(currentColor, 0.08);
+}
+
+.history-row:focus-visible {
+  outline: 2px solid alpha(currentColor, 0.28);
+  outline-offset: -2px;
 }
 
 .history-poster-frame {
   border-radius: 8px;
-  background-color: alpha(currentColor, 0.08);
-  border: 1px solid alpha(currentColor, 0.08);
+  background-color: alpha(currentColor, 0.06);
   margin-top: 4px;
   margin-bottom: 4px;
 }
@@ -69,16 +85,16 @@
 }
 
 .history-poster {
-  border-radius: 7px;
+  border-radius: 8px;
 }
 
 .history-resume-pill {
   font-size: 0.75em;
   font-weight: 600;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
-  background-color: alpha(@accent_bg_color, 0.16);
-  color: @accent_color;
+  background-color: alpha(@semantic_info, 0.2);
+  color: @semantic_info_fg;
 }
 
 .history-progress trough {
@@ -97,17 +113,23 @@
   min-height: 32px;
   min-width: 96px;
   padding: 4px 12px;
-  border-radius: 999px;
+  border-radius: 8px;
 }
 
 .history-remove-button {
   min-width: 32px;
   min-height: 32px;
+  border-radius: 8px;
   color: alpha(currentColor, 0.55);
   transition: background-color 140ms ease, color 140ms ease;
 }
 
 .history-remove-button:hover {
-  background-color: alpha(@destructive_bg_color, 0.14);
-  color: @destructive_color;
+  background-color: alpha(@semantic_danger, 0.14);
+  color: @semantic_danger_fg;
+}
+
+.history-remove-button:focus-visible {
+  outline: 2px solid alpha(currentColor, 0.28);
+  outline-offset: -2px;
 }

@@ -1,19 +1,48 @@
 /* Individual anime card styles in the catalog grid (catalog_card.blp). */
 
-.catalog-card-button {}
+.catalog-card-button {
+}
 
 .catalog-card {
   padding: 0;
+  border-radius: 12px;
+  background-color: alpha(currentColor, 0.04);
+  border: 1px solid alpha(currentColor, 0.09);
+  box-shadow: none;
+  transition: background-color 140ms ease, border-color 140ms ease;
 }
 
-.catalog-cover {}
+.catalog-card:hover {
+  background-color: alpha(currentColor, 0.08);
+  border-color: alpha(currentColor, 0.14);
+}
+
+.catalog-card:active {
+  background-color: alpha(currentColor, 0.12);
+  border-color: alpha(currentColor, 0.16);
+}
+
+.catalog-card:focus {
+  outline: none;
+}
+
+.catalog-card:focus-visible {
+  outline: 2px solid alpha(currentColor, 0.28);
+  outline-offset: -2px;
+}
+
+.catalog-cover {
+  border-radius: 8px;
+}
 
 .catalog-cover-placeholder {
-  background-color: alpha(currentColor, 0.2);
+  border-radius: 8px;
+  background-color: alpha(currentColor, 0.06);
 }
 
 .catalog-card-title {
   min-height: 2.5em;
 }
 
-.catalog-card-detail {}
+.catalog-card-detail {
+}

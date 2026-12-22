@@ -12,27 +12,42 @@
 .settings-window .settings-dropdown {
   min-width: 136px;
   min-height: 32px;
+  border-radius: 8px;
 }
 
 .settings-window .settings-spin {
   min-width: 116px;
   min-height: 32px;
+  border-radius: 8px;
 }
 
 .settings-window .settings-entry {
   min-width: 248px;
   min-height: 32px;
+  border-radius: 8px;
 }
 
 .settings-window .settings-entry-compact {
   min-width: 184px;
   min-height: 32px;
+  border-radius: 8px;
 }
 
 .settings-window .settings-button {
   min-height: 32px;
   padding-left: 12px;
   padding-right: 12px;
+  border-radius: 8px;
+}
+
+.settings-window .settings-button:focus-visible,
+.settings-window .settings-link-button:focus-visible,
+.settings-window .settings-entry:focus-visible,
+.settings-window .settings-entry-compact:focus-visible,
+.settings-window .settings-spin:focus-visible,
+.settings-window .settings-dropdown > button:focus-visible {
+  outline: 2px solid alpha(currentColor, 0.28);
+  outline-offset: -2px;
 }
 
 .settings-window .settings-button-fixed {
@@ -45,6 +60,7 @@
 
 .settings-window .settings-link-button {
   min-width: 108px;
+  border-radius: 8px;
 }
 
 .settings-window .settings-status-label {

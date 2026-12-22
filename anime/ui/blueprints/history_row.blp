@@ -13,6 +13,7 @@ Adw.ActionRow row {
   Gtk.Overlay poster_overlay {
     width-request: 46;
     height-request: 64;
+    halign: center;
     valign: center;
     overflow: hidden;
 
@@ -35,6 +36,7 @@ Adw.ActionRow row {
     Gtk.Picture cover_picture {
       width-request: 46;
       height-request: 64;
+      can-shrink: true;
       content-fit: cover;
       visible: false;
 
@@ -52,13 +54,15 @@ Adw.ActionRow row {
 
     Gtk.Box progress_box {
       orientation: vertical;
-      spacing: 4;
+      spacing: 5;
       valign: center;
+      halign: end;
       visible: false;
 
       Gtk.Label resume_badge {
         label: "";
-        xalign: 1;
+        xalign: 0.5;
+        halign: end;
         valign: center;
 
         styles [
@@ -68,7 +72,8 @@ Adw.ActionRow row {
 
       Gtk.ProgressBar progress_bar {
         valign: center;
-        width-request: 96;
+        halign: end;
+        width-request: 120;
 
         styles [
           "history-progress",
