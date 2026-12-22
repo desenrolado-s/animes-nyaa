@@ -1,0 +1,450 @@
+"""Public Jikan v4 client for MyAnimeList top-rated and most-popular anime rankings."""
+
+from __future__ import annotations
+
+import json
+import random
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+API_URL = 'https://api.jikan.moe/v4/top/anime'
+PAGE_LIMIT = 25
+DEFAULT_MIN_ITEMS = 100
+DEFAULT_MAX_PAGES = 5
+CACHE_TTL = 6 * 60 * 60
+REQUEST_INTERVAL = 0.4
+MAX_RETRIES = 3
+TIMEOUT = 15
+
+RANKING_TOP = 'top'
+RANKING_POPULAR = 'popular'
+_VALID_RANKINGS = (RANKING_TOP, RANKING_POPULAR)
+
+_FORMAT_MAP = {
+    'tv': 'TV',
+    'movie': 'MOVIE',
+    'ova': 'OVA',
+    'ona': 'ONA',
+    'special': 'SPECIAL',
+    'music': 'MUSIC',
+    'cm': 'CM',
+    'pv': 'PV',
+    'tv special': 'TV_SPECIAL',
+}
+
+_STATUS_MAP = {
+    'finished airing': 'FINISHED',
+    'currently airing': 'RELEASING',
+    'not yet aired': 'NOT_YET_RELEASED',
+}
+
+_cache_lock = threading.Lock()
+_memory_cache: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+
+
+def _validate_ranking(ranking: str) -> str:
+    if ranking not in _VALID_RANKINGS:
+        raise ValueError(f'Unknown ranking {ranking!r}; expected one of {_VALID_RANKINGS}.')
+    return ranking
+
+
+def _cache_path(ranking: str) -> Path:
+    _validate_ranking(ranking)
+    return Path.home() / '.cache' / 'anime-nyaa' / 'popular' / f'{ranking}.json'
+
+
+def _read_disk_cache(
+    ranking: str,
+    *,
+    cache_ttl: float = CACHE_TTL,
+    allow_stale: bool = False,
+) -> tuple[float, list[dict[str, Any]]] | None:
+    path = _cache_path(ranking)
+    try:
+        payload = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    fetched_at = payload.get('fetched_at')
+    items = payload.get('items')
+    if not isinstance(fetched_at, (int, float)) or not isinstance(items, list):
+        return None
+    if not allow_stale and (time.time() - fetched_at) > cache_ttl:
+        return None
+    return float(fetched_at), [item for item in items if isinstance(item, dict)]
+
+
+def _write_disk_cache(ranking: str, items: list[dict[str, Any]], fetched_at: float) -> None:
+    path = _cache_path(ranking)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            'ranking': ranking,
+            'fetched_at': fetched_at,
+            'items': items,
+        }
+        tmp = path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def get_cached_ranking(
+    ranking: str = RANKING_TOP,
+    *,
+    cache_ttl: float = CACHE_TTL,
+    allow_stale: bool = False,
+) -> list[dict[str, Any]] | None:
+    """Return cached entries for *ranking* if available and fresh (or stale if allowed)."""
+    _validate_ranking(ranking)
+    now = time.time()
+    with _cache_lock:
+        entry = _memory_cache.get(ranking)
+        if entry is not None:
+            fetched_at, items = entry
+            if allow_stale or (now - fetched_at) <= cache_ttl:
+                return [dict(item) for item in items]
+
+    disk = _read_disk_cache(ranking, cache_ttl=cache_ttl, allow_stale=allow_stale)
+    if disk is None:
+        return None
+    fetched_at, items = disk
+    with _cache_lock:
+        _memory_cache[ranking] = (fetched_at, items)
+    return [dict(item) for item in items]
+
+
+def clear_cache(ranking: str | None = None, *, include_disk: bool = False) -> None:
+    """Clear cached ranking data from memory and optionally from disk."""
+    targets = [_validate_ranking(ranking)] if ranking is not None else list(_VALID_RANKINGS)
+    with _cache_lock:
+        for key in targets:
+            _memory_cache.pop(key, None)
+    if include_disk:
+        for key in targets:
+            try:
+                _cache_path(key).unlink(missing_ok=True)
+            except OSError:
+                pass
+
+
+def _extract_image_urls(item: dict[str, Any]) -> tuple[str, str]:
+    images = item.get('images') or {}
+    if not isinstance(images, dict):
+        return '', ''
+    jpg = images.get('jpg') if isinstance(images.get('jpg'), dict) else {}
+    webp = images.get('webp') if isinstance(images.get('webp'), dict) else {}
+    large = ''
+    medium = ''
+    for bucket in (jpg, webp):
+        for key in ('large_image_url', 'image_url'):
+            value = bucket.get(key)
+            if isinstance(value, str) and value.strip().startswith(('http://', 'https://')):
+                large = value.strip()
+                break
+        if large:
+            break
+    for bucket in (jpg, webp):
+        for key in ('image_url', 'small_image_url', 'large_image_url'):
+            value = bucket.get(key)
+            if isinstance(value, str) and value.strip().startswith(('http://', 'https://')):
+                medium = value.strip()
+                break
+        if medium:
+            break
+    return large, medium
+
+
+def _extract_year(item: dict[str, Any]) -> int | None:
+    year = item.get('year')
+    if isinstance(year, int) and year > 0:
+        return year
+    aired = item.get('aired')
+    if isinstance(aired, dict):
+        prop = aired.get('prop')
+        if isinstance(prop, dict):
+            start = prop.get('from')
+            if isinstance(start, dict) and isinstance(start.get('year'), int):
+                if start['year'] > 0:
+                    return start['year']
+    return None
+
+
+def _positive_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int) and value > 0:
+        return value
+    return None
+
+
+def normalize_entry(item: dict[str, Any]) -> dict[str, Any] | None:
+    """Normalize a raw Jikan v4 anime entry for the catalog and detail views."""
+    if not isinstance(item, dict):
+        return None
+    mal_id = _positive_int(item.get('mal_id'))
+    if mal_id is None:
+        return None
+
+    romaji = str(item.get('title') or '').strip()
+    english = str(item.get('title_english') or '').strip()
+    native = str(item.get('title_japanese') or '').strip()
+    display_title = english or romaji or native or 'Anime sem título'
+
+    raw_score = item.get('score')
+    score: float | None = None
+    average_score: int | None = None
+    if isinstance(raw_score, (int, float)) and not isinstance(raw_score, bool):
+        score = round(float(raw_score), 2)
+        average_score = round(score * 10)
+
+    raw_type = str(item.get('type') or '').strip()
+    media_format = _FORMAT_MAP.get(raw_type.lower(), raw_type.upper() if raw_type else '')
+
+    raw_status = str(item.get('status') or '').strip()
+    status = _STATUS_MAP.get(raw_status.lower(), raw_status)
+
+    year = _extract_year(item)
+    large_cover, medium_cover = _extract_image_urls(item)
+    image_url = large_cover or medium_cover
+    synopsis = str(item.get('synopsis') or '').strip()
+
+    genres: list[str] = []
+    for genre in item.get('genres') or []:
+        if isinstance(genre, dict):
+            name = str(genre.get('name') or '').strip()
+            if name and name not in genres:
+                genres.append(name)
+        elif isinstance(genre, str) and genre.strip():
+            name = genre.strip()
+            if name not in genres:
+                genres.append(name)
+
+    site_url = str(item.get('url') or '').strip()
+    if not site_url:
+        site_url = f'https://myanimelist.net/anime/{mal_id}'
+
+    return {
+        'id': mal_id,
+        'idMal': mal_id,
+        'mal_id': mal_id,
+        'title': {
+            'romaji': romaji,
+            'english': english,
+            'native': native,
+        },
+        'display_title': display_title,
+        'coverImage': {
+            'large': large_cover,
+            'medium': medium_cover,
+        },
+        'image_url': image_url,
+        'format': media_format,
+        'media_type': raw_type or media_format,
+        'status': status,
+        'seasonYear': year,
+        'year': year,
+        'episodes': _positive_int(item.get('episodes')),
+        'averageScore': average_score,
+        'score': score,
+        'rank': _positive_int(item.get('rank')),
+        'popularity': _positive_int(item.get('popularity')),
+        'members': _positive_int(item.get('members')),
+        'favorites': _positive_int(item.get('favorites')),
+        'description': synopsis,
+        'synopsis': synopsis,
+        'genres': genres,
+        'siteUrl': site_url,
+        'source': 'jikan',
+    }
+
+
+def _request_json(url: str, *, timeout: float = TIMEOUT, max_retries: int = MAX_RETRIES) -> dict:
+    """Fetch JSON from Jikan v4 with retries on HTTP 429 and transient 5xx responses."""
+    for attempt in range(max_retries):
+        request = Request(
+            url,
+            headers={
+                'User-Agent': 'AnimeNyaa/1.0 (popular anime rankings)',
+                'Accept': 'application/json',
+            },
+        )
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                data = json.loads(response.read(4_000_000).decode('utf-8'))
+                return data if isinstance(data, dict) else {}
+        except HTTPError as error:
+            if error.code != 429 and not 500 <= error.code < 600:
+                raise RuntimeError(f'Jikan respondeu com HTTP {error.code}.') from error
+            retry_after = error.headers.get('Retry-After') if error.headers else None
+        except (TimeoutError, URLError, OSError) as error:
+            if attempt == max_retries - 1:
+                raise RuntimeError('Jikan indisponível na rede.') from error
+            retry_after = None
+        except ValueError as error:
+            raise RuntimeError('Resposta inválida do Jikan.') from error
+
+        if attempt == max_retries - 1:
+            raise RuntimeError('Jikan limitou temporariamente as consultas. Tente novamente.')
+        try:
+            delay = min(float(retry_after), 5.0) if retry_after else 0.8 * (2 ** attempt)
+        except (TypeError, ValueError):
+            delay = 0.8 * (2 ** attempt)
+        time.sleep(delay + random.uniform(0, 0.25))
+
+    raise RuntimeError('Falha ao consultar o Jikan.')
+
+
+def fetch_page(
+    ranking: str = RANKING_TOP,
+    page: int = 1,
+    *,
+    limit: int = PAGE_LIMIT,
+    timeout: float = TIMEOUT,
+    max_retries: int = MAX_RETRIES,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Fetch and normalize a single page of top-rated or most-popular MAL anime."""
+    _validate_ranking(ranking)
+    page_num = max(1, int(page))
+    page_limit = max(1, min(int(limit), 25))
+    params: dict[str, Any] = {'page': page_num, 'limit': page_limit}
+    if ranking == RANKING_POPULAR:
+        params['filter'] = 'bypopularity'
+
+    url = f'{API_URL}?{urlencode(params)}'
+    payload = _request_json(url, timeout=timeout, max_retries=max_retries)
+
+    entries: list[dict[str, Any]] = []
+    for raw in payload.get('data') or []:
+        normalized = normalize_entry(raw)
+        if normalized is not None:
+            entries.append(normalized)
+
+    pagination = payload.get('pagination') or {}
+    if not isinstance(pagination, dict):
+        pagination = {}
+    page_info = {
+        'currentPage': page_num,
+        'hasNextPage': bool(pagination.get('has_next_page')),
+        'lastVisiblePage': int(pagination.get('last_visible_page') or page_num),
+    }
+    return entries, page_info
+
+
+def fetch_ranking(
+    ranking: str = RANKING_TOP,
+    *,
+    min_items: int = DEFAULT_MIN_ITEMS,
+    max_pages: int = DEFAULT_MAX_PAGES,
+    limit: int = PAGE_LIMIT,
+    force_refresh: bool = False,
+    on_page: Callable[[list[dict[str, Any]], int, bool], None] | None = None,
+    cache_ttl: float = CACHE_TTL,
+    request_interval: float = REQUEST_INTERVAL,
+    timeout: float = TIMEOUT,
+    max_retries: int = MAX_RETRIES,
+) -> list[dict[str, Any]]:
+    """Fetch 100+ deduplicated MAL anime entries with caching and incremental page callbacks.
+
+    When *on_page* is provided, it is invoked after each fetched page with
+    ``(accumulated_items, page_number, has_more)`` so the UI can render page 1 immediately.
+    """
+    _validate_ranking(ranking)
+    if not force_refresh:
+        cached = get_cached_ranking(ranking, cache_ttl=cache_ttl)
+        if cached is not None and len(cached) >= min_items:
+            if on_page is not None:
+                on_page(list(cached), 1, False)
+            return cached
+
+    collected: list[dict[str, Any]] = []
+    seen_ids: set[int] = set()
+    completed = True
+
+    for page_num in range(1, max(1, int(max_pages)) + 1):
+        if page_num > 1 and request_interval > 0:
+            time.sleep(request_interval)
+        try:
+            page_items, page_info = fetch_page(
+                ranking,
+                page_num,
+                limit=limit,
+                timeout=timeout,
+                max_retries=max_retries,
+            )
+        except RuntimeError:
+            if page_num == 1:
+                stale = get_cached_ranking(ranking, allow_stale=True)
+                if stale:
+                    if on_page is not None:
+                        on_page(list(stale), 1, False)
+                    return stale
+                raise
+            completed = False
+            break
+
+        for entry in page_items:
+            mal_id = entry['mal_id']
+            if mal_id not in seen_ids:
+                seen_ids.add(mal_id)
+                collected.append(entry)
+
+        has_next_api = bool(page_info.get('hasNextPage'))
+        need_more = len(collected) < min_items and page_num < max_pages
+        has_more = has_next_api and need_more
+
+        if on_page is not None:
+            on_page([dict(item) for item in collected], page_num, has_more)
+
+        if not has_more:
+            break
+
+    if collected and completed:
+        now = time.time()
+        with _cache_lock:
+            _memory_cache[ranking] = (now, [dict(item) for item in collected])
+        _write_disk_cache(ranking, collected, now)
+
+    return [dict(item) for item in collected]
+
+
+def fetch_top_rated(
+    *,
+    min_items: int = DEFAULT_MIN_ITEMS,
+    max_pages: int = DEFAULT_MAX_PAGES,
+    force_refresh: bool = False,
+    on_page: Callable[[list[dict[str, Any]], int, bool], None] | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch 100+ top-rated MyAnimeList anime entries sorted by score."""
+    return fetch_ranking(
+        RANKING_TOP,
+        min_items=min_items,
+        max_pages=max_pages,
+        force_refresh=force_refresh,
+        on_page=on_page,
+    )
+
+
+def fetch_most_popular(
+    *,
+    min_items: int = DEFAULT_MIN_ITEMS,
+    max_pages: int = DEFAULT_MAX_PAGES,
+    force_refresh: bool = False,
+    on_page: Callable[[list[dict[str, Any]], int, bool], None] | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch 100+ most-popular MyAnimeList anime entries sorted by popularity."""
+    return fetch_ranking(
+        RANKING_POPULAR,
+        min_items=min_items,
+        max_pages=max_pages,
+        force_refresh=force_refresh,
+        on_page=on_page,
+    )
