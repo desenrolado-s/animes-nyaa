@@ -86,11 +86,11 @@ Adw.ApplicationWindow window {
 
             child: Gtk.Box sidebar {
               orientation: vertical;
-              spacing: 8;
-              margin-top: 4;
-              margin-bottom: 4;
-              margin-start: 4;
-              margin-end: 4;
+              spacing: 4;
+              margin-top: 2;
+              margin-bottom: 2;
+              margin-start: 2;
+              margin-end: 8;
 
               styles [
                 "sidebar",
@@ -100,8 +100,10 @@ Adw.ApplicationWindow window {
               Gtk.Label {
                 label: _("NAVEGAÇÃO");
                 xalign: 0;
-                wrap: true;
-                margin-start: 8;
+                ellipsize: end;
+                margin-start: 10;
+                margin-top: 4;
+                margin-bottom: 4;
 
                 styles [
                   "caption-heading",
@@ -121,17 +123,47 @@ Adw.ApplicationWindow window {
 
                 child: Gtk.Box {
                   spacing: 10;
-                  margin-start: 6;
-                  margin-end: 6;
+                  margin-start: 4;
+                  margin-end: 4;
 
                   Gtk.Image {
                     icon-name: "view-grid-symbolic";
+                    pixel-size: 16;
                   }
 
                   Gtk.Label {
                     label: _("Catálogo");
                     xalign: 0;
-                    wrap: true;
+                    ellipsize: end;
+                    hexpand: true;
+                  }
+                };
+              }
+
+              Gtk.Button nav_popular_button {
+                has-frame: false;
+                hexpand: true;
+                halign: fill;
+                tooltip-text: _("Populares (Alt+2)");
+
+                styles [
+                  "sidebar-nav-button",
+                ]
+
+                child: Gtk.Box {
+                  spacing: 10;
+                  margin-start: 4;
+                  margin-end: 4;
+
+                  Gtk.Image {
+                    icon-name: "emblem-favorite-symbolic";
+                    pixel-size: 16;
+                  }
+
+                  Gtk.Label {
+                    label: _("Populares");
+                    xalign: 0;
+                    ellipsize: end;
                     hexpand: true;
                   }
                 };
@@ -141,7 +173,7 @@ Adw.ApplicationWindow window {
                 has-frame: false;
                 hexpand: true;
                 halign: fill;
-                tooltip-text: _("Minha lista (Alt+2)");
+                tooltip-text: _("Minha lista (Alt+3)");
 
                 styles [
                   "sidebar-nav-button",
@@ -149,17 +181,18 @@ Adw.ApplicationWindow window {
 
                 child: Gtk.Box {
                   spacing: 10;
-                  margin-start: 6;
-                  margin-end: 6;
+                  margin-start: 4;
+                  margin-end: 4;
 
                   Gtk.Image {
                     icon-name: "starred-symbolic";
+                    pixel-size: 16;
                   }
 
                   Gtk.Label {
                     label: _("Minha lista");
                     xalign: 0;
-                    wrap: true;
+                    ellipsize: end;
                     hexpand: true;
                   }
                 };
@@ -169,7 +202,7 @@ Adw.ApplicationWindow window {
                 has-frame: false;
                 hexpand: true;
                 halign: fill;
-                tooltip-text: _("Histórico (Alt+3)");
+                tooltip-text: _("Histórico (Alt+4)");
 
                 styles [
                   "sidebar-nav-button",
@@ -177,28 +210,37 @@ Adw.ApplicationWindow window {
 
                 child: Gtk.Box {
                   spacing: 10;
-                  margin-start: 6;
-                  margin-end: 6;
+                  margin-start: 4;
+                  margin-end: 4;
 
                   Gtk.Image {
                     icon-name: "document-open-recent-symbolic";
+                    pixel-size: 16;
                   }
 
                   Gtk.Label {
                     label: _("Histórico");
                     xalign: 0;
-                    wrap: true;
+                    ellipsize: end;
                     hexpand: true;
                   }
                 };
               }
 
+              Gtk.Separator {
+                orientation: horizontal;
+
+                styles [
+                  "sidebar-divider",
+                ]
+              }
+
               Gtk.Label {
                 label: _("CATEGORIA DOS TORRENTS");
                 xalign: 0;
-                wrap: true;
-                margin-start: 8;
-                margin-top: 18;
+                ellipsize: end;
+                margin-start: 10;
+                margin-bottom: 4;
 
                 styles [
                   "caption-heading",
@@ -208,6 +250,8 @@ Adw.ApplicationWindow window {
 
               Gtk.DropDown category {
                 hexpand: true;
+                halign: fill;
+                tooltip-text: _("A categoria dos torrents");
 
                 styles [
                   "sidebar-category-dropdown",

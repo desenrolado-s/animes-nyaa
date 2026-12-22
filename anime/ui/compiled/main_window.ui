@@ -90,11 +90,11 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                         <property name="child">
                           <object class="GtkBox" id="sidebar">
                             <property name="orientation">1</property>
-                            <property name="spacing">8</property>
-                            <property name="margin-top">4</property>
-                            <property name="margin-bottom">4</property>
-                            <property name="margin-start">4</property>
-                            <property name="margin-end">4</property>
+                            <property name="spacing">4</property>
+                            <property name="margin-top">2</property>
+                            <property name="margin-bottom">2</property>
+                            <property name="margin-start">2</property>
+                            <property name="margin-end">8</property>
                             <style>
                               <class name="sidebar"/>
                               <class name="main-sidebar"/>
@@ -103,8 +103,10 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                               <object class="GtkLabel">
                                 <property name="label" translatable="yes">NAVEGAÇÃO</property>
                                 <property name="xalign">0</property>
-                                <property name="wrap">true</property>
-                                <property name="margin-start">8</property>
+                                <property name="ellipsize">3</property>
+                                <property name="margin-start">10</property>
+                                <property name="margin-top">4</property>
+                                <property name="margin-bottom">4</property>
                                 <style>
                                   <class name="caption-heading"/>
                                   <class name="sidebar-section-title"/>
@@ -123,18 +125,51 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="child">
                                   <object class="GtkBox">
                                     <property name="spacing">10</property>
-                                    <property name="margin-start">6</property>
-                                    <property name="margin-end">6</property>
+                                    <property name="margin-start">4</property>
+                                    <property name="margin-end">4</property>
                                     <child>
                                       <object class="GtkImage">
                                         <property name="icon-name">view-grid-symbolic</property>
+                                        <property name="pixel-size">16</property>
                                       </object>
                                     </child>
                                     <child>
                                       <object class="GtkLabel">
                                         <property name="label" translatable="yes">Catálogo</property>
                                         <property name="xalign">0</property>
-                                        <property name="wrap">true</property>
+                                        <property name="ellipsize">3</property>
+                                        <property name="hexpand">true</property>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+                            <child>
+                              <object class="GtkButton" id="nav_popular_button">
+                                <property name="has-frame">false</property>
+                                <property name="hexpand">true</property>
+                                <property name="halign">0</property>
+                                <property name="tooltip-text" translatable="yes">Populares (Alt+2)</property>
+                                <style>
+                                  <class name="sidebar-nav-button"/>
+                                </style>
+                                <property name="child">
+                                  <object class="GtkBox">
+                                    <property name="spacing">10</property>
+                                    <property name="margin-start">4</property>
+                                    <property name="margin-end">4</property>
+                                    <child>
+                                      <object class="GtkImage">
+                                        <property name="icon-name">emblem-favorite-symbolic</property>
+                                        <property name="pixel-size">16</property>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkLabel">
+                                        <property name="label" translatable="yes">Populares</property>
+                                        <property name="xalign">0</property>
+                                        <property name="ellipsize">3</property>
                                         <property name="hexpand">true</property>
                                       </object>
                                     </child>
@@ -147,25 +182,26 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="has-frame">false</property>
                                 <property name="hexpand">true</property>
                                 <property name="halign">0</property>
-                                <property name="tooltip-text" translatable="yes">Minha lista (Alt+2)</property>
+                                <property name="tooltip-text" translatable="yes">Minha lista (Alt+3)</property>
                                 <style>
                                   <class name="sidebar-nav-button"/>
                                 </style>
                                 <property name="child">
                                   <object class="GtkBox">
                                     <property name="spacing">10</property>
-                                    <property name="margin-start">6</property>
-                                    <property name="margin-end">6</property>
+                                    <property name="margin-start">4</property>
+                                    <property name="margin-end">4</property>
                                     <child>
                                       <object class="GtkImage">
                                         <property name="icon-name">starred-symbolic</property>
+                                        <property name="pixel-size">16</property>
                                       </object>
                                     </child>
                                     <child>
                                       <object class="GtkLabel">
                                         <property name="label" translatable="yes">Minha lista</property>
                                         <property name="xalign">0</property>
-                                        <property name="wrap">true</property>
+                                        <property name="ellipsize">3</property>
                                         <property name="hexpand">true</property>
                                       </object>
                                     </child>
@@ -178,25 +214,26 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                                 <property name="has-frame">false</property>
                                 <property name="hexpand">true</property>
                                 <property name="halign">0</property>
-                                <property name="tooltip-text" translatable="yes">Histórico (Alt+3)</property>
+                                <property name="tooltip-text" translatable="yes">Histórico (Alt+4)</property>
                                 <style>
                                   <class name="sidebar-nav-button"/>
                                 </style>
                                 <property name="child">
                                   <object class="GtkBox">
                                     <property name="spacing">10</property>
-                                    <property name="margin-start">6</property>
-                                    <property name="margin-end">6</property>
+                                    <property name="margin-start">4</property>
+                                    <property name="margin-end">4</property>
                                     <child>
                                       <object class="GtkImage">
                                         <property name="icon-name">document-open-recent-symbolic</property>
+                                        <property name="pixel-size">16</property>
                                       </object>
                                     </child>
                                     <child>
                                       <object class="GtkLabel">
                                         <property name="label" translatable="yes">Histórico</property>
                                         <property name="xalign">0</property>
-                                        <property name="wrap">true</property>
+                                        <property name="ellipsize">3</property>
                                         <property name="hexpand">true</property>
                                       </object>
                                     </child>
@@ -205,12 +242,20 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                               </object>
                             </child>
                             <child>
+                              <object class="GtkSeparator">
+                                <property name="orientation">0</property>
+                                <style>
+                                  <class name="sidebar-divider"/>
+                                </style>
+                              </object>
+                            </child>
+                            <child>
                               <object class="GtkLabel">
                                 <property name="label" translatable="yes">CATEGORIA DOS TORRENTS</property>
                                 <property name="xalign">0</property>
-                                <property name="wrap">true</property>
-                                <property name="margin-start">8</property>
-                                <property name="margin-top">18</property>
+                                <property name="ellipsize">3</property>
+                                <property name="margin-start">10</property>
+                                <property name="margin-bottom">4</property>
                                 <style>
                                   <class name="caption-heading"/>
                                   <class name="sidebar-section-title"/>
@@ -220,6 +265,8 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                             <child>
                               <object class="GtkDropDown" id="category">
                                 <property name="hexpand">true</property>
+                                <property name="halign">0</property>
+                                <property name="tooltip-text" translatable="yes">A categoria dos torrents</property>
                                 <style>
                                   <class name="sidebar-category-dropdown"/>
                                 </style>

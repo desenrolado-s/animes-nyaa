@@ -17,7 +17,7 @@ import gi
 gi.require_version('Adw', '1')
 gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
-from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
+from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
 from .services import anilist, app_control, lastfm, mcp_core, mcp_transport, tray
 from .storage import settings
@@ -30,6 +30,7 @@ from .ui.i18n import tr
 from .ui.library_ui import LibraryUI
 from .ui.loader import bind_widgets, clear_template_cache, load_styles, load_ui
 from .ui.mal_ui import MalUI
+from .ui.popular_ui import PopularMixin
 from .ui.results_ui import ResultsUI
 from .ui.shortcuts import ShortcutsUI
 
@@ -44,6 +45,7 @@ class AnimeApp(
     HistoryUI,
     LibraryUI,
     MalUI,
+    PopularMixin,
     ShortcutsUI,
 ):
     if TYPE_CHECKING:
@@ -51,6 +53,10 @@ class AnimeApp(
         query: Gtk.SearchEntry
         sidebar_revealer: Gtk.Revealer
         sidebar_toggle: Gtk.ToggleButton
+        nav_catalog_button: Gtk.Button
+        nav_popular_button: Gtk.Button
+        nav_my_list_button: Gtk.Button
+        nav_history_button: Gtk.Button
         category: Gtk.DropDown
         stack: Gtk.Stack
         sidebar_paned: Gtk.Paned
@@ -183,6 +189,8 @@ class AnimeApp(
         bind_widgets(
             self, builder,
             'window', 'query', 'sidebar_revealer', 'sidebar_toggle',
+            'nav_catalog_button', 'nav_popular_button',
+            'nav_my_list_button', 'nav_history_button',
             'category', 'stack', 'sidebar_paned', 'main_overlay',
             'notification_revealer', 'notification_label',
             'playback_revealer', 'playback_spinner',
@@ -202,15 +210,20 @@ class AnimeApp(
         builder.get_object('settings_button').connect('clicked', lambda *_: self.show_settings())
         self.sidebar_toggle.connect('toggled', self.toggle_sidebar)
 
-        builder.get_object('nav_catalog_button').connect('clicked', lambda *_: self.show_catalog())
-        builder.get_object('nav_my_list_button').connect('clicked', lambda *_: self.show_my_list())
-        builder.get_object('nav_history_button').connect('clicked', lambda *_: self.show_history())
-        self.category.connect('notify::selected', self.category_changed)
+        self.nav_catalog_button.connect('clicked', lambda *_: self.show_catalog())
+        self.nav_popular_button.connect('clicked', lambda *_: self.show_popular())
+        self.nav_my_list_button.connect('clicked', lambda *_: self.show_my_list())
+        self.nav_history_button.connect('clicked', lambda *_: self.show_history())
+        self._setup_category_dropdown()
+        self.category.connect('notify::selected', self._on_category_selected)
 
         self.stack.add_named(self.build_catalog_page(), 'catalog')
+        self.stack.add_named(self.build_popular_page(), 'popular')
         self.stack.add_named(self.build_anime_page(), 'anime')
         self.stack.add_named(self.build_my_list_page(), 'my-list')
         self.stack.add_named(self.build_history_page(), 'history')
+        self.stack.connect('notify::visible-child-name', lambda *_: self._sync_active_nav_button())
+        self._sync_active_nav_button('catalog')
 
         self.sidebar_position = 250
         self.sidebar_animating = False
@@ -1017,6 +1030,8 @@ class AnimeApp(
         def restore_page():
             if current_anime:
                 self.open_anime(current_anime)
+            elif active_page == 'popular':
+                self.show_popular()
             elif active_page == 'my-list':
                 self.show_my_list()
             elif active_page == 'history':
@@ -1206,6 +1221,78 @@ class AnimeApp(
             row.set_subtitle(str(settings.downloads_directory()))
         except OSError as error:
             self.show_notice(tr(f'Não foi possível restaurar a pasta padrão: {error}'))
+
+    def _setup_category_dropdown(self) -> None:
+        """Install an ellipsizing button factory and full-text popover factory on category."""
+        button_factory = Gtk.SignalListItemFactory()
+
+        def on_setup_button(_factory: Gtk.SignalListItemFactory, list_item: Gtk.ListItem) -> None:
+            label = Gtk.Label(
+                xalign=0.0,
+                hexpand=True,
+                ellipsize=Pango.EllipsizeMode.END,
+                single_line_mode=True,
+                width_chars=1,
+            )
+            list_item.set_child(label)
+
+        def on_bind_string(_factory: Gtk.SignalListItemFactory, list_item: Gtk.ListItem) -> None:
+            label = list_item.get_child()
+            item = list_item.get_item()
+            if isinstance(label, Gtk.Label) and item is not None:
+                label.set_label(item.get_string())
+
+        button_factory.connect('setup', on_setup_button)
+        button_factory.connect('bind', on_bind_string)
+
+        list_factory = Gtk.SignalListItemFactory()
+
+        def on_setup_row(_factory: Gtk.SignalListItemFactory, list_item: Gtk.ListItem) -> None:
+            label = Gtk.Label(
+                xalign=0.0,
+                hexpand=True,
+                margin_top=4,
+                margin_bottom=4,
+                margin_start=4,
+                margin_end=4,
+            )
+            list_item.set_child(label)
+
+        list_factory.connect('setup', on_setup_row)
+        list_factory.connect('bind', on_bind_string)
+
+        self.category.set_factory(button_factory)
+        self.category.set_list_factory(list_factory)
+        self._sync_category_tooltip()
+
+    def _sync_category_tooltip(self) -> None:
+        """Keep the category dropdown tooltip synced with the active label."""
+        item = self.category.get_selected_item()
+        text = item.get_string() if item is not None else ''
+        self.category.set_tooltip_text(text or tr('A categoria dos torrents'))
+
+    def _on_category_selected(self, *_args: object) -> None:
+        self._sync_category_tooltip()
+        self.category_changed(*_args)
+
+    def _sync_active_nav_button(self, page_name: str | None = None) -> None:
+        """Highlight the sidebar navigation pill matching the active stack page."""
+        active = page_name or self.stack.get_visible_child_name() or 'catalog'
+        if active == 'anime':
+            active = getattr(self, '_anime_origin_page', 'catalog') or 'catalog'
+        nav_map = (
+            ('catalog', getattr(self, 'nav_catalog_button', None)),
+            ('popular', getattr(self, 'nav_popular_button', None)),
+            ('my-list', getattr(self, 'nav_my_list_button', None)),
+            ('history', getattr(self, 'nav_history_button', None)),
+        )
+        for name, button in nav_map:
+            if button is None:
+                continue
+            if name == active:
+                button.add_css_class('active')
+            else:
+                button.remove_css_class('active')
 
     def toggle_sidebar(self, button):
         if button.get_active():
