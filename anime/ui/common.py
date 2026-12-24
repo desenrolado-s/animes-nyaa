@@ -160,6 +160,21 @@ class CommonUI:
                 stop_tick()
                 state['target'] = adj.get_value()
 
+        def shift_smooth_scroll(delta_y: float) -> None:
+            """Shift smooth-scroll target and current adjustment together when items re-window."""
+            if abs(delta_y) < 0.5:
+                return
+            lower = vadj.get_lower()
+            max_y = max(lower, vadj.get_upper() - vadj.get_page_size())
+            new_val = max(lower, min(max_y, vadj.get_value() + delta_y))
+            state['target'] = max(lower, min(max_y, state['target'] + delta_y))
+            state['writing'] = True
+            try:
+                vadj.set_value(new_val)
+            finally:
+                state['writing'] = False
+
+        scrolled._shift_smooth_scroll = shift_smooth_scroll  # type: ignore[attr-defined]
         vadj.connect('value-changed', on_value_changed)
 
         controller = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)

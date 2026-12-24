@@ -1,7 +1,7 @@
 """UI tests for anime overview, episode rows, search traces, and catalog grid."""
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from tests.ui_test_helpers import BaseUITestCase, GLib, Gtk
@@ -244,6 +244,103 @@ class OverviewAndCatalogLayoutTests(BaseUITestCase):
         for phase in (0.0, 0.35, 0.7, 1.35):
             self.app._more_spinner_phase = phase
             self.app._draw_more_spinner(self.app.more_spinner, cr, 24, 24)
+
+    def test_catalog_sliding_window_prunes_top_and_restores_on_scroll_up(self):
+        from unittest.mock import MagicMock
+
+        from anime.ui import catalog_ui
+
+        def make_rows(start, count):
+            return [
+                {'id': idx, 'title': {'romaji': f'Anime {idx}'}, 'format': 'TV', 'seasonYear': 2025}
+                for idx in range(start, start + count)
+            ]
+
+        def count_cards():
+            total = 0
+            child = self.app.catalog_grid.get_first_child()
+            while child is not None:
+                total += 1
+                child = child.get_next_sibling()
+            return total
+
+        def first_card_tooltip():
+            child = self.app.catalog_grid.get_first_child()
+            return child.get_child().get_tooltip_text() if child is not None else None
+
+        self.app.clear_list(self.app.catalog_grid)
+        self.app.catalog_has_next = True
+        self.app.catalog_page = 0
+        self.app.busy = False
+
+        # Load 3 pages of 40 items (120 total > _CATALOG_MAX_MOUNTED_CARDS).
+        self.app.finish_catalog(make_rows(1, 40), {'hasNextPage': True}, None, '', 1, True)
+        while GLib.MainContext.default().iteration(False):
+            pass
+        self.assertEqual(count_cards(), 40)
+        self.assertEqual(self.app._catalog_window_start, 0)
+        self.assertEqual(self.app._catalog_window_end, 40)
+
+        self.app.finish_catalog(make_rows(41, 40), {'hasNextPage': True}, None, '', 2, False)
+        while GLib.MainContext.default().iteration(False):
+            pass
+
+        self.app.finish_catalog(make_rows(81, 40), {'hasNextPage': True}, None, '', 3, False)
+        while GLib.MainContext.default().iteration(False):
+            pass
+
+        # load_more buffers extra items without pruning top cards or pulling scroll down.
+        self.assertEqual(len(self.app._catalog_items), 120)
+        self.assertEqual(count_cards(), catalog_ui._CATALOG_MAX_MOUNTED_CARDS)
+        self.assertEqual(count_cards(), len(self.app._catalog_mounted_cards))
+        self.assertEqual(self.app._catalog_window_start, 0)
+        self.assertEqual(self.app._catalog_window_end, catalog_ui._CATALOG_MAX_MOUNTED_CARDS)
+        self.assertEqual(first_card_tooltip(), 'Anime 1')
+
+        # Simulate scrolling near the bottom: buffered cards mount and top excess is trimmed.
+        bottom_adj = MagicMock()
+        bottom_adj.get_upper.return_value = 4000.0
+        bottom_adj.get_page_size.return_value = 600.0
+        bottom_adj.get_value.return_value = 3350.0
+        self.app._update_catalog_window_for_scroll(bottom_adj, direction=1)
+        self.assertGreater(self.app._catalog_window_start, 0)
+        self.assertGreater(self.app._catalog_window_end, catalog_ui._CATALOG_MAX_MOUNTED_CARDS)
+        self.assertLessEqual(count_cards(), catalog_ui._CATALOG_MAX_MOUNTED_CARDS)
+        self.assertEqual(count_cards(), len(self.app._catalog_mounted_cards))
+        self.assertEqual(
+            first_card_tooltip(),
+            f'Anime {self.app._catalog_window_start + 1}',
+        )
+        scrolled_end = self.app._catalog_window_end
+
+        # Simulate scrolling back to the top: earlier cards return and bottom excess is trimmed.
+        fake_adj = MagicMock()
+        fake_adj.get_upper.return_value = 4000.0
+        fake_adj.get_page_size.return_value = 600.0
+        fake_adj.get_value.return_value = 0.0
+        prev_start = self.app._catalog_window_start
+        # Scrolling down (direction=1) near top must NOT prepend earlier cards.
+        self.app._update_catalog_window_for_scroll(fake_adj, direction=1)
+        self.assertEqual(self.app._catalog_window_start, prev_start)
+
+        # Scrolling up (direction=-1) near top restores earlier cards and shifts smooth scroll.
+        self.app._update_catalog_window_for_scroll(fake_adj, direction=-1)
+
+        self.assertLess(self.app._catalog_window_start, prev_start)
+        self.assertLess(self.app._catalog_window_end, scrolled_end)
+        self.assertLessEqual(count_cards(), catalog_ui._CATALOG_MAX_MOUNTED_CARDS)
+        self.assertEqual(count_cards(), len(self.app._catalog_mounted_cards))
+        self.assertEqual(
+            first_card_tooltip(),
+            f'Anime {self.app._catalog_window_start + 1}',
+        )
+
+        # Detached widgets must ignore late cover completions.
+        orphan_pic = Gtk.Picture()
+        orphan_stack = Gtk.Stack()
+        late_future = MagicMock()
+        self.assertFalse(catalog_ui.CatalogUI.set_cover(orphan_pic, orphan_stack, late_future))
+        late_future.result.assert_not_called()
 
 
 if __name__ == '__main__':
