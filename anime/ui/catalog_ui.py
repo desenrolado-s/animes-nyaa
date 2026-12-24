@@ -24,7 +24,8 @@ if TYPE_CHECKING:
     from .contracts import AnimeAppProtocol
 
 _CATALOG_CHUNK_SIZE = 6
-_CATALOG_MAX_MOUNTED_CARDS = 60
+# has to be a size that do not interfer with load more
+_CATALOG_MAX_MOUNTED_CARDS = 80
 _CATALOG_WINDOW_STEP = 12
 _CATALOG_EDGE_MARGIN_PX = 240.0
 _CATALOG_DEFAULT_COLUMNS = 6
@@ -149,6 +150,7 @@ class CatalogUI:
         self._reset_catalog_window_state()
         vadj = self.catalog_scrolled.get_vadjustment()
         if vadj is not None:
+
             def _track_scroll(adj: Gtk.Adjustment) -> None:
                 if getattr(self, '_restoring_catalog_scroll', False) or getattr(
                     self, '_adjusting_catalog_window', False
@@ -409,6 +411,7 @@ class CatalogUI:
             GLib.source_remove(stop_timeout)
             self._more_spinner_stop_timeout = 0
         if not immediate and self.more_revealer.get_reveal_child():
+
             def finish_stop():
                 self._more_spinner_stop_timeout = 0
                 is_loading = self.more_stack.get_visible_child_name() == 'loading'
@@ -567,7 +570,23 @@ class CatalogUI:
             self._set_more_controls(visible=self.catalog_has_next, loading=False)
             return False
 
+        prev_total = len(self._catalog_items)
         self._catalog_items.extend(rows)
+
+        # Keep loaded pages buffered without pruning visible top cards or
+        # pulling the scroll position downward. Only mount up to remaining
+        # window capacity when the current window reaches the tail.
+        mounted_count = len(self._catalog_mounted_cards)
+        if reset:
+            rows_to_mount = rows[:_CATALOG_MAX_MOUNTED_CARDS]
+        elif self._catalog_window_end == prev_total and mounted_count < _CATALOG_MAX_MOUNTED_CARDS:
+            rows_to_mount = rows[: _CATALOG_MAX_MOUNTED_CARDS - mounted_count]
+        else:
+            rows_to_mount = []
+
+        if not rows_to_mount:
+            self._set_more_controls(visible=self.catalog_has_next, loading=False)
+            return False
 
         def _append_batch(batch_rows):
             self._adjusting_catalog_window = True
@@ -575,18 +594,15 @@ class CatalogUI:
                 for media in batch_rows:
                     self.add_media_card(media)
                 self._catalog_window_end += len(batch_rows)
-                _removed, shift_y = self._trim_catalog_top()
-                if shift_y > 0.0:
-                    self._adjust_catalog_scroll(-shift_y)
             finally:
                 self._adjusting_catalog_window = False
 
         # Append cards in small idle batches so the frame clock keeps animations fluid.
         index = 0
         if reset:
-            _append_batch(rows[:_CATALOG_CHUNK_SIZE])
+            _append_batch(rows_to_mount[:_CATALOG_CHUNK_SIZE])
             index = _CATALOG_CHUNK_SIZE
-            if index >= len(rows):
+            if index >= len(rows_to_mount):
                 self._set_more_controls(visible=self.catalog_has_next, loading=False)
                 return False
 
@@ -598,10 +614,10 @@ class CatalogUI:
                 self._catalog_append_source = 0
                 return False
             start = pending['index']
-            end = min(start + _CATALOG_CHUNK_SIZE, len(rows))
-            _append_batch(rows[start:end])
+            end = min(start + _CATALOG_CHUNK_SIZE, len(rows_to_mount))
+            _append_batch(rows_to_mount[start:end])
             pending['index'] = end
-            if end >= len(rows):
+            if end >= len(rows_to_mount):
                 self._catalog_append_source = 0
                 self._set_more_controls(visible=self.catalog_has_next, loading=False)
                 return False
@@ -627,6 +643,7 @@ class CatalogUI:
             details.append(str(media['seasonYear']))
         detail_label.set_text(' · '.join(details))
         choice.set_tooltip_text(title)
+
         def _open_card(*_args, item=media, btn=choice):
             self._last_catalog_card = btn
             self.open_anime(item, origin='catalog')
