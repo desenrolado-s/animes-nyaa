@@ -1,19 +1,20 @@
 """GTK application shell and composition of the UI components."""
 from __future__ import annotations
 
-from collections.abc import Callable
 import json
 import os
-from pathlib import Path
 import signal
 import subprocess
 import sys
 import threading
 import time
 import webbrowser
+from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import gi
+
 gi.require_version('Adw', '1')
 gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
@@ -27,6 +28,7 @@ from .ui.detail_ui import DetailUI
 from .ui.episode_options_ui import EpisodeOptionsUI
 from .ui.history_ui import HistoryUI
 from .ui.i18n import tr
+from .ui.learn_ui import LearnJapaneseUI
 from .ui.library_ui import LibraryUI
 from .ui.loader import bind_widgets, clear_template_cache, load_styles, load_ui
 from .ui.mal_ui import MalUI
@@ -43,6 +45,7 @@ class AnimeApp(
     EpisodeOptionsUI,
     ResultsUI,
     HistoryUI,
+    LearnJapaneseUI,
     LibraryUI,
     MalUI,
     PopularMixin,
@@ -57,6 +60,7 @@ class AnimeApp(
         nav_popular_button: Gtk.Button
         nav_my_list_button: Gtk.Button
         nav_history_button: Gtk.Button
+        nav_learn_button: Gtk.Button
         category: Gtk.DropDown
         stack: Gtk.Stack
         sidebar_paned: Gtk.Paned
@@ -190,7 +194,7 @@ class AnimeApp(
             self, builder,
             'window', 'query', 'sidebar_revealer', 'sidebar_toggle',
             'nav_catalog_button', 'nav_popular_button',
-            'nav_my_list_button', 'nav_history_button',
+            'nav_my_list_button', 'nav_history_button', 'nav_learn_button',
             'category', 'stack', 'sidebar_paned', 'main_overlay',
             'notification_revealer', 'notification_label',
             'playback_revealer', 'playback_spinner',
@@ -214,6 +218,8 @@ class AnimeApp(
         self.nav_popular_button.connect('clicked', lambda *_: self.show_popular())
         self.nav_my_list_button.connect('clicked', lambda *_: self.show_my_list())
         self.nav_history_button.connect('clicked', lambda *_: self.show_history())
+        self.nav_learn_button.connect('clicked', lambda *_: self.show_learn())
+        self.nav_learn_button.set_visible(settings.learning_enabled())
         self._setup_category_dropdown()
         self.category.connect('notify::selected', self._on_category_selected)
 
@@ -222,6 +228,7 @@ class AnimeApp(
         self.stack.add_named(self.build_anime_page(), 'anime')
         self.stack.add_named(self.build_my_list_page(), 'my-list')
         self.stack.add_named(self.build_history_page(), 'history')
+        self.stack.add_named(self.build_learn_page(), 'learn')
         self.stack.connect('notify::visible-child-name', lambda *_: self._sync_active_nav_button())
         self._sync_active_nav_button('catalog')
 
@@ -677,6 +684,8 @@ class AnimeApp(
                 self.render_my_list()
             if hasattr(self, 'render_history'):
                 self.render_history()
+            if hasattr(self, 'refresh_learn_view') and settings.learning_enabled():
+                self.refresh_learn_view()
             return {'refreshed': True}
 
         if action == 'copy_file_to_clipboard':
@@ -1007,6 +1016,7 @@ class AnimeApp(
         mcp_port_spin.connect('value-changed', on_mcp_port_changed)
         copy_mcp_http_button.connect('clicked', on_copy_mcp_http)
         copy_mcp_stdio_button.connect('clicked', on_copy_mcp_stdio)
+        self.bind_learn_settings(builder)
 
         self.install_modal_shortcuts(window)
         self.settings_window = window
@@ -1040,6 +1050,8 @@ class AnimeApp(
                 self.show_my_list()
             elif active_page == 'history':
                 self.show_history()
+            elif active_page == 'learn':
+                self.show_learn()
             return False
 
         GLib.idle_add(restore_page)
@@ -1289,6 +1301,7 @@ class AnimeApp(
             ('popular', getattr(self, 'nav_popular_button', None)),
             ('my-list', getattr(self, 'nav_my_list_button', None)),
             ('history', getattr(self, 'nav_history_button', None)),
+            ('learn', getattr(self, 'nav_learn_button', None)),
         )
         for name, button in nav_map:
             if button is None:

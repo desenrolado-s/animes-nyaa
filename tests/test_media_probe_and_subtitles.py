@@ -1,8 +1,8 @@
 """Offline tests for media probing, OP/ED timing, custom subtitles, audio encoding, and LRCLIB."""
-from pathlib import Path
 import tempfile
-from types import SimpleNamespace
 import unittest
+from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from anime.services import downloader, lyrics, media_probe, mpv_ipc

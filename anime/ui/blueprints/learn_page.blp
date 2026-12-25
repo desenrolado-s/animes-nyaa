@@ -1,0 +1,1098 @@
+using Gtk 4.0;
+using Adw 1;
+
+Gtk.Box learn_page {
+  orientation: vertical;
+  hexpand: true;
+  vexpand: true;
+
+  Gtk.Box learn_topbar {
+    orientation: horizontal;
+    spacing: 12;
+    margin-top: 14;
+    margin-bottom: 10;
+    margin-start: 20;
+    margin-end: 20;
+
+    Gtk.Box {
+      orientation: vertical;
+      spacing: 2;
+      hexpand: true;
+
+      Gtk.Label learn_page_title {
+        label: _("Aprender Japonês");
+        xalign: 0;
+
+        styles [
+          "section-title",
+        ]
+      }
+
+      Gtk.Label learn_page_subtitle {
+        label: _("Frases e vocabulário reais minerados dos animes que você assistiu");
+        xalign: 0;
+        ellipsize: end;
+
+        styles [
+          "dim-label",
+          "meta-text",
+        ]
+      }
+    }
+
+    Adw.ViewSwitcher learn_switcher {
+      stack: learn_stack;
+      policy: wide;
+      valign: center;
+    }
+
+    Gtk.Button learn_refresh_button {
+      icon-name: "view-refresh-symbolic";
+      tooltip-text: _("Atualizar painel e métricas");
+      valign: center;
+
+      styles [
+        "flat",
+      ]
+    }
+  }
+
+  Adw.ViewStack learn_stack {
+    vexpand: true;
+    hexpand: true;
+
+    Adw.ViewStackPage {
+      name: "dashboard";
+      title: _("Painel");
+      icon-name: "view-grid-symbolic";
+
+      child: Gtk.ScrolledWindow {
+        vexpand: true;
+        hexpand: true;
+        hscrollbar-policy: never;
+
+        child: Adw.Clamp {
+          maximum-size: 980;
+          margin-top: 12;
+          margin-bottom: 28;
+          margin-start: 20;
+          margin-end: 20;
+
+          child: Gtk.Box {
+            orientation: vertical;
+            spacing: 16;
+
+            Gtk.FlowBox learn_kpi_grid {
+              selection-mode: none;
+              homogeneous: true;
+              min-children-per-line: 3;
+              max-children-per-line: 6;
+              row-spacing: 10;
+              column-spacing: 10;
+
+              Gtk.Box {
+                orientation: vertical;
+                spacing: 2;
+
+                styles [
+                  "surface-card",
+                  "learn-kpi-card",
+                ]
+
+                Gtk.Label learn_kpi_elo {
+                  label: "720";
+                  xalign: 0;
+
+                  styles [
+                    "learn-kpi-value",
+                  ]
+                }
+
+                Gtk.Label {
+                  label: _("Elo Japonês");
+                  xalign: 0;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+              }
+
+              Gtk.Box {
+                orientation: vertical;
+                spacing: 2;
+
+                styles [
+                  "surface-card",
+                  "learn-kpi-card",
+                ]
+
+                Gtk.Label learn_kpi_streak {
+                  label: "0d";
+                  xalign: 0;
+
+                  styles [
+                    "learn-kpi-value",
+                  ]
+                }
+
+                Gtk.Label {
+                  label: _("Sequência");
+                  xalign: 0;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+              }
+
+              Gtk.Box {
+                orientation: vertical;
+                spacing: 2;
+
+                styles [
+                  "surface-card",
+                  "learn-kpi-card",
+                ]
+
+                Gtk.Label learn_kpi_goal {
+                  label: "0/20";
+                  xalign: 0;
+
+                  styles [
+                    "learn-kpi-value",
+                  ]
+                }
+
+                Gtk.Label {
+                  label: _("Meta de hoje");
+                  xalign: 0;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+              }
+
+              Gtk.Box {
+                orientation: vertical;
+                spacing: 2;
+
+                styles [
+                  "surface-card",
+                  "learn-kpi-card",
+                ]
+
+                Gtk.Label learn_kpi_mastered {
+                  label: "0 / 0";
+                  xalign: 0;
+
+                  styles [
+                    "learn-kpi-value",
+                  ]
+                }
+
+                Gtk.Label {
+                  label: _("Dominados");
+                  xalign: 0;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+              }
+
+              Gtk.Box {
+                orientation: vertical;
+                spacing: 2;
+
+                styles [
+                  "surface-card",
+                  "learn-kpi-card",
+                ]
+
+                Gtk.Label learn_kpi_due {
+                  label: "0";
+                  xalign: 0;
+
+                  styles [
+                    "learn-kpi-value",
+                  ]
+                }
+
+                Gtk.Label {
+                  label: _("Para revisar");
+                  xalign: 0;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+              }
+
+              Gtk.Box {
+                orientation: vertical;
+                spacing: 2;
+
+                styles [
+                  "surface-card",
+                  "learn-kpi-card",
+                ]
+
+                Gtk.Label learn_kpi_recall {
+                  label: "--";
+                  xalign: 0;
+
+                  styles [
+                    "learn-kpi-value",
+                  ]
+                }
+
+                Gtk.Label {
+                  label: _("Retenção IA");
+                  xalign: 0;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+              }
+            }
+
+            Gtk.Box learn_rec_card {
+              orientation: horizontal;
+              spacing: 14;
+
+              styles [
+                "surface-card",
+                "learn-card-pad",
+              ]
+
+              Gtk.Box {
+                orientation: vertical;
+                spacing: 4;
+                hexpand: true;
+
+                Gtk.Label learn_rec_title {
+                  label: _("Recomendado pela IA");
+                  xalign: 0;
+
+                  styles [
+                    "heading",
+                  ]
+                }
+
+                Gtk.Label learn_rec_reason {
+                  label: _("Minere um episódio do histórico para começar sua primeira sessão.");
+                  xalign: 0;
+                  wrap: true;
+
+                  styles [
+                    "dim-label",
+                  ]
+                }
+              }
+
+              Gtk.Button learn_rec_start_button {
+                label: _("Treinar recomendado");
+                valign: center;
+
+                styles [
+                  "suggested-action",
+                  "pill",
+                ]
+              }
+            }
+
+            Gtk.Box {
+              orientation: vertical;
+              spacing: 14;
+
+              styles [
+                "surface-card",
+                "learn-card-pad",
+              ]
+
+              Gtk.Label {
+                label: _("Configurar Sessão de Treino");
+                xalign: 0;
+
+                styles [
+                  "heading",
+                ]
+              }
+
+              Gtk.Box {
+                orientation: horizontal;
+                spacing: 12;
+
+                Gtk.Box {
+                  orientation: horizontal;
+                  spacing: 6;
+
+                  styles [
+                    "linked",
+                  ]
+
+                  Gtk.ToggleButton learn_target_sentences_btn {
+                    label: _("Frases");
+                    active: true;
+                  }
+
+                  Gtk.ToggleButton learn_target_words_btn {
+                    label: _("Palavras");
+                    group: learn_target_sentences_btn;
+                  }
+
+                  Gtk.ToggleButton learn_target_mixed_btn {
+                    label: _("Misto");
+                    group: learn_target_sentences_btn;
+                  }
+                }
+
+                Gtk.DropDown learn_anime_dropdown {
+                  hexpand: true;
+                  tooltip-text: _("Filtrar frases por anime assistido");
+                }
+
+                Gtk.DropDown learn_jlpt_dropdown {
+                  tooltip-text: _("Filtrar por nível JLPT estimado");
+                }
+              }
+
+              Gtk.FlowBox learn_modes_grid {
+                selection-mode: none;
+                homogeneous: true;
+                min-children-per-line: 3;
+                max-children-per-line: 6;
+                row-spacing: 8;
+                column-spacing: 8;
+
+                Gtk.ToggleButton learn_mode_adaptive_btn {
+                  label: _("Adaptativo (IA)");
+                  active: true;
+                }
+
+                Gtk.ToggleButton learn_mode_ai_btn {
+                  label: _("IA (Memória)");
+                  group: learn_mode_adaptive_btn;
+                }
+
+                Gtk.ToggleButton learn_mode_focus_btn {
+                  label: _("Foco (Top 20)");
+                  group: learn_mode_adaptive_btn;
+                }
+
+                Gtk.ToggleButton learn_mode_review_btn {
+                  label: _("Revisão Espaçada");
+                  group: learn_mode_adaptive_btn;
+                }
+
+                Gtk.ToggleButton learn_mode_new_btn {
+                  label: _("Novos (i+1)");
+                  group: learn_mode_adaptive_btn;
+                }
+
+                Gtk.ToggleButton learn_mode_hard_btn {
+                  label: _("Reforço (Difíceis)");
+                  group: learn_mode_adaptive_btn;
+                }
+              }
+
+              Gtk.Box {
+                orientation: horizontal;
+                spacing: 16;
+
+                Gtk.CheckButton learn_memory_mode_check {
+                  label: _("Modo Memória (áudio/escuta primeiro)");
+                }
+
+                Gtk.CheckButton learn_infinite_mode_check {
+                  label: _("Modo Infinito");
+                }
+
+                Gtk.Box {
+                  hexpand: true;
+                }
+
+                Gtk.Button learn_start_ai_batch_button {
+                  label: _("Treinar Sessão IA (MCP)");
+                  tooltip-text: _("Executar exercícios personalizados enviados por uma IA via MCP");
+                  visible: false;
+                }
+
+                Gtk.Button learn_start_session_button {
+                  label: _("Iniciar Sessão");
+
+                  styles [
+                    "suggested-action",
+                    "pill",
+                  ]
+                }
+              }
+            }
+
+            Gtk.Box learn_ai_inbox_card {
+              orientation: vertical;
+              spacing: 8;
+              visible: false;
+
+              styles [
+                "surface-card",
+                "learn-card-pad",
+              ]
+
+              Gtk.Label learn_ai_inbox_title {
+                label: _("Inbox da Tutoria IA (MCP)");
+                xalign: 0;
+
+                styles [
+                  "heading",
+                ]
+              }
+
+              Gtk.Label learn_ai_inbox_detail {
+                label: "";
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+            }
+          };
+        };
+      };
+    }
+
+    Adw.ViewStackPage {
+      name: "session";
+      title: _("Treinar");
+      icon-name: "media-playback-start-symbolic";
+
+      child: Gtk.ScrolledWindow {
+        vexpand: true;
+        hexpand: true;
+        hscrollbar-policy: never;
+
+        child: Adw.Clamp {
+          maximum-size: 920;
+          margin-top: 12;
+          margin-bottom: 28;
+          margin-start: 20;
+          margin-end: 20;
+
+          child: Gtk.Box {
+            orientation: vertical;
+            spacing: 14;
+
+            Gtk.Box {
+              orientation: horizontal;
+              spacing: 8;
+
+              Gtk.Label learn_session_mode_pill {
+                label: _("Adaptativo (IA)");
+
+                styles [
+                  "count-pill",
+                ]
+              }
+
+              Gtk.Label learn_session_retry_pill {
+                label: _("Retentativa imediata");
+                visible: false;
+
+                styles [
+                  "status-pill",
+                  "learn-pill-warning",
+                ]
+              }
+
+              Gtk.Label learn_session_memory_pill {
+                label: _("Modo Memória");
+                visible: false;
+
+                styles [
+                  "status-pill",
+                ]
+              }
+
+              Gtk.Label learn_session_progress_label {
+                label: _("Nenhum item ativo");
+                xalign: 1;
+                hexpand: true;
+
+                styles [
+                  "dim-label",
+                  "meta-text",
+                ]
+              }
+
+              Gtk.Button learn_end_session_button {
+                label: _("Encerrar");
+
+                styles [
+                  "flat",
+                ]
+              }
+            }
+
+            Gtk.Box learn_session_empty_card {
+              orientation: vertical;
+              spacing: 10;
+              visible: true;
+
+              styles [
+                "surface-card",
+                "learn-card-pad",
+              ]
+
+              Gtk.Label {
+                label: _("Nenhuma sessão em andamento");
+                xalign: 0;
+
+                styles [
+                  "heading",
+                ]
+              }
+
+              Gtk.Label {
+                label: _("Inicie uma sessão no Painel ou importe/minere legendas na aba Animes.");
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+
+              Gtk.Button learn_goto_dashboard_button {
+                label: _("Ir para Painel");
+                halign: start;
+
+                styles [
+                  "suggested-action",
+                ]
+              }
+            }
+
+            Gtk.Box learn_prompt_card {
+              orientation: vertical;
+              spacing: 12;
+              visible: false;
+
+              styles [
+                "surface-card",
+                "learn-card-pad",
+              ]
+
+              Gtk.Box {
+                orientation: horizontal;
+                spacing: 8;
+
+                Gtk.Label learn_prompt_meta_label {
+                  label: "";
+                  xalign: 0;
+                  hexpand: true;
+                  ellipsize: end;
+
+                  styles [
+                    "dim-label",
+                    "meta-text",
+                  ]
+                }
+
+                Gtk.ToggleButton learn_favorite_button {
+                  icon-name: "starred-symbolic";
+                  tooltip-text: _("Favoritar frase (protege o áudio do cache)");
+
+                  styles [
+                    "flat",
+                  ]
+                }
+              }
+
+              Gtk.Box learn_audio_row {
+                orientation: horizontal;
+                spacing: 8;
+
+                Gtk.Button learn_play_audio_button {
+                  icon-name: "audio-volume-high-symbolic";
+                  tooltip-text: _("Ouvir fala do anime (1.0x)");
+                }
+
+                Gtk.Button learn_play_slow_button {
+                  icon-name: "audio-headphones-symbolic";
+                  label: "0.75x";
+                  tooltip-text: _("Ouvir mais devagar (0.75x)");
+                }
+
+                Gtk.Button learn_play_scene_button {
+                  icon-name: "video-display-symbolic";
+                  label: _("Ver cena");
+                  tooltip-text: _("Reproduzir o trecho da cena no mpv");
+                  visible: false;
+                }
+
+                Gtk.Label learn_audio_status_label {
+                  label: "";
+                  xalign: 0;
+                  hexpand: true;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+              }
+
+              Gtk.Picture learn_scene_picture {
+                can-shrink: true;
+                content-fit: cover;
+                halign: start;
+                width-request: 320;
+                height-request: 180;
+                visible: false;
+
+                styles [
+                  "learn-scene-thumb",
+                ]
+              }
+
+              Gtk.Label learn_prompt_main_label {
+                label: "";
+                use-markup: true;
+                wrap: true;
+                selectable: true;
+                xalign: 0;
+
+                styles [
+                  "learn-prompt-ja",
+                ]
+              }
+
+              Gtk.Label learn_prompt_hint_label {
+                label: "";
+                use-markup: true;
+                wrap: true;
+                selectable: true;
+                xalign: 0;
+                visible: false;
+
+                styles [
+                  "dim-label",
+                ]
+              }
+
+              Gtk.FlowBox learn_chips_box {
+                selection-mode: none;
+                row-spacing: 6;
+                column-spacing: 6;
+                visible: false;
+              }
+
+              Gtk.Box {
+                orientation: horizontal;
+                spacing: 8;
+
+                Gtk.Entry learn_answer_entry {
+                  hexpand: true;
+                  placeholder-text: _("Digite significado em PT, kana ou romaji e pressione Enter…");
+                }
+
+                Gtk.Button learn_submit_button {
+                  label: _("Verificar");
+
+                  styles [
+                    "suggested-action",
+                  ]
+                }
+              }
+
+              Gtk.Box {
+                orientation: horizontal;
+                spacing: 8;
+
+                Gtk.Button learn_hint_button {
+                  icon-name: "view-reveal-symbolic";
+                  label: _("Dica");
+                }
+
+                Gtk.Button learn_jumble_button {
+                  label: _("Jumble");
+                  tooltip-text: _("Embaralhar sílabas / palavras como apoio visual");
+                }
+
+                Gtk.Box {
+                  hexpand: true;
+                }
+
+                Gtk.Button learn_give_up_button {
+                  label: _("Revelar / Pular");
+
+                  styles [
+                    "flat",
+                  ]
+                }
+              }
+            }
+
+            Gtk.Revealer learn_feedback_revealer {
+              reveal-child: false;
+
+              child: Gtk.Box learn_feedback_card {
+                orientation: vertical;
+                spacing: 10;
+
+                styles [
+                  "surface-card",
+                  "learn-card-pad",
+                ]
+
+                Gtk.Label learn_feedback_title {
+                  label: "";
+                  xalign: 0;
+                  wrap: true;
+
+                  styles [
+                    "heading",
+                  ]
+                }
+
+                Gtk.Label learn_feedback_detail {
+                  label: "";
+                  use-markup: true;
+                  xalign: 0;
+                  wrap: true;
+                  selectable: true;
+                }
+
+                Gtk.Box {
+                  orientation: horizontal;
+                  spacing: 8;
+
+                  Gtk.Button learn_feynman_toggle_button {
+                    icon-name: "dialog-question-symbolic";
+                    label: _("Explicar (Feynman)");
+                  }
+
+                  Gtk.Box {
+                    hexpand: true;
+                  }
+
+                  Gtk.Button learn_next_button {
+                    label: _("Próximo →");
+
+                    styles [
+                      "suggested-action",
+                    ]
+                  }
+                }
+
+                Gtk.Box learn_feynman_box {
+                  orientation: vertical;
+                  spacing: 8;
+                  visible: false;
+
+                  styles [
+                    "learn-feynman-panel",
+                  ]
+
+                  Gtk.Label learn_feynman_prompt_label {
+                    label: "";
+                    xalign: 0;
+                    wrap: true;
+
+                    styles [
+                      "meta-text",
+                    ]
+                  }
+
+                  Gtk.ScrolledWindow {
+                    min-content-height: 74;
+                    max-content-height: 140;
+
+                    child: Gtk.TextView learn_feynman_textview {
+                      wrap-mode: word_char;
+                    };
+                  }
+
+                  Gtk.Box {
+                    orientation: horizontal;
+                    spacing: 8;
+
+                    Gtk.Button learn_feynman_submit_button {
+                      label: _("Enviar para IA / Salvar");
+
+                      styles [
+                        "suggested-action",
+                      ]
+                    }
+
+                    Gtk.Button learn_feynman_offline_button {
+                      label: _("Avaliar localmente agora");
+                    }
+                  }
+
+                  Gtk.Label learn_feynman_result_label {
+                    label: "";
+                    xalign: 0;
+                    wrap: true;
+                    visible: false;
+                  }
+                }
+              };
+            }
+          };
+        };
+      };
+    }
+
+    Adw.ViewStackPage {
+      name: "history";
+      title: _("Animes");
+      icon-name: "media-view-subtitles-symbolic";
+
+      child: Gtk.ScrolledWindow {
+        vexpand: true;
+        hexpand: true;
+        hscrollbar-policy: never;
+
+        child: Adw.Clamp {
+          maximum-size: 980;
+          margin-top: 12;
+          margin-bottom: 28;
+          margin-start: 20;
+          margin-end: 20;
+
+          child: Gtk.Box {
+            orientation: vertical;
+            spacing: 14;
+
+            Gtk.Box {
+              orientation: vertical;
+              spacing: 10;
+
+              styles [
+                "surface-card",
+                "learn-card-pad",
+              ]
+
+              Gtk.Box {
+                orientation: horizontal;
+                spacing: 8;
+
+                Gtk.Button learn_backfill_button {
+                  icon-name: "view-refresh-symbolic";
+                  label: _("Sincronizar Histórico");
+                }
+
+                Gtk.Button learn_import_file_button {
+                  icon-name: "media-view-subtitles-symbolic";
+                  label: _("Importar .srt/.ass/.zip");
+                }
+
+                Gtk.Button learn_import_folder_button {
+                  label: _("Importar Pasta");
+                }
+
+                Gtk.Box {
+                  hexpand: true;
+                }
+
+                Gtk.Spinner learn_mining_spinner {
+                  spinning: false;
+                  visible: false;
+                }
+              }
+
+              Gtk.Box {
+                orientation: horizontal;
+                spacing: 10;
+
+                Gtk.SearchEntry learn_hist_search_entry {
+                  hexpand: true;
+                  placeholder-text: _("Filtrar episódios do histórico…");
+                }
+
+                Gtk.CheckButton learn_hist_unmined_check {
+                  label: _("Só não minerados");
+                }
+              }
+
+              Gtk.Label learn_mining_status_label {
+                label: "";
+                xalign: 0;
+                wrap: true;
+
+                styles [
+                  "dim-label",
+                  "caption",
+                ]
+              }
+            }
+
+            Gtk.ListBox learn_history_list {
+              selection-mode: none;
+
+              styles [
+                "boxed-list",
+              ]
+            }
+          };
+        };
+      };
+    }
+
+    Adw.ViewStackPage {
+      name: "dex";
+      title: _("JaponesDex");
+      icon-name: "accessories-dictionary-symbolic";
+
+      child: Gtk.ScrolledWindow {
+        vexpand: true;
+        hexpand: true;
+        hscrollbar-policy: never;
+
+        child: Adw.Clamp {
+          maximum-size: 980;
+          margin-top: 12;
+          margin-bottom: 28;
+          margin-start: 20;
+          margin-end: 20;
+
+          child: Gtk.Box {
+            orientation: vertical;
+            spacing: 14;
+
+            Gtk.Box learn_analytics_row {
+              orientation: horizontal;
+              spacing: 12;
+              homogeneous: true;
+
+              Gtk.Box {
+                orientation: vertical;
+                spacing: 6;
+
+                styles [
+                  "surface-card",
+                  "learn-card-pad",
+                ]
+
+                Gtk.Label {
+                  label: _("Em Risco de Esquecimento (IA)");
+                  xalign: 0;
+
+                  styles [
+                    "heading",
+                  ]
+                }
+
+                Gtk.Label learn_dex_at_risk_label {
+                  label: _("Nenhum item em risco ainda.");
+                  xalign: 0;
+                  wrap: true;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+              }
+
+              Gtk.Box {
+                orientation: vertical;
+                spacing: 6;
+
+                styles [
+                  "surface-card",
+                  "learn-card-pad",
+                ]
+
+                Gtk.Label {
+                  label: _("Pares Mais Confundidos");
+                  xalign: 0;
+
+                  styles [
+                    "heading",
+                  ]
+                }
+
+                Gtk.Label learn_dex_confusions_label {
+                  label: _("Nenhuma confusão recorrente registrada.");
+                  xalign: 0;
+                  wrap: true;
+
+                  styles [
+                    "dim-label",
+                    "caption",
+                  ]
+                }
+              }
+            }
+
+            Gtk.Box {
+              orientation: horizontal;
+              spacing: 8;
+
+              Gtk.Box {
+                orientation: horizontal;
+
+                styles [
+                  "linked",
+                ]
+
+                Gtk.ToggleButton learn_dex_sentences_btn {
+                  label: _("Frases");
+                  active: true;
+                }
+
+                Gtk.ToggleButton learn_dex_words_btn {
+                  label: _("Palavras");
+                  group: learn_dex_sentences_btn;
+                }
+              }
+
+              Gtk.SearchEntry learn_dex_search_entry {
+                hexpand: true;
+                placeholder-text: _("Buscar japonês, leitura, romaji ou tradução…");
+              }
+
+              Gtk.DropDown learn_dex_jlpt_dropdown {}
+
+              Gtk.Button learn_export_tsv_button {
+                label: _("Exportar .tsv");
+                tooltip-text: _("Exportar cartões no formato Anki (.tsv)");
+              }
+            }
+
+            Gtk.Label learn_dex_count_label {
+              label: "";
+              xalign: 0;
+
+              styles [
+                "dim-label",
+                "caption",
+              ]
+            }
+
+            Gtk.ListBox learn_dex_list {
+              selection-mode: none;
+
+              styles [
+                "boxed-list",
+              ]
+            }
+          };
+        };
+      };
+    }
+  }
+}

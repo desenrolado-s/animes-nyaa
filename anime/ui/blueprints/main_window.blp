@@ -227,6 +227,36 @@ Adw.ApplicationWindow window {
                 };
               }
 
+              Gtk.Button nav_learn_button {
+                has-frame: false;
+                hexpand: true;
+                halign: fill;
+                visible: false;
+                tooltip-text: _("Aprender Japonês (Alt+5)");
+
+                styles [
+                  "sidebar-nav-button",
+                ]
+
+                child: Gtk.Box {
+                  spacing: 10;
+                  margin-start: 4;
+                  margin-end: 4;
+
+                  Gtk.Image {
+                    icon-name: "accessories-dictionary-symbolic";
+                    pixel-size: 16;
+                  }
+
+                  Gtk.Label {
+                    label: _("Aprender Japonês");
+                    xalign: 0;
+                    ellipsize: end;
+                    hexpand: true;
+                  }
+                };
+              }
+
               Gtk.Separator {
                 orientation: horizontal;
 

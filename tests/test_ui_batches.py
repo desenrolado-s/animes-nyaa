@@ -1,10 +1,10 @@
 """UI tests for Nyaa/Archive batch search, episode sorting, covers, badges, and loading indicators."""
 import concurrent.futures
-from pathlib import Path
 import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from tests.ui_test_helpers import BaseUITestCase, GLib, Gtk
@@ -343,6 +343,7 @@ class BatchViewUITests(BaseUITestCase):
 
     def test_episode_and_batch_covers_render_with_kitsu_jikan_metadata(self):
         from gi.repository import GdkPixbuf
+
         from anime.storage import watch_progress
         from anime.ui import common
 

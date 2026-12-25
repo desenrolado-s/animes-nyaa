@@ -242,6 +242,39 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                               </object>
                             </child>
                             <child>
+                              <object class="GtkButton" id="nav_learn_button">
+                                <property name="has-frame">false</property>
+                                <property name="hexpand">true</property>
+                                <property name="halign">0</property>
+                                <property name="visible">false</property>
+                                <property name="tooltip-text" translatable="yes">Aprender Japonês (Alt+5)</property>
+                                <style>
+                                  <class name="sidebar-nav-button"/>
+                                </style>
+                                <property name="child">
+                                  <object class="GtkBox">
+                                    <property name="spacing">10</property>
+                                    <property name="margin-start">4</property>
+                                    <property name="margin-end">4</property>
+                                    <child>
+                                      <object class="GtkImage">
+                                        <property name="icon-name">accessories-dictionary-symbolic</property>
+                                        <property name="pixel-size">16</property>
+                                      </object>
+                                    </child>
+                                    <child>
+                                      <object class="GtkLabel">
+                                        <property name="label" translatable="yes">Aprender Japonês</property>
+                                        <property name="xalign">0</property>
+                                        <property name="ellipsize">3</property>
+                                        <property name="hexpand">true</property>
+                                      </object>
+                                    </child>
+                                  </object>
+                                </property>
+                              </object>
+                            </child>
+                            <child>
                               <object class="GtkSeparator">
                                 <property name="orientation">0</property>
                                 <style>

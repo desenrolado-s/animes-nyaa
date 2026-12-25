@@ -1,14 +1,17 @@
 """Persistent application preferences."""
 import json
 import os
-from pathlib import Path
 import shutil
 import time
-
+from pathlib import Path
 
 DEFAULT_TEMP_DIRECTORY = Path('/tmp')
 DEFAULT_WATCHED_THRESHOLD_PERCENT = 80
 DEFAULT_MCP_HTTP_PORT = 47832
+DEFAULT_LEARNING_AUDIO_CACHE_MB = 300
+DEFAULT_LEARNING_DAILY_GOAL = 20
+DEFAULT_LEARNING_WHISPER_MODEL = 'base'
+DEFAULT_LEARNING_GEMINI_MODEL = 'gemini-2.5-flash'
 
 
 def settings_path():
@@ -289,6 +292,167 @@ def set_my_list_view(view):
     normalized = 'list' if str(view or '').strip().lower() == 'list' else 'grid'
     value = load()
     value['my_list_view'] = normalized
+    _save(value)
+
+
+def learning_data_dir():
+    """Return the persistent directory for Japanese learning databases and dictionaries."""
+    return Path.home() / '.local' / 'share' / 'anime-nyaa' / 'learning'
+
+
+def learning_media_dir():
+    """Return the cache directory for extracted Japanese sentence audio clips and thumbnails."""
+    return Path.home() / '.local' / 'share' / 'anime-nyaa' / 'learning_media'
+
+
+def learning_enabled():
+    """Return whether the optional Japanese learning module is enabled (disabled by default)."""
+    raw = load().get('learning_enabled')
+    return False if raw is None else bool(raw)
+
+
+def set_learning_enabled(enabled):
+    """Persist whether the optional Japanese learning module is enabled."""
+    value = load()
+    value['learning_enabled'] = bool(enabled)
+    _save(value)
+
+
+def learning_auto_fetch_jp_subs():
+    """Return whether missing Japanese subtitles should be searched online automatically."""
+    raw = load().get('learning_auto_fetch_jp_subs')
+    return True if raw is None else bool(raw)
+
+
+def set_learning_auto_fetch_jp_subs(enabled):
+    """Persist whether missing Japanese subtitles should be searched online automatically."""
+    value = load()
+    value['learning_auto_fetch_jp_subs'] = bool(enabled)
+    _save(value)
+
+
+def learning_auto_capture_mpv():
+    """Return whether live mpv playback may capture Japanese cues and mining metadata."""
+    raw = load().get('learning_auto_capture_mpv')
+    return True if raw is None else bool(raw)
+
+
+def set_learning_auto_capture_mpv(enabled):
+    """Persist whether live mpv playback captures Japanese cues."""
+    value = load()
+    value['learning_auto_capture_mpv'] = bool(enabled)
+    _save(value)
+
+
+def learning_audio_cache_limit_mb():
+    """Return the soft quota (MB) for cached sentence audio clips."""
+    raw = load().get('learning_audio_cache_limit_mb')
+    if isinstance(raw, bool) or raw is None:
+        return DEFAULT_LEARNING_AUDIO_CACHE_MB
+    try:
+        return max(50, min(2000, int(raw)))
+    except (TypeError, ValueError):
+        return DEFAULT_LEARNING_AUDIO_CACHE_MB
+
+
+def set_learning_audio_cache_limit_mb(limit_mb):
+    """Persist the soft quota (50-2000 MB) for cached sentence audio clips."""
+    try:
+        clamped = max(50, min(2000, int(limit_mb)))
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Invalid audio cache limit') from exc
+    value = load()
+    value['learning_audio_cache_limit_mb'] = clamped
+    _save(value)
+
+
+def learning_daily_goal():
+    """Return the user's daily Japanese review/mining target."""
+    raw = load().get('learning_daily_goal')
+    if isinstance(raw, bool) or raw is None:
+        return DEFAULT_LEARNING_DAILY_GOAL
+    try:
+        return max(5, min(200, int(raw)))
+    except (TypeError, ValueError):
+        return DEFAULT_LEARNING_DAILY_GOAL
+
+
+def set_learning_daily_goal(goal):
+    """Persist the daily Japanese study goal (5-200 items)."""
+    try:
+        clamped = max(5, min(200, int(goal)))
+    except (TypeError, ValueError) as exc:
+        raise ValueError('Invalid daily learning goal') from exc
+    value = load()
+    value['learning_daily_goal'] = clamped
+    _save(value)
+
+
+def learning_whisper_model():
+    """Return the preferred Whisper model size/identifier for local Japanese transcription."""
+    raw = str(load().get('learning_whisper_model') or '').strip()
+    return raw or DEFAULT_LEARNING_WHISPER_MODEL
+
+
+def set_learning_whisper_model(model_name):
+    """Persist the preferred Whisper model size/identifier."""
+    cleaned = str(model_name or '').strip() or DEFAULT_LEARNING_WHISPER_MODEL
+    value = load()
+    value['learning_whisper_model'] = cleaned
+    _save(value)
+
+
+def learning_subtitle_providers():
+    """Return enabled Japanese subtitle sources and optional API keys."""
+    raw = load().get('learning_subtitle_providers')
+    data = raw if isinstance(raw, dict) else {}
+    return {
+        'jimaku': bool(data.get('jimaku', True)),
+        'kitsunekko': bool(data.get('kitsunekko', True)),
+        'opensubtitles': bool(data.get('opensubtitles', True)),
+        'subdl': bool(data.get('subdl', True)),
+        'animetosho': bool(data.get('animetosho', True)),
+        'jimaku_api_key': str(data.get('jimaku_api_key') or '').strip(),
+        'opensubtitles_api_key': str(data.get('opensubtitles_api_key') or '').strip(),
+        'subdl_api_key': str(data.get('subdl_api_key') or '').strip(),
+    }
+
+
+def set_learning_subtitle_providers(**changes):
+    """Update Japanese subtitle provider toggles and optional API keys."""
+    value = load()
+    current = learning_subtitle_providers()
+    for key, val in changes.items():
+        if key not in current or val is None:
+            continue
+        if key.endswith('_api_key'):
+            current[key] = str(val).strip()
+        else:
+            current[key] = bool(val)
+    value['learning_subtitle_providers'] = current
+    _save(value)
+
+
+def learning_gemini_credentials():
+    """Return optional Gemini API key and model for direct Feynman evaluations."""
+    raw = load().get('learning_gemini')
+    data = raw if isinstance(raw, dict) else {}
+    model = str(data.get('model') or '').strip() or DEFAULT_LEARNING_GEMINI_MODEL
+    return {
+        'api_key': str(data.get('api_key') or '').strip(),
+        'model': model,
+    }
+
+
+def set_learning_gemini_credentials(*, api_key=None, model=None):
+    """Persist optional Gemini API key and model for direct Feynman evaluations."""
+    value = load()
+    current = learning_gemini_credentials()
+    if api_key is not None:
+        current['api_key'] = str(api_key).strip()
+    if model is not None:
+        current['model'] = str(model).strip() or DEFAULT_LEARNING_GEMINI_MODEL
+    value['learning_gemini'] = current
     _save(value)
 
 

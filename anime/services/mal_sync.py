@@ -4,8 +4,8 @@ import json
 import threading
 from pathlib import Path
 
-from . import anilist, myanimelist
 from ..storage import settings, watch_progress
+from . import anilist, myanimelist
 
 _lock = threading.RLock()
 _sync_lock = threading.Lock()

@@ -1,7 +1,7 @@
 """Temporary loopback-only OAuth redirect receiver for MyAnimeList."""
-from http.server import BaseHTTPRequestHandler, HTTPServer
 import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from urllib.parse import urlparse
 
 from .myanimelist import callback_code

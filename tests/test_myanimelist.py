@@ -6,8 +6,8 @@ import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import parse_qs, urlparse
 from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlparse
 from urllib.request import urlopen
 
 from anime.services import mal_callback, mal_sync, myanimelist

@@ -1,14 +1,14 @@
 """Stdio and local HTTP transports for the Anime Nyaa MCP server."""
 from __future__ import annotations
 
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import sys
 import threading
-from typing import Any, IO
 import uuid
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import IO, Any
 
-from .mcp_core import AnimeMcpServer, MCP_PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION
+from .mcp_core import MCP_PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION, AnimeMcpServer
 
 
 def serve_stdio(

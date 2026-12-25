@@ -1,0 +1,90 @@
+using Gtk 4.0;
+
+Gtk.ListBoxRow learn_row {
+  activatable: true;
+
+  child: Gtk.Box {
+    orientation: horizontal;
+    spacing: 12;
+    margin-top: 10;
+    margin-bottom: 10;
+    margin-start: 14;
+    margin-end: 14;
+
+    Gtk.Picture learn_row_thumb {
+      can-shrink: true;
+      content-fit: cover;
+      width-request: 80;
+      height-request: 46;
+      valign: center;
+      visible: false;
+
+      styles [
+        "learn-row-thumb",
+      ]
+    }
+
+    Gtk.Box {
+      orientation: vertical;
+      spacing: 4;
+      hexpand: true;
+
+      Gtk.Label learn_row_title {
+        label: "";
+        xalign: 0;
+        wrap: true;
+        use-markup: true;
+      }
+
+      Gtk.Label learn_row_subtitle {
+        label: "";
+        xalign: 0;
+        wrap: true;
+
+        styles [
+          "dim-label",
+          "meta-text",
+        ]
+      }
+    }
+
+    Gtk.Box learn_row_badges {
+      orientation: horizontal;
+      spacing: 6;
+      valign: center;
+
+      Gtk.Label learn_row_pill {
+        label: "";
+        visible: false;
+
+        styles [
+          "count-pill",
+        ]
+      }
+
+      Gtk.Button learn_row_audio_btn {
+        icon-name: "audio-volume-high-symbolic";
+        tooltip-text: _("Ouvir áudio do clipe");
+        visible: false;
+
+        styles [
+          "flat",
+        ]
+      }
+
+      Gtk.Button learn_row_action_btn {
+        label: "";
+        visible: false;
+      }
+
+      Gtk.Button learn_row_alt_btn {
+        label: "";
+        visible: false;
+
+        styles [
+          "flat",
+        ]
+      }
+    }
+  };
+}

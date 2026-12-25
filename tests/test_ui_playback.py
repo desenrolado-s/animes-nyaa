@@ -1,12 +1,12 @@
 """UI tests for mpv playback loading, IPC state, resume thresholds, clipboard, and multi-session control."""
 import io
 import json
-from pathlib import Path
 import socket as pysocket
 import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from tests.ui_test_helpers import BaseUITestCase, Gdk, GLib

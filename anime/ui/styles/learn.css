@@ -1,0 +1,50 @@
+/* Aprender Japonês module styles (learn_page.blp, learn_row.blp). */
+
+.learn-kpi-card {
+  padding: 12px 14px;
+}
+
+.learn-kpi-value {
+  font-size: 20px;
+  font-weight: 700;
+}
+
+.learn-card-pad {
+  padding: 16px 18px;
+}
+
+.learn-prompt-ja {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.learn-pill-warning {
+  color: @semantic_warning;
+}
+
+.learn-feedback-win {
+  border-color: @semantic_success;
+}
+
+.learn-feedback-close {
+  border-color: @semantic_warning;
+}
+
+.learn-feedback-loss {
+  border-color: @semantic_danger;
+}
+
+.learn-feynman-panel {
+  border-top: 1px solid alpha(@window_fg_color, 0.12);
+  padding-top: 10px;
+}
+
+.learn-scene-thumb {
+  border-radius: 10px;
+  border: 1px solid alpha(currentColor, 0.12);
+}
+
+.learn-row-thumb {
+  border-radius: 6px;
+}

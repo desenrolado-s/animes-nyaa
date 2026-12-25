@@ -1,8 +1,8 @@
 """Persistent episode watch progress and resume timestamps."""
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import threading
+from datetime import datetime, timezone
+from pathlib import Path
 
 MIN_RESUME_SECONDS = 5.0
 NEAR_END_SECONDS = 15.0

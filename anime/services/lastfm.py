@@ -8,7 +8,6 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
-
 LASTFM_URL = 'https://ws.audioscrobbler.com/2.0/'
 AUTH_URL = 'https://www.last.fm/api/auth/'
 THEMES_URL = 'https://api.animethemes.moe/anime/'

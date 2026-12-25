@@ -1,13 +1,13 @@
 """Tests for Blueprint templates, modular CSS stylesheets, compilation sync, and GTK instantiation."""
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import patch
 
 from anime.storage import settings
 from anime.ui import loader
@@ -21,6 +21,7 @@ EXPECTED_STYLE_FILES = (
     'episodes.css',
     'header.css',
     'history.css',
+    'learn.css',
     'library.css',
     'mal_editor.css',
     'overlays.css',

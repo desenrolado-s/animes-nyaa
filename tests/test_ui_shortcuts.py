@@ -1,7 +1,7 @@
 """UI tests for keyboard shortcuts, My List grid/list views, row actions, and shortcuts dialog."""
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from tests.ui_test_helpers import HAS_GTK, Gdk, Gtk, flush_gtk, make_sample_anime, registered_app

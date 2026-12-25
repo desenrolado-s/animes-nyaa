@@ -17,8 +17,20 @@ from typing import TYPE_CHECKING, Any
 
 from gi.repository import GLib
 
-from ..services import anilist, archive, downloader, lastfm, mal_sync, media_probe, mpv_ipc, nyaa, torrent
-from ..storage import history, lastfm_progress, library, settings, watch_progress
+from ..services import (
+    anilist,
+    archive,
+    downloader,
+    jp_miner,
+    jp_text,
+    lastfm,
+    mal_sync,
+    media_probe,
+    mpv_ipc,
+    nyaa,
+    torrent,
+)
+from ..storage import history, jp_learning, lastfm_progress, library, settings, watch_progress
 from .common import CATEGORY_CODES
 from .i18n import tr
 from .loader import bind_widgets, load_ui
@@ -1207,6 +1219,105 @@ class ResultsUI:
         if final:
             GLib.idle_add(self._refresh_playback_progress_ui)
 
+    def _flush_live_jp_cues(
+        self: AnimeAppProtocol,
+        progress_context: dict[str, Any] | None,
+        cues: list[dict[str, Any]],
+    ) -> None:
+        if not progress_context or not cues:
+            return
+        if not (settings.learning_enabled() and settings.learning_auto_capture_mpv()):
+            return
+        item = dict(progress_context.get('item') or {})
+        anime = progress_context.get('anime')
+        batch = list(cues)
+
+        def worker() -> None:
+            try:
+                store = jp_learning.default_store()
+                archive_key = store.archive_watched_episode(item, anime=anime)
+                title_val = (
+                    (anime or {}).get('display_title')
+                    or item.get('anime_title')
+                    or 'Anime'
+                )
+                ep_record = {
+                    'archive_key': archive_key,
+                    'anilist_id': progress_context.get('anime_id'),
+                    'anime_title': title_val,
+                    'episode_number': progress_context.get('episode_number'),
+                    'magnet': item.get('magnet'),
+                    'file_index': progress_context.get('file_index'),
+                    'episode_file': item.get('file_name') or item.get('title'),
+                    'stream_url': progress_context.get('direct_url'),
+                }
+                jp_miner.mine_cues_into_store(
+                    store=store,
+                    ep_record=ep_record,
+                    cues=batch,
+                    source_kind='mpv_capture',
+                    extract_clips=False,
+                    max_sentences=min(60, len(batch)),
+                )
+            except Exception:
+                pass
+
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _capture_live_mpv_subtitle_cue(
+        self: AnimeAppProtocol,
+        progress_context: dict[str, Any] | None,
+        cue_state: dict[str, Any],
+        progress_state: dict[str, Any],
+        *,
+        field: str | None = None,
+        value: Any = None,
+        flush: bool = False,
+    ) -> None:
+        if not (settings.learning_enabled() and settings.learning_auto_capture_mpv()):
+            return
+        if field == 'sub_start':
+            cue_state['sub_start'] = float(value or 0.0)
+        elif field == 'sub_end':
+            cue_state['sub_end'] = float(value or 0.0)
+        elif field == 'sub_text':
+            new_txt = str(value or '').strip()
+            prev_txt = str(cue_state.get('current_text') or '').strip()
+            if new_txt != prev_txt:
+                if prev_txt and jp_text.contains_japanese(prev_txt):
+                    pos_now = float(progress_state.get('position') or 0.0)
+                    s_t = float(cue_state.get('current_start') or pos_now)
+                    e_t = max(
+                        s_t + 0.5,
+                        float(cue_state.get('sub_end') or pos_now or (s_t + 2.5)),
+                    )
+                    cues_list = cue_state.setdefault('cues', [])
+                    cues_list.append({
+                        'start': round(s_t, 2),
+                        'end': round(e_t, 2),
+                        'text': prev_txt,
+                    })
+                cue_state['current_text'] = new_txt
+                cue_state['current_start'] = float(
+                    cue_state.get('sub_start') or progress_state.get('position') or 0.0
+                )
+
+        cues_all = cue_state.get('cues') or []
+        flushed_idx = int(cue_state.get('flushed_idx') or 0)
+        if flush:
+            cur_txt = str(cue_state.get('current_text') or '').strip()
+            if cur_txt and jp_text.contains_japanese(cur_txt):
+                pos_now = float(progress_state.get('position') or 0.0)
+                s_t = float(cue_state.get('current_start') or pos_now)
+                e_t = max(s_t + 0.5, float(cue_state.get('sub_end') or (s_t + 2.5)))
+                cues_all.append({'start': round(s_t, 2), 'end': round(e_t, 2), 'text': cur_txt})
+                cue_state['current_text'] = ''
+        pending_count = len(cues_all) - flushed_idx
+        if (flush and pending_count > 0) or pending_count >= 15:
+            slice_cues = cues_all[flushed_idx:]
+            cue_state['flushed_idx'] = len(cues_all)
+            self._flush_live_jp_cues(progress_context, slice_cues)
+
     def _watch_direct_mpv_ipc(
         self: AnimeAppProtocol,
         ipc_socket_path: str,
@@ -1225,6 +1336,15 @@ class ResultsUI:
         overlay_queried = False
         if progress_state is None:
             progress_state = {'position': 0.0, 'duration': 0.0, 'percent': 0.0, 'watched_committed': False, 'last_saved_at': 0.0, 'eof': False}
+        capture_jp = settings.learning_enabled() and settings.learning_auto_capture_mpv()
+        cue_state: dict[str, Any] = {
+            'current_text': '',
+            'current_start': 0.0,
+            'sub_start': 0.0,
+            'sub_end': 0.0,
+            'cues': [],
+            'flushed_idx': 0,
+        }
 
         def emit_status(text: str, is_playing: bool = False) -> None:
             if hasattr(self, '_update_playback_session'):
@@ -1284,6 +1404,13 @@ class ResultsUI:
 
             emit_status(tr('Carregando stream no mpv…'))
             last_status_at = time.monotonic()
+            learn_cmds = (
+                '{"command":["observe_property",8,"sub-text"]}\n'
+                '{"command":["observe_property",9,"sub-start"]}\n'
+                '{"command":["observe_property",10,"sub-end"]}\n'
+                if capture_jp
+                else ''
+            )
             init_cmds = (
                 '{"command":["observe_property",1,"time-pos"]}\n'
                 '{"command":["observe_property",2,"playback-time"]}\n'
@@ -1292,6 +1419,7 @@ class ResultsUI:
                 '{"command":["observe_property",5,"duration"]}\n'
                 '{"command":["observe_property",6,"percent-pos"]}\n'
                 '{"command":["observe_property",7,"eof-reached"]}\n'
+                f'{learn_cmds}'
                 '{"command":["get_property","time-pos"],"request_id":1}\n'
                 '{"command":["get_property","playback-time"],"request_id":2}\n'
                 '{"command":["get_property","cache-buffering-state"],"request_id":4}\n'
@@ -1361,6 +1489,16 @@ class ResultsUI:
                         if mpv_ipc.is_eof_reached_msg(msg):
                             progress_state['eof'] = True
                             self._handle_playback_progress_sample(progress_context, progress_state)
+                        if capture_jp:
+                            sub_upd = mpv_ipc.extract_subtitle_update(msg)
+                            if sub_upd is not None:
+                                self._capture_live_mpv_subtitle_cue(
+                                    progress_context,
+                                    cue_state,
+                                    progress_state,
+                                    field=sub_upd[0],
+                                    value=sub_upd[1],
+                                )
                         update = mpv_ipc.extract_progress_update(msg)
                         if update is not None:
                             field, val = update
@@ -1394,6 +1532,13 @@ class ResultsUI:
                     elif elapsed >= 2:
                         emit_status(tr(f'Conectando e carregando vídeo… ({elapsed}s)'))
         finally:
+            if capture_jp:
+                self._capture_live_mpv_subtitle_cue(
+                    progress_context,
+                    cue_state,
+                    progress_state,
+                    flush=True,
+                )
             if sock is not None:
                 try:
                     sock.close()

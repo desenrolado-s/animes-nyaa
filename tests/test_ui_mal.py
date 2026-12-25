@@ -1,9 +1,9 @@
 """UI tests for MyAnimeList OAuth settings, status display, and list editor."""
-from pathlib import Path
 import socket
 import tempfile
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from tests.ui_test_helpers import BaseUITestCase, GLib, Gtk
@@ -112,6 +112,7 @@ class MyAnimeListUITests(BaseUITestCase):
 
     def test_mal_editor_sets_start_and_finish_dates_when_marked_completed(self):
         from datetime import date
+
         from anime.services import mal_sync
         from anime.storage import history, settings
 
@@ -156,6 +157,7 @@ class MyAnimeListUITests(BaseUITestCase):
 
     def test_mal_editor_preserves_existing_start_date_and_validates_dates(self):
         from datetime import date
+
         from anime.services import mal_sync
         from anime.storage import settings
         from anime.ui.i18n import tr

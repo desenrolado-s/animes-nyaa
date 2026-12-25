@@ -1,12 +1,12 @@
 """UI tests for Episode Options modal, downloads reuse, OP/ED chapters, overlays, and AI prompt extraction."""
 import http.server
-from pathlib import Path
 import shutil
 import subprocess
 import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from tests.ui_test_helpers import BaseUITestCase, Gdk, GLib, Gtk

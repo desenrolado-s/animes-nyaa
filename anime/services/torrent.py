@@ -1,7 +1,6 @@
 """Torrent metadata helpers used to browse the episodes inside batch releases."""
 import atexit
 import os
-from pathlib import Path
 import re
 import shutil
 import signal
@@ -9,6 +8,7 @@ import subprocess
 import tempfile
 import threading
 import time
+from pathlib import Path
 from typing import NamedTuple
 from urllib.request import Request, urlopen
 

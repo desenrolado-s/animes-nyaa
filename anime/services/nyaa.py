@@ -1,9 +1,8 @@
 """Small HTML client for the public Nyaa search page."""
-from html.parser import HTMLParser
 import re
+from html.parser import HTMLParser
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
-
 
 _VOID_HTML_TAGS = frozenset({
     'area', 'base', 'br', 'col', 'embed', 'hr', 'img',

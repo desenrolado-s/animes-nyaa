@@ -1,15 +1,15 @@
 """Media stream, chapter, and subtitle inspection using ffprobe or minimal ffmpeg."""
 from __future__ import annotations
 
-from collections.abc import Callable
 import json
 import os
-from pathlib import Path
 import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 TEXT_SUBTITLE_CODECS = frozenset({'ass', 'ssa', 'subrip', 'srt', 'webvtt', 'mov_text', 'text'})
@@ -289,6 +289,38 @@ def pick_default_subtitle_sid(tracks: list[dict[str, Any]] | None) -> int | None
             if pred(track):
                 return int(track['sid'])
     return int(valid[0]['sid'])
+
+
+def pick_japanese_subtitle_track(tracks: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    """Select the best text-based Japanese subtitle track from probe_media tracks, or None."""
+    valid = [t for t in (tracks or ()) if isinstance(t, dict) and t.get('is_text')]
+    if not valid:
+        return None
+    jp_langs = {'jpn', 'ja', 'jp', 'ja-jp'}
+    for track in valid:
+        lang = str(track.get('language') or track.get('lang') or '').strip().lower()
+        if lang in jp_langs:
+            return track
+    for track in valid:
+        title = str(track.get('title') or '').lower()
+        if any(marker in title for marker in ('japanese', 'nihongo', '日本語', 'jpn')):
+            return track
+    return None
+
+
+def pick_reference_subtitle_track(tracks: list[dict[str, Any]] | None) -> dict[str, Any] | None:
+    """Select the best text-based Portuguese or English track for bilingual pairing/sync."""
+    valid = [t for t in (tracks or ()) if isinstance(t, dict) and t.get('is_text')]
+    if not valid:
+        return None
+    pt_langs = {'por', 'pt', 'pt-br', 'pob', 'pb'}
+    en_langs = {'eng', 'en'}
+    for langs in (pt_langs, en_langs):
+        for track in valid:
+            lang = str(track.get('language') or track.get('lang') or '').strip().lower()
+            if lang in langs:
+                return track
+    return None
 
 
 def _is_loopback_http(target: str) -> bool:
@@ -888,6 +920,7 @@ def extract_subtitle_cues(
     start: float | None = None,
     end: float | None = None,
     max_cues: int = 250,
+    full_remote: bool = False,
     timeout: int | None = None,
 ) -> list[dict[str, Any]]:
     """Extract text subtitle cues for a subtitle track, optionally sliced by [start, end]."""
@@ -912,7 +945,7 @@ def extract_subtitle_cues(
         offset = float(start)
         if end is not None and end > start:
             cmd.extend(['-t', f'{(end - start):.3f}'])
-    elif remote:
+    elif remote and not full_remote:
         # Cap un-sliced remote preview to avoid downloading the entire file during preview.
         cmd.extend(['-t', '180'])
     cmd.extend(['-i', target, '-map', f'0:s:{int(subtitle_index)}', '-f', 'srt', '-'])
@@ -927,6 +960,23 @@ def extract_subtitle_cues(
         end_filter=end if not remote else None,
         offset_seconds=offset,
         max_cues=max_cues,
+    )
+
+
+def extract_all_subtitle_cues(
+    source: str | Path,
+    subtitle_index: int = 0,
+    *,
+    max_cues: int = 5000,
+    timeout: int | None = None,
+) -> list[dict[str, Any]]:
+    """Extract all text subtitle cues from a local file or HTTP stream."""
+    return extract_subtitle_cues(
+        source,
+        subtitle_index=subtitle_index,
+        max_cues=max_cues,
+        full_remote=True,
+        timeout=timeout,
     )
 
 
@@ -1144,6 +1194,106 @@ def extract_audio_segment(
     if remote:
         raise RuntimeError(err[-400:] or 'Falha ao extrair áudio do link remoto (verifique o ffmpeg ou baixe o episódio).')
     raise RuntimeError(err[-400:] or 'Falha ao extrair o áudio deste segmento.')
+
+
+def extract_dialogue_clip(
+    source: str | Path,
+    start: float,
+    end: float,
+    dest_stem_path: str | Path,
+    *,
+    audio_index: int = 0,
+    pad_before: float = 0.15,
+    pad_after: float = 0.25,
+    timeout: int | None = None,
+) -> Path | None:
+    """Extract a compact 16kHz mono dialogue clip (.flac preferred, .wav fallback)."""
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        return None
+    start_f = max(0.0, float(start) - pad_before)
+    end_f = max(start_f + 0.3, float(end) + pad_after)
+    duration = min(25.0, end_f - start_f)
+    target = str(source).strip()
+    if not target:
+        return None
+    remote = is_remote_source(target)
+    effective_timeout = int(timeout) if timeout is not None else (45 if remote else 15)
+    http_flags = _remote_http_input_flags(target)
+
+    stem_path = Path(dest_stem_path)
+    stem_path.parent.mkdir(parents=True, exist_ok=True)
+    presets = (
+        ('.flac', ['-ac', '1', '-ar', '16000', '-c:a', 'flac', '-f', 'flac']),
+        ('.wav', ['-ac', '1', '-ar', '16000', '-c:a', 'pcm_s16le', '-f', 'wav']),
+    )
+    for ext, codec_args in presets:
+        out_path = stem_path.with_suffix(ext)
+        part = out_path.with_name(f'{out_path.name}.part')
+        part.unlink(missing_ok=True)
+        cmd = [
+            ffmpeg, '-y', '-v', 'error', '-hide_banner',
+            '-vn', '-sn', '-dn',
+            *http_flags,
+            '-ss', f'{start_f:.3f}',
+            '-t', f'{duration:.3f}',
+            '-i', target,
+            '-map', f'0:a:{int(audio_index)}',
+            *codec_args,
+            str(part),
+        ]
+        try:
+            res = subprocess.run(
+                cmd, capture_output=True, text=True, timeout=effective_timeout, check=False
+            )
+            if res.returncode == 0 and part.is_file() and part.stat().st_size > 0:
+                part.replace(out_path)
+                return out_path
+        except Exception:
+            pass
+        finally:
+            part.unlink(missing_ok=True)
+    return None
+
+
+def extract_frame_thumbnail(
+    source: str | Path,
+    timestamp: float,
+    dest_path: str | Path,
+    *,
+    timeout: int = 12,
+) -> Path | None:
+    """Extract a small JPEG thumbnail at `timestamp` if video decoding is available."""
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        return None
+    target = str(source).strip()
+    if not target:
+        return None
+    dest = Path(dest_path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(f'{dest.name}.part')
+    part.unlink(missing_ok=True)
+    cmd = [
+        ffmpeg, '-y', '-v', 'error', '-hide_banner',
+        *_remote_http_input_flags(target),
+        '-ss', f'{max(0.0, float(timestamp)):.3f}',
+        '-i', target,
+        '-frames:v', '1',
+        '-vf', 'scale=320:-2',
+        '-q:v', '6',
+        str(part),
+    ]
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        if res.returncode == 0 and part.is_file() and part.stat().st_size > 0:
+            part.replace(dest)
+            return dest
+    except Exception:
+        pass
+    finally:
+        part.unlink(missing_ok=True)
+    return None
 
 
 def encode_audio_for_mcp(

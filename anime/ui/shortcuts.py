@@ -11,6 +11,7 @@ gi.require_version('Gio', '2.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gdk, Gio, Gtk
 
+from ..storage import settings
 from .i18n import tr
 
 if TYPE_CHECKING:
@@ -28,6 +29,7 @@ _SHORTCUT_GROUPS: tuple[tuple[str, tuple[tuple[str, tuple[str, ...]], ...]], ...
             ('Ir para Populares', ('Alt', '2')),
             ('Ir para Minha lista', ('Alt', '3')),
             ('Ir para Histórico', ('Alt', '4')),
+            ('Ir para Aprender Japonês (quando ativo)', ('Alt', '5')),
             ('Alternar barra lateral', ('F9',)),
             ('Alternar barra lateral (alternativo)', ('Ctrl', 'B')),
             ('Voltar nível anterior', ('Esc',)),
@@ -161,6 +163,7 @@ class ShortcutsUI:
             ('nav-popular', lambda *_a: self.show_popular(), ('<Alt>2',)),
             ('nav-my-list', lambda *_a: self.show_my_list(), ('<Alt>3',)),
             ('nav-history', lambda *_a: self.show_history(), ('<Alt>4',)),
+            ('nav-learn', lambda *_a: self.show_learn(), ('<Alt>5',)),
             ('toggle-sidebar', lambda *_a: self.toggle_sidebar_via_shortcut(), ('F9', '<Control>b')),
             ('go-back', lambda *_a: self.navigate_back(), ('<Alt>Left',)),
             ('refresh', lambda *_a: self.refresh_current_view(), ('F5', '<Control>r')),
@@ -319,6 +322,12 @@ class ShortcutsUI:
         target: Gtk.Widget = self.query
         if page == 'my-list' and hasattr(self, 'my_list_search') and self.my_list_search.get_visible():
             target = self.my_list_search
+        elif page == 'learn' and hasattr(self, 'learn_stack'):
+            sub = self.learn_stack.get_visible_child_name()
+            if sub == 'history' and hasattr(self, 'learn_hist_search_entry'):
+                target = self.learn_hist_search_entry
+            elif sub == 'dex' and hasattr(self, 'learn_dex_search_entry'):
+                target = self.learn_dex_search_entry
         elif page == 'anime':
             tab = self.anime_tabs.get_visible_child_name()
             if tab == 'episodes':
@@ -348,12 +357,15 @@ class ShortcutsUI:
         if page == 'anime':
             cycle_view_stack_tab(self.anime_tabs, delta)
             return
-        sections = (
+        sections_list = [
             ('catalog', self.show_catalog),
             ('popular', self.show_popular),
             ('my-list', self.show_my_list),
             ('history', self.show_history),
-        )
+        ]
+        if settings.learning_enabled():
+            sections_list.append(('learn', self.show_learn))
+        sections = tuple(sections_list)
         names = [name for name, _fn in sections]
         try:
             pos = names.index(page)
@@ -393,6 +405,8 @@ class ShortcutsUI:
             self.refresh_my_list()
         elif page == 'history':
             self.refresh_history_page()
+        elif page == 'learn':
+            self.refresh_learn_view()
         elif page == 'anime':
             tab = self.anime_tabs.get_visible_child_name()
             if tab == 'episodes' and self.episode_tab_stack.get_visible_child_name() == 'results':

@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import gi
+
 gi.require_version('Gdk', '4.0')
 from gi.repository import Gdk, GLib
 

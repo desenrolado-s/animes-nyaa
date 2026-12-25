@@ -50,6 +50,161 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
           </object>
         </child>
         <child>
+          <object class="AdwPreferencesGroup" id="learn_settings_group">
+            <property name="title" translatable="yes">Aprender Japonês (Opcional)</property>
+            <property name="description" translatable="yes">Desativado por padrão. Ative abaixo para exibir na barra lateral (Alt+5) e estudar frases dos animes assistidos.</property>
+            <child>
+              <object class="AdwActionRow">
+                <property name="title" translatable="yes">Ativar módulo Aprender Japonês</property>
+                <property name="subtitle" translatable="yes">Exibe a aba na barra lateral (Alt+5) e registra episódios assistidos para mineração.</property>
+                <property name="activatable-widget">learn_enabled_switch</property>
+                <child type="suffix">
+                  <object class="GtkSwitch" id="learn_enabled_switch">
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwActionRow">
+                <property name="title" translatable="yes">Buscar legendas japonesas automaticamente</property>
+                <property name="subtitle" translatable="yes">Usa faixas embutidas e provedores gratuitos (Jimaku, Kitsunekko, AnimeTosho, OpenSubtitles).</property>
+                <property name="activatable-widget">learn_auto_fetch_switch</property>
+                <child type="suffix">
+                  <object class="GtkSwitch" id="learn_auto_fetch_switch">
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwActionRow">
+                <property name="title" translatable="yes">Capturar falas do mpv ao assistir</property>
+                <property name="subtitle" translatable="yes">Observa falas japonesas via IPC durante a reprodução (somente com o módulo ativo).</property>
+                <property name="activatable-widget">learn_auto_capture_switch</property>
+                <child type="suffix">
+                  <object class="GtkSwitch" id="learn_auto_capture_switch">
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwActionRow">
+                <property name="title" translatable="yes">Meta diária de revisões</property>
+                <property name="subtitle" translatable="yes">Quantidade-alvo de frases ou palavras por dia.</property>
+                <child type="suffix">
+                  <object class="GtkSpinButton" id="learn_daily_goal_spin">
+                    <property name="valign">3</property>
+                    <property name="numeric">true</property>
+                    <style>
+                      <class name="settings-spin"/>
+                    </style>
+                    <property name="adjustment">
+                      <object class="GtkAdjustment">
+                        <property name="lower">5</property>
+                        <property name="upper">200</property>
+                        <property name="step-increment">5</property>
+                        <property name="page-increment">10</property>
+                        <property name="value">20</property>
+                      </object>
+                    </property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwActionRow" id="learn_audio_cache_row">
+                <property name="title" translatable="yes">Limite do cache de clipes de áudio (MB)</property>
+                <property name="subtitle" translatable="yes">Clipes mais antigos não favoritados são limpos automaticamente acima do limite.</property>
+                <child type="suffix">
+                  <object class="GtkBox">
+                    <property name="orientation">0</property>
+                    <property name="spacing">8</property>
+                    <property name="valign">3</property>
+                    <child>
+                      <object class="GtkSpinButton" id="learn_audio_cache_spin">
+                        <property name="valign">3</property>
+                        <property name="numeric">true</property>
+                        <style>
+                          <class name="settings-spin"/>
+                        </style>
+                        <property name="adjustment">
+                          <object class="GtkAdjustment">
+                            <property name="lower">50</property>
+                            <property name="upper">5000</property>
+                            <property name="step-increment">50</property>
+                            <property name="page-increment">200</property>
+                            <property name="value">500</property>
+                          </object>
+                        </property>
+                      </object>
+                    </child>
+                    <child>
+                      <object class="GtkButton" id="learn_clear_cache_button">
+                        <property name="label" translatable="yes">Limpar cache</property>
+                        <property name="valign">3</property>
+                        <style>
+                          <class name="settings-button"/>
+                        </style>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwActionRow" id="learn_dict_asr_row">
+                <property name="title" translatable="yes">Dicionário offline JMdict e transcrição local (Whisper)</property>
+                <property name="subtitle" translatable="yes">Dicionário básico embutido pronto; verifique o estado dos pacotes opcionais.</property>
+                <child type="suffix">
+                  <object class="GtkButton" id="learn_download_jmdict_button">
+                    <property name="label" translatable="yes">Baixar JMdict</property>
+                    <property name="valign">3</property>
+                    <style>
+                      <class name="settings-button"/>
+                    </style>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwExpanderRow">
+                <property name="title" translatable="yes">Avaliação Feynman direta com Gemini (opcional)</property>
+                <property name="subtitle" translatable="yes">Sem chave configurada, a correção funciona via MCP ou avaliação local offline.</property>
+                <child>
+                  <object class="AdwActionRow">
+                    <property name="title" translatable="yes">Gemini API Key (opcional)</property>
+                    <child type="suffix">
+                      <object class="GtkPasswordEntry" id="learn_gemini_key_entry">
+                        <property name="valign">3</property>
+                        <property name="show-peek-icon">true</property>
+                        <style>
+                          <class name="settings-entry"/>
+                        </style>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+                <child>
+                  <object class="AdwActionRow">
+                    <property name="title" translatable="yes">Modelo Gemini</property>
+                    <child type="suffix">
+                      <object class="GtkEntry" id="learn_gemini_model_entry">
+                        <property name="valign">3</property>
+                        <property name="placeholder-text">gemini-2.5-flash</property>
+                        <style>
+                          <class name="settings-entry"/>
+                        </style>
+                      </object>
+                    </child>
+                  </object>
+                </child>
+              </object>
+            </child>
+          </object>
+        </child>
+        <child>
           <object class="AdwPreferencesGroup" id="tray_group">
             <property name="title" translatable="yes">Bandeja do sistema</property>
             <child>

@@ -7,13 +7,13 @@ step. Packaged builds (PyInstaller / AppImage) and environments without
 ``blueprint-compiler`` load the precompiled ``.ui`` files directly.
 """
 import logging
-from pathlib import Path
 import shutil
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
 from typing import TYPE_CHECKING
 from weakref import WeakKeyDictionary
-import xml.etree.ElementTree as ET
 
 if TYPE_CHECKING:
     from gi.repository import Gdk, Gtk

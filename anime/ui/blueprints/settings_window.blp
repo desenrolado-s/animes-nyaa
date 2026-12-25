@@ -45,6 +45,153 @@ Adw.PreferencesWindow settings_window {
       }
     }
 
+    Adw.PreferencesGroup learn_settings_group {
+      title: _("Aprender Japonês (Opcional)");
+      description: _("Desativado por padrão. Ative abaixo para exibir na barra lateral (Alt+5) e estudar frases dos animes assistidos.");
+
+      Adw.ActionRow {
+        title: _("Ativar módulo Aprender Japonês");
+        subtitle: _("Exibe a aba na barra lateral (Alt+5) e registra episódios assistidos para mineração.");
+        activatable-widget: learn_enabled_switch;
+
+        [suffix]
+        Gtk.Switch learn_enabled_switch {
+          valign: center;
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Buscar legendas japonesas automaticamente");
+        subtitle: _("Usa faixas embutidas e provedores gratuitos (Jimaku, Kitsunekko, AnimeTosho, OpenSubtitles).");
+        activatable-widget: learn_auto_fetch_switch;
+
+        [suffix]
+        Gtk.Switch learn_auto_fetch_switch {
+          valign: center;
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Capturar falas do mpv ao assistir");
+        subtitle: _("Observa falas japonesas via IPC durante a reprodução (somente com o módulo ativo).");
+        activatable-widget: learn_auto_capture_switch;
+
+        [suffix]
+        Gtk.Switch learn_auto_capture_switch {
+          valign: center;
+        }
+      }
+
+      Adw.ActionRow {
+        title: _("Meta diária de revisões");
+        subtitle: _("Quantidade-alvo de frases ou palavras por dia.");
+
+        [suffix]
+        Gtk.SpinButton learn_daily_goal_spin {
+          valign: center;
+          numeric: true;
+
+          styles [
+            "settings-spin",
+          ]
+
+          adjustment: Gtk.Adjustment {
+            lower: 5;
+            upper: 200;
+            step-increment: 5;
+            page-increment: 10;
+            value: 20;
+          };
+        }
+      }
+
+      Adw.ActionRow learn_audio_cache_row {
+        title: _("Limite do cache de clipes de áudio (MB)");
+        subtitle: _("Clipes mais antigos não favoritados são limpos automaticamente acima do limite.");
+
+        [suffix]
+        Gtk.Box {
+          orientation: horizontal;
+          spacing: 8;
+          valign: center;
+
+          Gtk.SpinButton learn_audio_cache_spin {
+            valign: center;
+            numeric: true;
+
+            styles [
+              "settings-spin",
+            ]
+
+            adjustment: Gtk.Adjustment {
+              lower: 50;
+              upper: 5000;
+              step-increment: 50;
+              page-increment: 200;
+              value: 500;
+            };
+          }
+
+          Gtk.Button learn_clear_cache_button {
+            label: _("Limpar cache");
+            valign: center;
+
+            styles [
+              "settings-button",
+            ]
+          }
+        }
+      }
+
+      Adw.ActionRow learn_dict_asr_row {
+        title: _("Dicionário offline JMdict e transcrição local (Whisper)");
+        subtitle: _("Dicionário básico embutido pronto; verifique o estado dos pacotes opcionais.");
+
+        [suffix]
+        Gtk.Button learn_download_jmdict_button {
+          label: _("Baixar JMdict");
+          valign: center;
+
+          styles [
+            "settings-button",
+          ]
+        }
+      }
+
+      Adw.ExpanderRow {
+        title: _("Avaliação Feynman direta com Gemini (opcional)");
+        subtitle: _("Sem chave configurada, a correção funciona via MCP ou avaliação local offline.");
+
+        Adw.ActionRow {
+          title: _("Gemini API Key (opcional)");
+
+          [suffix]
+          Gtk.PasswordEntry learn_gemini_key_entry {
+            valign: center;
+            show-peek-icon: true;
+
+            styles [
+              "settings-entry",
+            ]
+          }
+        }
+
+        Adw.ActionRow {
+          title: _("Modelo Gemini");
+
+          [suffix]
+          Gtk.Entry learn_gemini_model_entry {
+            valign: center;
+            placeholder-text: "gemini-2.5-flash";
+
+            styles [
+              "settings-entry",
+            ]
+          }
+        }
+      }
+    }
+
     Adw.PreferencesGroup tray_group {
       title: _("Bandeja do sistema");
 

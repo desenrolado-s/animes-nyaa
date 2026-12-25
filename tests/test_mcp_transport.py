@@ -4,10 +4,10 @@ from __future__ import annotations
 import http.client
 import io
 import json
-from pathlib import Path
 import socket
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen

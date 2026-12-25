@@ -6,9 +6,9 @@ import signal
 import sys
 import threading
 
-from .storage import settings
 from .services.mcp_core import AnimeMcpServer
 from .services.mcp_transport import McpHttpServer, serve_stdio
+from .storage import settings
 
 
 def main(argv: list[str] | None = None) -> int:

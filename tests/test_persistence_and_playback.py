@@ -1,10 +1,10 @@
 """Offline tests for persistence, Last.fm progress, and playback status/resume."""
 import os
-from pathlib import Path
 import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from anime.services import archive, lastfm, mpv_ipc, torrent

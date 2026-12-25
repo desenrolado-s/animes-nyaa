@@ -1,10 +1,10 @@
 """Concurrent episode downloader manager and Episode Options dialog (multi-subs & OP/ED)."""
 from __future__ import annotations
 
-from pathlib import Path
 import json
 import threading
 import time
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import gi
@@ -1982,6 +1982,7 @@ class EpisodeOptionsUI:
 
         def on_modal_extra_key(keyval: int, mods: Any) -> bool:
             from gi.repository import Gdk
+
             from .shortcuts import cycle_view_stack_tab
 
             ctrl = bool(mods & Gdk.ModifierType.CONTROL_MASK)

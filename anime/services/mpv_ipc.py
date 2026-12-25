@@ -1,9 +1,9 @@
 """Pure-Python mpv JSON IPC helpers for monitoring direct stream playback."""
 
 import os
-from pathlib import Path
 import secrets
 import tempfile
+from pathlib import Path
 from typing import Any
 
 
@@ -81,6 +81,24 @@ def is_eof_reached_msg(msg: dict[str, Any]) -> bool:
     if msg.get('error') == 'success' and msg.get('request_id') == 7:
         return msg.get('data') is True
     return False
+
+
+def extract_subtitle_update(msg: dict[str, Any]) -> tuple[str, Any] | None:
+    """Extract live subtitle text/timing updates from observed mpv IPC property-change events."""
+    if msg.get('event') != 'property-change':
+        return None
+    name = msg.get('name')
+    data = msg.get('data')
+    if name in ('sub-text', 'secondary-sub-text'):
+        if data is None:
+            return 'sub_text', ''
+        if isinstance(data, str):
+            return 'sub_text', data.strip()
+        return None
+    if name in ('sub-start', 'sub-end') and isinstance(data, (int, float)) and not isinstance(data, bool):
+        key = 'sub_start' if name == 'sub-start' else 'sub_end'
+        return key, max(0.0, float(data))
+    return None
 
 
 def parse_progress_line(line: str) -> tuple[float, float, float] | None:

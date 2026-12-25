@@ -1,16 +1,16 @@
 """Local Unix-socket control bridge between MCP server and running GTK app / mpv IPC."""
 from __future__ import annotations
 
-from collections.abc import Callable
 import json
 import os
-from pathlib import Path
 import shutil
 import socket
 import subprocess
 import tempfile
 import threading
 import time
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 

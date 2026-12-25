@@ -2,23 +2,26 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
-from pathlib import Path
 import re
 import shutil
 import socket
 import subprocess
 import threading
 import time
+from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
 
-from ..storage import history, library, settings, watch_progress
+from ..storage import history, jp_learning, library, settings, watch_progress
 from . import (
     anilist,
     app_control,
     archive,
     downloader,
+    jp_learning_engine,
+    jp_miner,
+    jp_subtitles,
     lastfm,
     lyrics,
     media_probe,
@@ -61,7 +64,11 @@ SERVER_INSTRUCTIONS = (
     '   - O servidor desloca timestamps automaticamente (`auto_shift=true`), mescla OP + ED sem apagar o outro trecho e mantém os diálogos embutidos do episódio como legenda primária no mpv.\n'
     '6. REPRODUZIR E CONTROLAR MÚLTIPLOS PLAYERS (`play_episode`, `get_app_state`, `player_control`):\n'
     '   - ATENÇÃO À LATÊNCIA DE ABERTURA: streams de torrent (Nyaa) e Internet Archive frequentemente levam **10 a 60+ segundos** para conectar aos peers, fazer buffer e abrir o mpv. NÃO desista nem interprete como erro enquanto `get_app_state` mostrar `phase="loading"` e `ipc_ready=false` — o vídeo está carregando em background!\n'
-    '   - O app suporta **múltiplos `mpv` simultâneos (`players`)** com IPCs independentes: `play_episode` abre uma nova sessão (ou passe `close_existing=true` para substituir as anteriores), `get_app_state` lista todas em `players` (com `session_id`, `phase`, `status_text`, `elapsed_seconds`, `ipc_ready`), e `player_control` aceita `session_id` específico, `wait_seconds` (até 30s aguardando IPC abrir), `stop` (fecha um) ou `stop_all` (fecha todos).'
+    '   - O app suporta **múltiplos `mpv` simultâneos (`players`)** com IPCs independentes: `play_episode` abre uma nova sessão (ou passe `close_existing=true` para substituir as anteriores), `get_app_state` lista todas em `players` (com `session_id`, `phase`, `status_text`, `elapsed_seconds`, `ipc_ready`), e `player_control` aceita `session_id` específico, `wait_seconds` (até 30s aguardando IPC abrir), `stop` (fecha um) ou `stop_all` (fecha todos).\n'
+    '7. APRENDER JAPONÊS PELO HISTÓRICO (OPCIONAL, OPT-IN):\n'
+    '   - Use `get_learning_profile` para ler ELO, streak, taxa de acertos, confusões, itens vencidos e frases/palavras prioritárias (somente JSON textual, sem áudio binário).\n'
+    '   - Use `list_history_learning_candidates` -> `prepare_episode_japanese_subtitles` / `mine_episode_sentences` para minerar frases de episódios assistidos.\n'
+    '   - Use `get_pending_feynman_tasks` -> `submit_feynman_evaluation` para corrigir explicações abertas do aluno e `push_ai_training_session` para enviar sessões de treino personalizadas direto para a UI.'
 )
 
 LiveHandler = Callable[[str, dict[str, Any]], dict[str, Any]]
@@ -1726,6 +1733,367 @@ class AnimeMcpServer:
         return live_res
 
     # ------------------------------------------------------------------
+    # Optional Japanese Learning Tools (MCP-First Tutor & Mining)
+    # ------------------------------------------------------------------
+
+    def _maybe_refresh_learning_ui(self) -> None:
+        if self._live_handler is None:
+            return
+        try:
+            self._call_live('refresh_ui', {}, timeout=2.0)
+        except Exception:
+            pass
+
+    @staticmethod
+    def _resolve_archived_episode(
+        store: jp_learning.JpLearningStore,
+        args: dict[str, Any],
+    ) -> dict[str, Any]:
+        archive_key = str(args.get('archive_key') or '').strip()
+        anime_id = args.get('anime_id')
+        ep_num = args.get('episode_number')
+        parsed_aid = int(anime_id) if anime_id is not None else None
+        parsed_ep = int(ep_num) if ep_num is not None else None
+
+        archived = store.list_archived_episodes(limit=500)
+        if archive_key:
+            for row in archived:
+                if str(row.get('archive_key') or '') == archive_key:
+                    return row
+        if parsed_aid is not None:
+            for row in archived:
+                if row.get('anilist_id') == parsed_aid and (
+                    parsed_ep is None or row.get('episode_number') == parsed_ep
+                ):
+                    return row
+        if archive_key or parsed_aid is not None:
+            return {
+                'archive_key': archive_key or f'anilist:{parsed_aid}:ep:{parsed_ep or 0}',
+                'anilist_id': parsed_aid,
+                'anime_title': str(args.get('anime_title') or 'Anime'),
+                'episode_number': parsed_ep,
+                'magnet': str(args.get('magnet') or ''),
+                'file_index': args.get('file_index'),
+                'episode_file': str(args.get('file_name') or ''),
+                'stream_url': str(args.get('stream_url') or ''),
+            }
+        raise ValueError(
+            'Informe `archive_key` ou `anime_id` (opcionalmente com `episode_number`).'
+        )
+
+    def _tool_get_learning_profile(self, args: dict[str, Any]) -> dict[str, Any]:
+        store = jp_learning.default_store()
+        engine = jp_learning_engine.JpLearningEngine(store=store)
+        summary = engine.get_user_summary(daily_goal=settings.learning_daily_goal())
+        limit = max(1, min(80, int(args.get('include_items_limit') or 30)))
+        anime_filter = int(args['anime_id']) if args.get('anime_id') is not None else None
+        item_filter = str(args.get('filter') or 'due').strip().lower()
+        now = time.time()
+
+        prog_map = store.get_progress_map()
+        raw_sentences = store.list_sentences(anilist_id=anime_filter, limit=1000)
+        focus_sentences: list[dict[str, Any]] = []
+        for s in raw_sentences:
+            p = prog_map.get(('sentence', int(s['sentence_id'])))
+            is_due = p is not None and p.next_review_at <= now
+            is_weak = p is not None and p.mastery_score < 0.7
+            is_new = p is None or p.attempts == 0
+            if (
+                (item_filter == 'due' and (is_due or is_new))
+                or (item_filter == 'weak' and is_weak)
+                or (item_filter == 'new' and is_new)
+                or item_filter == 'all'
+            ):
+                focus_sentences.append({
+                    'sentence_id': s['sentence_id'],
+                    'anilist_id': s['anilist_id'],
+                    'anime_title': s['anime_title'],
+                    'episode_number': s['episode_number'],
+                    'ja_text': s['ja_text'],
+                    'ja_furigana': s['ja_furigana'],
+                    'reading_kana': s['reading_kana'],
+                    'romaji': s['romaji'],
+                    'translation_pt': s['translation_pt'],
+                    'jlpt_level': s.get('jlpt_level'),
+                    'difficulty_prior': s.get('difficulty_prior', 0.35),
+                    'mastery_score': round(p.mastery_score, 3) if p is not None else 0.0,
+                    'attempts': p.attempts if p is not None else 0,
+                    'next_review_at': p.next_review_at if p is not None else 0.0,
+                })
+        focus_sentences = focus_sentences[:limit]
+
+        raw_words = store.list_words(anilist_id=anime_filter, limit=1000)
+        focus_words: list[dict[str, Any]] = []
+        for w in raw_words:
+            p = prog_map.get(('word', int(w['word_id'])))
+            is_due = p is not None and p.next_review_at <= now
+            is_weak = p is not None and p.mastery_score < 0.7
+            is_new = p is None or p.attempts == 0
+            if (
+                (item_filter == 'due' and (is_due or is_new))
+                or (item_filter == 'weak' and is_weak)
+                or (item_filter == 'new' and is_new)
+                or item_filter == 'all'
+            ):
+                focus_words.append({
+                    'word_id': w['word_id'],
+                    'lemma': w['lemma'],
+                    'reading_kana': w.get('reading') or w.get('reading_kana') or '',
+                    'romaji': w['romaji'],
+                    'pos': w['pos'],
+                    'meaning_pt': w['meaning_pt'] or w['meaning_en'],
+                    'jlpt_level': w.get('jlpt_level'),
+                    'occurrence_count': w.get('occurrence_count', 0),
+                    'mastery_score': round(p.mastery_score, 3) if p is not None else 0.0,
+                })
+        focus_words = focus_words[:limit]
+
+        return {
+            'learning_enabled': settings.learning_enabled(),
+            'profile': {
+                'elo_rating': round(summary.elo_rating, 1),
+                'attempts_total': summary.total_attempts,
+                'wins_total': summary.total_wins,
+                'accuracy_rate': round(summary.accuracy_rate, 3),
+                'avg_mastery': round(summary.avg_mastery, 3),
+                'streak_days': summary.streak_days,
+                'reviews_today': summary.today_reviews,
+                'daily_goal': summary.daily_goal,
+                'total_sentences': summary.sentences_total,
+                'seen_sentences': summary.sentences_seen,
+                'mastered_sentences': summary.sentences_mastered,
+                'total_words': summary.words_total,
+                'seen_words': summary.words_seen,
+                'mastered_words': summary.words_mastered,
+                'due_count': summary.due_count,
+                'predicted_avg_recall': (
+                    round(summary.predicted_avg_recall, 3)
+                    if summary.predicted_avg_recall is not None
+                    else None
+                ),
+                'recommended_mode': summary.recommended_mode,
+                'recommended_reason': summary.recommended_reason,
+            },
+            'anime_progress': [
+                {
+                    'anilist_id': a.anilist_id,
+                    'anime_title': a.anime_title,
+                    'episodes_count': a.episodes_watched,
+                    'sentences_count': a.sentences_count,
+                    'seen_sentences': a.seen_sentences,
+                    'mastered_sentences': a.mastered_sentences,
+                    'avg_mastery': round(a.avg_mastery, 3),
+                }
+                for a in summary.anime_progress[:15]
+            ],
+            'confusion_pairs': [
+                {
+                    'item_type': c.item_type,
+                    'target_id': c.target_id,
+                    'target_label': c.target_label,
+                    'confused_id': c.confused_id,
+                    'confused_label': c.confused_label,
+                    'count': c.count,
+                }
+                for c in summary.confusion_pairs
+            ],
+            'at_risk_items': [
+                {
+                    'item_type': r.item_type,
+                    'item_id': r.item_id,
+                    'label': r.label,
+                    'recall_prob': round(r.recall_prob, 3),
+                    'give_up_risk': round(r.give_up_risk, 3),
+                    'half_life_days': round(r.half_life_days, 2),
+                }
+                for r in summary.at_risk_items
+            ],
+            'pending_ai_drills_count': len(store.list_ai_drills(status='pending', limit=100)),
+            'pending_feynman_tasks_count': len(
+                store.list_feynman_tasks(status='awaiting_ai', limit=50)
+            ),
+            'focus_sentences': focus_sentences,
+            'focus_words': focus_words,
+        }
+
+    def _tool_list_history_learning_candidates(self, args: dict[str, Any]) -> dict[str, Any]:
+        store = jp_learning.default_store()
+        backfilled = 0
+        if bool(args.get('backfill_from_history', True)):
+            backfilled = store.backfill_from_history()
+        limit = max(1, min(200, int(args.get('limit') or 50)))
+        anime_id = int(args['anime_id']) if args.get('anime_id') is not None else None
+        unmined_only = bool(args.get('unmined_only', False))
+        episodes = store.list_archived_episodes(
+            limit=limit, anilist_id=anime_id, unmined_only=unmined_only
+        )
+        return {
+            'learning_enabled': settings.learning_enabled(),
+            'backfilled_now': backfilled,
+            'count': len(episodes),
+            'episodes': [
+                {
+                    'archive_key': ep['archive_key'],
+                    'anilist_id': ep['anilist_id'],
+                    'anime_title': ep['anime_title'],
+                    'episode_number': ep['episode_number'],
+                    'subtitle_status': ep.get('subtitle_status') or 'none',
+                    'sentences_count': int(ep.get('sentences_count') or ep.get('mined_count') or 0),
+                    'watched_at': ep.get('last_watched_at') or ep.get('watched_at') or 0.0,
+                    'has_local_or_stream_ref': bool(ep.get('episode_file') or ep.get('stream_url') or ep.get('magnet')),
+                }
+                for ep in episodes
+            ],
+        }
+
+    def _tool_prepare_episode_japanese_subtitles(self, args: dict[str, Any]) -> dict[str, Any]:
+        store = jp_learning.default_store()
+        ep_record = self._resolve_archived_episode(store, args)
+        allow_online = bool(args.get('allow_online', True))
+        allow_transcribe = bool(args.get('allow_transcribe', False))
+        max_cues = max(10, min(250, int(args.get('max_cues_return') or 80)))
+        source_kind, sync_res, ref_cues = jp_miner.prepare_episode_japanese_subtitles(
+            ep_record,
+            allow_online=allow_online,
+            allow_transcribe=allow_transcribe,
+        )
+        return {
+            'archive_key': ep_record['archive_key'],
+            'anime_title': ep_record.get('anime_title') or '',
+            'episode_number': ep_record.get('episode_number'),
+            'source_kind': source_kind,
+            'sync_offset_seconds': sync_res.offset_seconds,
+            'sync_confidence': sync_res.confidence,
+            'paired_count': sync_res.paired_count,
+            'total_cues': len(sync_res.cues),
+            'reference_cues_count': len(ref_cues),
+            'cues_preview': sync_res.cues[:max_cues],
+        }
+
+    def _tool_mine_episode_sentences(self, args: dict[str, Any]) -> dict[str, Any]:
+        store = jp_learning.default_store()
+        ep_record = self._resolve_archived_episode(store, args)
+        imported_cues: list[dict[str, Any]] | None = None
+        if isinstance(args.get('cues'), list) and args['cues']:
+            imported_cues = [dict(c) for c in args['cues'] if isinstance(c, dict) and c.get('text')]
+        elif isinstance(args.get('japanese_srt_or_ass'), str) and args['japanese_srt_or_ass'].strip():
+            imported_cues = jp_subtitles.parse_subtitle_text(args['japanese_srt_or_ass'])
+
+        extract_clips = bool(args.get('extract_clips', True))
+        extract_thumbs = bool(args.get('extract_thumbs', extract_clips))
+        allow_online = bool(args.get('allow_online', True))
+        allow_transcribe = bool(args.get('allow_transcribe', False))
+        max_sentences = max(1, min(100, int(args.get('max_sentences') or 45)))
+        res = jp_miner.mine_episode(
+            ep_record,
+            store=store,
+            imported_cues=imported_cues,
+            allow_online=allow_online,
+            allow_transcribe=allow_transcribe,
+            extract_clips=extract_clips,
+            extract_thumbs=extract_thumbs,
+            max_sentences=max_sentences,
+        )
+        self._maybe_refresh_learning_ui()
+        return {
+            'archive_key': res.archive_key,
+            'source_kind': res.source_kind,
+            'sentences_saved': res.sentences_saved,
+            'words_linked': res.words_linked,
+            'clips_extracted': res.clips_extracted,
+            'thumbs_extracted': res.thumbs_extracted,
+            'sync_offset_seconds': res.sync_offset_seconds,
+            'sync_confidence': res.sync_confidence,
+            'subtitle_cues_total': res.subtitle_cues_total,
+        }
+
+    def _tool_push_ai_training_session(self, args: dict[str, Any]) -> dict[str, Any]:
+        batch_title = str(args.get('batch_title') or '').strip()
+        raw_drills = args.get('drills')
+        if not batch_title:
+            raise ValueError('`batch_title` é obrigatório.')
+        if not isinstance(raw_drills, list) or not raw_drills:
+            raise ValueError('`drills` deve ser uma lista não vazia de exercícios.')
+
+        normalized: list[dict[str, Any]] = []
+        for idx, item in enumerate(raw_drills, start=1):
+            if not isinstance(item, dict):
+                raise ValueError(f'Exercício #{idx} inválido (esperado objeto JSON).')
+            prompt_pt = str(item.get('prompt_pt') or '').strip()
+            if not prompt_pt:
+                raise ValueError(f'Exercício #{idx} precisa de `prompt_pt`.')
+            normalized.append(item)
+
+        store = jp_learning.default_store()
+        drill_ids = store.add_ai_drills(batch_title, normalized, source='mcp')
+        self._maybe_refresh_learning_ui()
+        return {
+            'batch_title': batch_title,
+            'created_drill_ids': drill_ids,
+            'count': len(drill_ids),
+        }
+
+    def _tool_get_pending_feynman_tasks(self, args: dict[str, Any]) -> dict[str, Any]:
+        store = jp_learning.default_store()
+        raw_status = str(args.get('status') or 'awaiting_ai').strip().lower()
+        status_arg = None if raw_status == 'all' else raw_status
+        limit = max(1, min(100, int(args.get('limit') or 20)))
+        tasks = store.list_feynman_tasks(status=status_arg, limit=limit)
+        return {
+            'count': len(tasks),
+            'tasks': [
+                {
+                    'task_id': t['task_id'],
+                    'target_item_type': t['target_item_type'],
+                    'target_item_id': t['target_item_id'],
+                    'anime_title': t['anime_title'],
+                    'prompt_text': t['prompt_text'],
+                    'reference_text': t['reference_text'],
+                    'key_concepts': t['key_concepts'],
+                    'user_answer': t['user_answer'],
+                    'status': t['status'],
+                    'score': t['score'],
+                    'understood': bool(t['understood']) if t['understood'] is not None else None,
+                    'ai_feedback': t['ai_feedback'],
+                    'evaluated_by': t['evaluated_by'],
+                }
+                for t in tasks
+            ],
+        }
+
+    def _tool_submit_feynman_evaluation(self, args: dict[str, Any]) -> dict[str, Any]:
+        if args.get('task_id') is None:
+            raise ValueError('`task_id` é obrigatório.')
+        task_id = int(args['task_id'])
+        score = int(args.get('score') or 0)
+        understood = bool(args.get('understood'))
+        feedback = str(args.get('feedback') or '').strip()
+        if not feedback:
+            raise ValueError('`feedback` não pode estar vazio.')
+        evaluated_by = str(args.get('evaluated_by') or 'mcp').strip() or 'mcp'
+
+        store = jp_learning.default_store()
+        updated = store.save_feynman_evaluation(
+            task_id,
+            score=score,
+            understood=understood,
+            feedback=feedback,
+            evaluated_by=evaluated_by,
+        )
+        if updated is None:
+            raise KeyError(f'Tarefa Feynman #{task_id} não encontrada.')
+        self._maybe_refresh_learning_ui()
+        return {
+            'task_id': updated['task_id'],
+            'status': updated['status'],
+            'score': updated['score'],
+            'understood': bool(updated['understood']),
+            'feedback': updated['ai_feedback'],
+            'evaluated_by': updated['evaluated_by'],
+            'bonus_points': int(updated['score']) + (15 if updated['understood'] else 0),
+        }
+
+    # ------------------------------------------------------------------
     # Schema Catalog & JSON-RPC Dispatch
     # ------------------------------------------------------------------
 
@@ -2076,6 +2444,120 @@ class AnimeMcpServer:
                     'required': ['action'],
                 },
             },
+            {
+                'name': 'get_learning_profile',
+                'description': 'Retorna perfil completo do aluno em Aprender Japonês (ELO, HLR Memory AI, streak, confusões, itens vencidos e frases/palavras prioritárias em texto puro).',
+                'inputSchema': {
+                    'type': 'object',
+                    'properties': {
+                        'include_items_limit': {'type': 'integer', 'minimum': 1, 'maximum': 80, 'default': 30},
+                        'anime_id': {'type': 'integer'},
+                        'filter': {'type': 'string', 'enum': ['due', 'weak', 'new', 'all'], 'default': 'due'},
+                    },
+                },
+            },
+            {
+                'name': 'list_history_learning_candidates',
+                'description': 'Lista episódios assistidos arquivados para mineração de japonês (faz backfill automático de history.json por padrão).',
+                'inputSchema': {
+                    'type': 'object',
+                    'properties': {
+                        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 200, 'default': 50},
+                        'anime_id': {'type': 'integer'},
+                        'unmined_only': {'type': 'boolean', 'default': False},
+                        'backfill_from_history': {'type': 'boolean', 'default': True},
+                    },
+                },
+            },
+            {
+                'name': 'prepare_episode_japanese_subtitles',
+                'description': 'Obtém e sincroniza falas japonesas (faixa embutida -> provedores online -> ASR local) + pares de tradução PT/EN em texto puro para um episódio.',
+                'inputSchema': {
+                    'type': 'object',
+                    'properties': {
+                        'archive_key': {'type': 'string'},
+                        'anime_id': {'type': 'integer'},
+                        'episode_number': {'type': 'integer'},
+                        'allow_online': {'type': 'boolean', 'default': True},
+                        'allow_transcribe': {'type': 'boolean', 'default': False},
+                        'max_cues_return': {'type': 'integer', 'minimum': 10, 'maximum': 250, 'default': 80},
+                    },
+                },
+            },
+            {
+                'name': 'mine_episode_sentences',
+                'description': 'Minera frases e vocabulário de um episódio assistido para o banco de estudos (aceita cues/legenda fornecidos pela IA ou busca automática + extração de clipes de áudio e miniaturas da cena).',
+                'inputSchema': {
+                    'type': 'object',
+                    'properties': {
+                        'archive_key': {'type': 'string'},
+                        'anime_id': {'type': 'integer'},
+                        'episode_number': {'type': 'integer'},
+                        'japanese_srt_or_ass': {'type': 'string'},
+                        'cues': {'type': 'array', 'items': {'type': 'object'}},
+                        'extract_clips': {'type': 'boolean', 'default': True},
+                        'extract_thumbs': {'type': 'boolean', 'default': True},
+                        'allow_online': {'type': 'boolean', 'default': True},
+                        'allow_transcribe': {'type': 'boolean', 'default': False},
+                        'max_sentences': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'default': 45},
+                    },
+                },
+            },
+            {
+                'name': 'push_ai_training_session',
+                'description': 'Envia um lote de exercícios personalizados (multiple_choice, cloze, translate, listen_and_type) gerados pela IA para o módulo Aprender Japonês.',
+                'inputSchema': {
+                    'type': 'object',
+                    'properties': {
+                        'batch_title': {'type': 'string'},
+                        'drills': {
+                            'type': 'array',
+                            'items': {
+                                'type': 'object',
+                                'properties': {
+                                    'target_item_type': {'type': 'string', 'enum': ['sentence', 'word']},
+                                    'target_item_id': {'type': 'integer'},
+                                    'drill_kind': {'type': 'string', 'enum': ['multiple_choice', 'cloze', 'translate', 'listen_and_type']},
+                                    'prompt_pt': {'type': 'string'},
+                                    'prompt_ja': {'type': 'string'},
+                                    'expected_answers': {'type': 'array', 'items': {'type': 'string'}},
+                                    'choices': {'type': 'array', 'items': {'type': 'string'}},
+                                    'hints': {'type': 'array', 'items': {'type': 'string'}},
+                                    'grammar_note': {'type': 'string'},
+                                },
+                                'required': ['prompt_pt'],
+                            },
+                        },
+                    },
+                    'required': ['batch_title', 'drills'],
+                },
+            },
+            {
+                'name': 'get_pending_feynman_tasks',
+                'description': 'Lista tarefas da Técnica de Feynman aguardando avaliação da IA (status padrão awaiting_ai).',
+                'inputSchema': {
+                    'type': 'object',
+                    'properties': {
+                        'status': {'type': 'string', 'enum': ['awaiting_ai', 'prompted', 'evaluated', 'all'], 'default': 'awaiting_ai'},
+                        'limit': {'type': 'integer', 'minimum': 1, 'maximum': 100, 'default': 20},
+                    },
+                },
+            },
+            {
+                'name': 'submit_feynman_evaluation',
+                'description': 'Registra a nota (0..50), flag understood e feedback em Português para uma tarefa Feynman respondida pelo aluno.',
+                'inputSchema': {
+                    'type': 'object',
+                    'properties': {
+                        'task_id': {'type': 'integer'},
+                        'score': {'type': 'integer', 'minimum': 0, 'maximum': 50},
+                        'understood': {'type': 'boolean'},
+                        'feedback': {'type': 'string'},
+                        'evaluated_by': {'type': 'string', 'default': 'mcp'},
+                    },
+                    'required': ['task_id', 'score', 'understood', 'feedback'],
+                },
+            },
         ]
 
     def _tool_handlers(self) -> dict[str, Callable[[dict[str, Any]], dict[str, Any]]]:
@@ -2104,6 +2586,13 @@ class AnimeMcpServer:
             'open_anime_in_app': self._tool_open_anime_in_app,
             'play_episode': self._tool_play_episode,
             'player_control': self._tool_player_control,
+            'get_learning_profile': self._tool_get_learning_profile,
+            'list_history_learning_candidates': self._tool_list_history_learning_candidates,
+            'prepare_episode_japanese_subtitles': self._tool_prepare_episode_japanese_subtitles,
+            'mine_episode_sentences': self._tool_mine_episode_sentences,
+            'push_ai_training_session': self._tool_push_ai_training_session,
+            'get_pending_feynman_tasks': self._tool_get_pending_feynman_tasks,
+            'submit_feynman_evaluation': self._tool_submit_feynman_evaluation,
         }
 
     def resource_definitions(self) -> list[dict[str, Any]]:
@@ -2132,6 +2621,12 @@ class AnimeMcpServer:
                 'mimeType': 'text/plain',
                 'description': 'Instruções completas de legendagem OP/ED (\\an8), áudio via clipboard (Ctrl+V) e aplicação no mpv.',
             },
+            {
+                'uri': 'anime://learning',
+                'name': 'Japanese Learning Profile',
+                'mimeType': 'application/json',
+                'description': 'Perfil de progresso, itens vencidos e histórico de aprendizado de japonês.',
+            },
         ]
 
     def read_resource(self, uri: str) -> dict[str, Any]:
@@ -2149,6 +2644,8 @@ class AnimeMcpServer:
             data = self._tool_get_library_list({})
         elif uri == 'anime://history':
             data = self._tool_get_history({'limit': 50})
+        elif uri == 'anime://learning':
+            data = self._tool_get_learning_profile({'include_items_limit': 25})
         else:
             raise KeyError(f'Recurso MCP desconhecido: {uri}')
         return {
@@ -2170,9 +2667,33 @@ class AnimeMcpServer:
                     {'name': 'target_language', 'description': 'Idioma alvo (padrão Português (Brasil))', 'required': False},
                 ],
             },
+            {
+                'name': 'japanese_tutor_session',
+                'description': 'Sessão de tutoria de japonês baseada nos animes assistidos do usuário: lê progresso, avalia respostas Feynman e cria drills personalizados.',
+                'arguments': [
+                    {'name': 'focus_anime', 'description': 'Anime específico para focar (opcional)', 'required': False},
+                ],
+            },
         ]
 
     def get_prompt(self, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
+        args = arguments or {}
+        if name == 'japanese_tutor_session':
+            focus = str(args.get('focus_anime') or '').strip()
+            focus_clause = f' dando prioridade ao anime "{focus}"' if focus else ''
+            tutor_text = (
+                f'Atue como tutor pessoal de japonês no Anime Nyaa{focus_clause}:\n'
+                '1. Chame `get_learning_profile` e `get_pending_feynman_tasks` para analisar ELO, confusões, risco de esquecimento e explicações pendentes.\n'
+                '2. Se houver respostas Feynman com status `awaiting_ai`, avalie cada uma com `submit_feynman_evaluation`.\n'
+                '3. Se houver episódios assistidos ainda não minerados em `list_history_learning_candidates`, chame `mine_episode_sentences` (ou `prepare_episode_japanese_subtitles` + `mine_episode_sentences`).\n'
+                '4. Crie uma bateria focada de 4 a 6 exercícios variados (`multiple_choice`, `cloze`, `translate`, `listen_and_type`) com notas curtas de gramática usando `push_ai_training_session`.'
+            )
+            return {
+                'description': 'Tutoria personalizada de japonês via MCP',
+                'messages': [
+                    {'role': 'user', 'content': {'type': 'text', 'text': tutor_text}},
+                ],
+            }
         if name != 'translate_anime_theme':
             raise KeyError(f'Prompt MCP desconhecido: {name}')
         args = arguments or {}

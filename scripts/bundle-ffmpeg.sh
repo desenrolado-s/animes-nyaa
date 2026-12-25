@@ -34,11 +34,11 @@ if [[ ! -x "$cached_bin" ]]; then
     --disable-ffprobe \
     --disable-network \
     --enable-protocol=file \
-    --enable-demuxer=matroska,mov,ogg,wav,srt,ass,webvtt \
-    --enable-muxer=matroska,mp4,wav,null,srt,ass,webvtt \
+    --enable-demuxer=matroska,mov,ogg,wav,flac,srt,ass,webvtt \
+    --enable-muxer=matroska,mp4,wav,flac,null,srt,ass,webvtt \
     --enable-parser=h264,hevc,aac,ac3,opus,flac,mpegaudio,vorbis \
     --enable-decoder=srt,subrip,ass,ssa,mov_text,aac,ac3,eac3,opus,flac,vorbis,mp3,pcm_s16le \
-    --enable-encoder=srt,subrip,ass,ssa,mov_text,pcm_s16le \
+    --enable-encoder=srt,subrip,ass,ssa,mov_text,pcm_s16le,flac \
     --enable-filter=aresample,aformat,anull,silencedetect,volumedetect \
     --enable-bsf=h264_mp4toannexb,hevc_mp4toannexb,aac_adtstoasc \
     "${extra_asm[@]}"

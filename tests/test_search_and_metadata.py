@@ -1,7 +1,7 @@
 """Offline tests for Nyaa/Archive/torrent search parsing and episode metadata sources."""
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from anime.services import anilist, archive, episode_titles, kitsu, nyaa, torrent

@@ -3,6 +3,8 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import settings
+
 
 def history_path():
     return Path.home() / '.local' / 'share' / 'anime-nyaa' / 'history.json'
@@ -46,6 +48,12 @@ def record(item, anime=None, file_index=None, file_name=None, episode_number=Non
     )]
     rows.insert(0, entry)
     _write(rows)
+    if settings.learning_enabled():
+        try:
+            from . import jp_learning
+            jp_learning.default_store().archive_watched_episode(entry, anime=anime)
+        except Exception:
+            pass
 
 
 def remove(entry):
