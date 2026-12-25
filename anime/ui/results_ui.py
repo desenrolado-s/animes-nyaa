@@ -351,7 +351,9 @@ class ResultsUI:
                 f'E{padded}S{season_padded}',
                 f'E0{number}S0{season}',
             ))
+        # now we will consider S01 when season is none as well
         patterns.extend((
+            f'S01E{padded}',
             f'E{padded}',
             f'EP{padded}',
             f'EP {padded}',
