@@ -1,6 +1,7 @@
 """Controller for the Episode Options modal (downloads, multi-subs, OP/ED editor)."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 import threading
 import time
 from pathlib import Path
@@ -13,7 +14,7 @@ gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk
 
 from ..services import lastfm
-from ..services.sources import downloader, torrent
+from ..services.sources import BatchItem, downloader, item_get, torrent
 from ..services.subtitles import media_probe, subtitle_parts
 from ..storage import settings, watch_progress
 from .i18n import tr
@@ -72,7 +73,7 @@ class EpisodeOptionsDialog:
     def __init__(
         self,
         app: AnimeAppProtocol,
-        item: dict[str, Any],
+        item: BatchItem | Mapping[str, Any],
         *,
         use_current_anime: bool = True,
         file_index: int | None = None,
@@ -82,23 +83,25 @@ class EpisodeOptionsDialog:
         track_progress: bool = True,
     ) -> None:
         self.app = app
-        self.item = item
+        self.item: dict[str, Any] = (
+            item.to_dict() if isinstance(item, BatchItem) else dict(item)
+        )
         self.use_current_anime = use_current_anime
         self.file_index = file_index
         self.file_name = file_name
         self.episode_number = episode_number
-        self.direct_url = stream_url or item.get('stream_url')
+        self.direct_url = stream_url or item_get(self.item, 'stream_url')
         self.track_progress = track_progress
-        self.display_name = file_name or item.get('title') or tr('Episódio')
+        self.display_name = file_name or item_get(self.item, 'title') or tr('Episódio')
         self.dl_hash = app._episode_download_hash(
-            item,
+            self.item,
             file_index=file_index,
             file_name=file_name,
             stream_url=self.direct_url,
         )
         self.anime_id = (
             ((app.current_anime if use_current_anime else None) or {}).get('id')
-            or item.get('anilist_id')
+            or item_get(self.item, 'anilist_id')
         )
         self.ep_num = episode_number
         if self.ep_num is None and file_name:
@@ -594,12 +597,14 @@ class EpisodeOptionsDialog:
         chapters = probe_data.get('chapters') or []
         self.chapter_controls.clear()
         self.chapters_list = list(chapters)
-        self.op_chapter = probe_data.get('op_chapter')
-        self.ed_chapter = probe_data.get('ed_chapter')
-        if self.op_chapter and not self.op_manual:
-            self._fill_segment_entries('op', float(self.op_chapter['start']), float(self.op_chapter['end']))
-        if self.ed_chapter and not self.ed_manual:
-            self._fill_segment_entries('ed', float(self.ed_chapter['start']), float(self.ed_chapter['end']))
+        op_ch = probe_data.get('op_chapter')
+        ed_ch = probe_data.get('ed_chapter')
+        self.op_chapter = op_ch
+        self.ed_chapter = ed_ch
+        if op_ch and not self.op_manual:
+            self._fill_segment_entries('op', float(op_ch['start']), float(op_ch['end']))
+        if ed_ch and not self.ed_manual:
+            self._fill_segment_entries('ed', float(ed_ch['start']), float(ed_ch['end']))
         combo_items = [tr('Manual / Nenhum')]
         for ch in chapters:
             ch_title = str(ch.get('title') or tr('Capítulo'))

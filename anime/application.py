@@ -35,6 +35,9 @@ from .ui.popular_ui import PopularMixin
 from .ui.results_ui import ResultsUI
 from .ui.shortcuts import ShortcutsUI
 
+if TYPE_CHECKING:
+    from .services.sources.models import BatchItem
+
 
 class AnimeApp(
     Adw.Application,
@@ -94,7 +97,7 @@ class AnimeApp(
         shortcuts_window: Adw.PreferencesWindow | None
         folder_chooser: Gtk.FileChooserNative | None
         smoke_error: str | None
-        results: list[dict[str, Any]]
+        results: list[BatchItem]
         current_anime: dict[str, Any] | None
         current_playback_session_id: int | None
         cancelled_playback_sessions: set[int]
@@ -213,7 +216,9 @@ class AnimeApp(
         shortcuts_button = builder.get_object('shortcuts_button')
         if shortcuts_button is not None:
             shortcuts_button.connect('clicked', lambda *_: self.show_shortcuts_window())
-        builder.get_object('settings_button').connect('clicked', lambda *_: self.show_settings())
+        settings_button = builder.get_object('settings_button')
+        if settings_button is not None:
+            settings_button.connect('clicked', lambda *_: self.show_settings())
         self.sidebar_toggle.connect('toggled', self.toggle_sidebar)
 
         self.nav_catalog_button.connect('clicked', lambda *_: self.show_catalog())
@@ -236,7 +241,9 @@ class AnimeApp(
         self.sidebar_animation_source = 0
         self.sidebar_paned.connect('notify::position', self.clamp_sidebar_width)
 
-        builder.get_object('notification_dismiss_button').connect('clicked', lambda *_: self.dismiss_notification())
+        dismiss_button = builder.get_object('notification_dismiss_button')
+        if dismiss_button is not None:
+            dismiss_button.connect('clicked', lambda *_: self.dismiss_notification())
         self.playback_cancel_button.connect('clicked', lambda *_: self.cancel_current_playback())
         self.download_cancel_button.connect('clicked', lambda *_: self.cancel_active_download())
 
@@ -255,8 +262,9 @@ class AnimeApp(
             threading.Thread(target=settings.cleanup_temporary_directory, daemon=True).start()
             self._ensure_mcp_bridges()
             self._ensure_tray()
-        if self._tray is not None:
-            self._tray.set_window_visible(True)
+        tray_obj = self._tray
+        if tray_obj is not None:
+            tray_obj.set_window_visible(True)
         if self.smoke:
             GLib.timeout_add(300, lambda: (self.quit(), False)[1])
         else:
@@ -269,20 +277,23 @@ class AnimeApp(
 
     # System tray & window visibility
     def _ensure_tray(self) -> None:
-        if self._tray is None:
-            self._tray = tray.create_system_tray(
+        tray_obj = self._tray
+        if tray_obj is None:
+            tray_obj = tray.create_system_tray(
                 title='Anime Nyaa',
                 on_toggle_window=self.toggle_window_visibility,
                 on_quit=self.quit_from_tray,
             )
-        self._tray.start()
+            self._tray = tray_obj
+        tray_obj.start()
 
     def _stop_tray(self) -> None:
         if self._tray_hold_active:
             self.release()
             self._tray_hold_active = False
-        if self._tray is not None:
-            self._tray.stop()
+        tray_obj = self._tray
+        if tray_obj is not None:
+            tray_obj.stop()
             self._tray = None
 
     def show_main_window(self) -> None:
@@ -294,8 +305,9 @@ class AnimeApp(
             self._tray_hold_active = False
         window.set_visible(True)
         window.present()
-        if self._tray is not None:
-            self._tray.set_window_visible(True)
+        tray_obj = self._tray
+        if tray_obj is not None:
+            tray_obj.set_window_visible(True)
 
     def hide_to_tray(self) -> None:
         window = getattr(self, 'window', None)
@@ -307,8 +319,9 @@ class AnimeApp(
             self.hold()
             self._tray_hold_active = True
         window.set_visible(False)
-        if self._tray is not None:
-            self._tray.set_window_visible(False)
+        tray_obj = self._tray
+        if tray_obj is not None:
+            tray_obj.set_window_visible(False)
 
     def toggle_window_visibility(self) -> None:
         window = getattr(self, 'window', None)
@@ -360,13 +373,15 @@ class AnimeApp(
             self._mcp_http_server = None
 
     def _stop_mcp_http_server(self) -> None:
-        if self._mcp_http_server is not None:
-            self._mcp_http_server.stop()
+        http_srv = self._mcp_http_server
+        if http_srv is not None:
+            http_srv.stop()
             self._mcp_http_server = None
 
     def _stop_mcp_bridges(self) -> None:
-        if self._control_socket_server is not None:
-            self._control_socket_server.stop()
+        ctrl_srv = self._control_socket_server
+        if ctrl_srv is not None:
+            ctrl_srv.stop()
             self._control_socket_server = None
         self._stop_mcp_http_server()
 
@@ -376,8 +391,9 @@ class AnimeApp(
         if cur is not None:
             self.playback_process = cur.get('process')
             self._active_mpv_ipc_socket = cur.get('ipc_socket')
-            self._active_playback_info = dict(cur)
-            self._active_playback_info.pop('process', None)
+            info = dict(cur)
+            info.pop('process', None)
+            self._active_playback_info = info
         else:
             self.playback_process = None
             self._active_mpv_ipc_socket = None
@@ -764,22 +780,32 @@ class AnimeApp(
         self.watched_threshold_spin.connect('value-changed', self.watched_threshold_changed)
 
         downloads_row = builder.get_object('downloads_dir_row')
-        downloads_row.set_subtitle(str(settings.downloads_directory()))
-        builder.get_object('choose_downloads_dir_button').connect(
-            'clicked', lambda *_: self.choose_downloads_directory(window, downloads_row)
-        )
-        builder.get_object('reset_downloads_dir_button').connect(
-            'clicked', lambda *_: self.reset_downloads_directory(downloads_row)
-        )
+        if downloads_row is not None:
+            downloads_row.set_subtitle(str(settings.downloads_directory()))
+        choose_downloads_btn = builder.get_object('choose_downloads_dir_button')
+        if choose_downloads_btn is not None:
+            choose_downloads_btn.connect(
+                'clicked', lambda *_: self.choose_downloads_directory(window, downloads_row)
+            )
+        reset_downloads_btn = builder.get_object('reset_downloads_dir_button')
+        if reset_downloads_btn is not None:
+            reset_downloads_btn.connect(
+                'clicked', lambda *_: self.reset_downloads_directory(downloads_row)
+            )
 
         temp_row = builder.get_object('temp_dir_row')
-        temp_row.set_subtitle(str(settings.temporary_directory()))
-        builder.get_object('choose_temp_dir_button').connect(
-            'clicked', lambda *_: self.choose_temporary_directory(window, temp_row)
-        )
-        builder.get_object('reset_temp_dir_button').connect(
-            'clicked', lambda *_: self.reset_temporary_directory(temp_row)
-        )
+        if temp_row is not None:
+            temp_row.set_subtitle(str(settings.temporary_directory()))
+        choose_temp_btn = builder.get_object('choose_temp_dir_button')
+        if choose_temp_btn is not None:
+            choose_temp_btn.connect(
+                'clicked', lambda *_: self.choose_temporary_directory(window, temp_row)
+            )
+        reset_temp_btn = builder.get_object('reset_temp_dir_button')
+        if reset_temp_btn is not None:
+            reset_temp_btn.connect(
+                'clicked', lambda *_: self.reset_temporary_directory(temp_row)
+            )
 
         credentials = settings.lastfm_credentials()
         self.lastfm_api_key_entry.set_text(credentials['api_key'])

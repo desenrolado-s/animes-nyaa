@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 from anime.services.metadata import anilist, episode_titles, kitsu
-from anime.services.sources import archive, nyaa, torrent
+from anime.services.sources import BatchFile, BatchItem, archive, nyaa, torrent
 
 
 class SearchParsingTests(unittest.TestCase):
@@ -16,11 +16,15 @@ class SearchParsingTests(unittest.TestCase):
         <td>today</td><td>42</td><td>3</td><td>100</td></tr></table>'''
         parser = nyaa._SearchParser()
         parser.feed(html)
-        self.assertEqual(parser.rows, [{
-            'title': '[Group] Show - 01', 'magnet': 'magnet:?xt=urn:btih:abc',
-            'size': '1 GiB', 'date': 'today', 'seeders': '42',
-            'leechers': '3', 'downloads': '100',
-        }])
+        self.assertEqual(parser.rows, [BatchItem(
+            title='[Group] Show - 01',
+            magnet='magnet:?xt=urn:btih:abc',
+            size='1 GiB',
+            date='today',
+            seeders='42',
+            leechers='3',
+            downloads='100',
+        )])
 
     def test_episode_matching_and_batch_detection(self):
         self.assertTrue(nyaa.matches_episode('Show S02E003 1080p', 3))
@@ -79,14 +83,14 @@ class SearchParsingTests(unittest.TestCase):
         )
 
         fake_results = [
-            {'title': '[Judas] Koe no Katachi [BD 1080p]', 'magnet': 'magnet:?xt=urn:btih:1', 'seeders': '205'},
+            BatchItem(title='[Judas] Koe no Katachi [BD 1080p]', magnet='magnet:?xt=urn:btih:1', seeders='205'),
         ]
         with patch('anime.services.sources.nyaa.search', return_value=fake_results) as mock_search:
             rows, searched = nyaa.search_batches_for_queries([['A Silent Voice']], is_movie=True, limit=10)
         mock_search.assert_called_once_with('A Silent Voice', category='1_0', limit=10)
         self.assertEqual(searched, ['A Silent Voice'])
         self.assertEqual(len(rows), 1)
-        self.assertTrue(rows[0]['is_batch'])
+        self.assertTrue(rows[0].is_batch)
 
         with patch('anime.services.sources.nyaa.search', return_value=fake_results):
             tv_rows, _ = nyaa.search_batches_for_queries([['A Silent Voice batch']], is_movie=False, limit=10)
@@ -150,16 +154,16 @@ class SearchParsingTests(unittest.TestCase):
         with patch.object(nyaa, '_fetch_html', return_value=html) as fetch_mock:
             row = nyaa.fetch_view('https://nyaa.si/view/2126205#comments')
         fetch_mock.assert_called_once_with('https://nyaa.si/view/2126205')
-        self.assertEqual(row, {
-            'title': 'Monster S01 & Extras [Tsundere-Raws]',
-            'magnet': 'magnet:?xt=urn:btih:abc123&dn=Monster',
-            'torrent_url': 'https://nyaa.si/download/2126205.torrent',
-            'seeders': '29',
-            'leechers': '0',
-            'downloads': '667',
-            'size': '19.2 GiB',
-            'date': '2026-06-28 04:53 UTC',
-        })
+        self.assertEqual(row, BatchItem(
+            title='Monster S01 & Extras [Tsundere-Raws]',
+            magnet='magnet:?xt=urn:btih:abc123&dn=Monster',
+            torrent_url='https://nyaa.si/download/2126205.torrent',
+            seeders='29',
+            leechers='0',
+            downloads='667',
+            size='19.2 GiB',
+            date='2026-06-28 04:53 UTC',
+        ))
 
     def test_torrent_bencode_extraction_preserves_video_indexes_and_falls_back(self):
         payload = (
@@ -170,7 +174,9 @@ class SearchParsingTests(unittest.TestCase):
         )
         with patch.object(torrent, 'download_torrent_file', return_value=payload):
             files = torrent.list_video_files('magnet:test', torrent_url='https://nyaa.si/download/1.torrent')
-        self.assertEqual(files, [{'index': 1, 'name': 'Show/Show - 01.mkv', 'size': '169 MB'}])
+        self.assertEqual(files, [
+            BatchFile(index=1, name='Show/Show - 01.mkv', size='169 MB', size_bytes=169000000),
+        ])
 
         fallback = type('Result', (), {'returncode': 0,
                                       'stdout': '0 Show/Show - 01.mkv (1 GB)\n',
@@ -179,7 +185,7 @@ class SearchParsingTests(unittest.TestCase):
                 patch.object(torrent.shutil, 'which', return_value='/usr/bin/webtorrent'), \
                 patch.object(torrent.subprocess, 'run', return_value=fallback):
             files = torrent.list_video_files('magnet:test', torrent_url='https://nyaa.si/download/1.torrent')
-        self.assertEqual(files, [{'index': 0, 'name': 'Show/Show - 01.mkv', 'size': '1 GB'}])
+        self.assertEqual(files, [BatchFile(index=0, name='Show/Show - 01.mkv', size='1 GB')])
 
     def test_fetch_view_rejects_incomplete_or_invalid_pages(self):
         with self.assertRaises(ValueError):
@@ -215,17 +221,19 @@ class SearchParsingTests(unittest.TestCase):
         }
         with patch.object(archive, '_fetch_metadata', return_value=metadata):
             item = archive.fetch_item('https://archive.org/download/monster-ptbr/TIPE%20MKV')
-        self.assertEqual(item['title'], 'Monster PT-BR')
-        self.assertEqual(item['source_type'], 'archive')
-        self.assertEqual(item['magnet'], 'https://archive.org/download/monster-ptbr/TIPE%20MKV')
-        self.assertEqual(item['file_count'], 1)
-        self.assertEqual(item['size'], '500 MB')
-        self.assertEqual(item['archive_files'], [{
-            'index': 0,
-            'name': 'TIPE MKV/Monster - Chapter 11 - Kinderheim 511.mkv',
-            'size': '500 MB',
-            'url': 'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2011%20-%20Kinderheim%20511.mkv',
-        }])
+        self.assertIsInstance(item, BatchItem)
+        self.assertEqual(item.title, 'Monster PT-BR')
+        self.assertEqual(item.source_type, 'archive')
+        self.assertEqual(item.magnet, 'https://archive.org/download/monster-ptbr/TIPE%20MKV')
+        self.assertEqual(item.file_count, 1)
+        self.assertEqual(item.size, '500 MB')
+        self.assertEqual(item.archive_files, (BatchFile(
+            index=0,
+            name='TIPE MKV/Monster - Chapter 11 - Kinderheim 511.mkv',
+            size='500 MB',
+            url='https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2011%20-%20Kinderheim%20511.mkv',
+            size_bytes=500000000,
+        ),))
         self.assertEqual(torrent.episode_number('TIPE MKV/Monster - Chapter 11 - Kinderheim 511.mkv'), 11)
         self.assertEqual(torrent.episode_number('Monster - Chapter 55 - Room Number 402.mkv'), 55)
 
@@ -239,16 +247,16 @@ class SearchParsingTests(unittest.TestCase):
         self.assertFalse(nyaa.is_trusted_group('[feibanyama-fake] One Piece 1000'))
 
         releases = [
-            {'title': '[OtherGroup] Show - 01', 'seeders': 100},
-            {'title': '[Erai-raws] Show - 01', 'seeders': 50},
-            {'title': '[feibanyama] Show - 01', 'seeders': 30},
-            {'title': '[Random] Show - 01', 'seeders': 120},
+            BatchItem(title='[OtherGroup] Show - 01', magnet='m1', seeders='100'),
+            BatchItem(title='[Erai-raws] Show - 01', magnet='m2', seeders='50'),
+            BatchItem(title='[feibanyama] Show - 01', magnet='m3', seeders='30'),
+            BatchItem(title='[Random] Show - 01', magnet='m4', seeders='120'),
         ]
         sorted_releases = nyaa.sort_releases_by_trusted(releases)
-        self.assertEqual(sorted_releases[0]['title'], '[Erai-raws] Show - 01')
-        self.assertEqual(sorted_releases[1]['title'], '[feibanyama] Show - 01')
-        self.assertEqual(sorted_releases[2]['title'], '[OtherGroup] Show - 01')
-        self.assertEqual(sorted_releases[3]['title'], '[Random] Show - 01')
+        self.assertEqual(sorted_releases[0].title, '[Erai-raws] Show - 01')
+        self.assertEqual(sorted_releases[1].title, '[feibanyama] Show - 01')
+        self.assertEqual(sorted_releases[2].title, '[OtherGroup] Show - 01')
+        self.assertEqual(sorted_releases[3].title, '[Random] Show - 01')
 
     def test_torrent_listing_filters_video_files_and_finds_episode(self):
         result = type('Result', (), {'returncode': 0,
@@ -257,7 +265,7 @@ class SearchParsingTests(unittest.TestCase):
         with patch.object(torrent, 'find_streamer_executable', return_value='/usr/bin/anime-stream'), \
                 patch.object(torrent.subprocess, 'run', return_value=result) as run_mock:
             self.assertEqual(torrent.list_video_files('magnet:test'), [
-                {'index': 0, 'name': 'Show/Show - 01.mkv', 'size': '1 GB'}
+                BatchFile(index=0, name='Show/Show - 01.mkv', size='1 GB')
             ])
             self.assertEqual(run_mock.call_args[0][0], ['/usr/bin/anime-stream', 'list', 'magnet:test'])
 
@@ -265,7 +273,7 @@ class SearchParsingTests(unittest.TestCase):
                 patch.object(torrent.shutil, 'which', return_value='/usr/bin/webtorrent'), \
                 patch.object(torrent.subprocess, 'run', return_value=result) as run_mock:
             self.assertEqual(torrent.list_video_files('magnet:test'), [
-                {'index': 0, 'name': 'Show/Show - 01.mkv', 'size': '1 GB'}
+                BatchFile(index=0, name='Show/Show - 01.mkv', size='1 GB')
             ])
             self.assertEqual(
                 run_mock.call_args[0][0],

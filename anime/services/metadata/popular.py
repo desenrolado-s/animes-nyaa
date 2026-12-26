@@ -185,8 +185,10 @@ def _extract_image_urls(item: dict[str, Any]) -> tuple[str, str]:
     images = item.get('images') or {}
     if not isinstance(images, dict):
         return '', ''
-    jpg = images.get('jpg') if isinstance(images.get('jpg'), dict) else {}
-    webp = images.get('webp') if isinstance(images.get('webp'), dict) else {}
+    raw_jpg = images.get('jpg')
+    jpg: dict[str, Any] = raw_jpg if isinstance(raw_jpg, dict) else {}
+    raw_webp = images.get('webp')
+    webp: dict[str, Any] = raw_webp if isinstance(raw_webp, dict) else {}
     large = ''
     medium = ''
     for bucket in (jpg, webp):
@@ -582,7 +584,8 @@ def _normalize_anilist_entry(
     if mal_id is None:
         return None
 
-    title_obj = item.get('title') if isinstance(item.get('title'), dict) else {}
+    raw_title_obj = item.get('title')
+    title_obj: dict[str, Any] = raw_title_obj if isinstance(raw_title_obj, dict) else {}
     romaji = str(title_obj.get('romaji') or '').strip()
     english = str(title_obj.get('english') or '').strip()
     native = str(title_obj.get('native') or '').strip()
@@ -591,7 +594,8 @@ def _normalize_anilist_entry(
     average_score = _positive_int(item.get('averageScore'))
     score = round(average_score / 10.0, 2) if average_score is not None else None
 
-    cover_obj = item.get('coverImage') if isinstance(item.get('coverImage'), dict) else {}
+    raw_cover_obj = item.get('coverImage')
+    cover_obj: dict[str, Any] = raw_cover_obj if isinstance(raw_cover_obj, dict) else {}
     large_cover = str(cover_obj.get('large') or '').strip()
     medium_cover = str(cover_obj.get('medium') or '').strip()
     image_url = large_cover or medium_cover

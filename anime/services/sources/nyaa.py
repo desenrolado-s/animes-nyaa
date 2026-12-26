@@ -1,8 +1,14 @@
 """Small HTML client for the public Nyaa search page."""
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
 from html.parser import HTMLParser
 import re
+from typing import Any
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
+
+from .models import BatchItem
 
 
 _VOID_HTML_TAGS = frozenset({
@@ -12,54 +18,70 @@ _VOID_HTML_TAGS = frozenset({
 
 
 class _SearchParser(HTMLParser):
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
-        self.rows = []
-        self.row = None
-        self.cell = None
-        self.anchor = None
+        self.rows: list[BatchItem] = []
+        self.row: dict[str, Any] | None = None
+        self.cell: int | None = None
+        self.anchor: str | None = None
 
-    def handle_starttag(self, tag, attrs):
-        attrs = dict(attrs)
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        attrs_dict = dict(attrs)
         if tag == 'tr':
-            self.row = {'title': '', 'magnet': '', 'seeders': '', 'leechers': '', 'downloads': '', 'size': '', 'date': ''}
+            self.row = {
+                'title': '', 'magnet': '', 'seeders': '', 'leechers': '',
+                'downloads': '', 'size': '', 'date': '',
+            }
             self.cell = None
-        elif self.row is not None and tag == 'td':
-            self.cell = len(self.row.get('_cells', []))
-            self.row.setdefault('_cells', []).append('')
-        elif self.row is not None and tag == 'a':
-            href = attrs.get('href', '')
-            classes = set((attrs.get('class') or '').split())
+            return
+        row = self.row
+        if row is None:
+            return
+        if tag == 'td':
+            cells = row.setdefault('_cells', [])
+            self.cell = len(cells)
+            cells.append('')
+        elif tag == 'a':
+            href = attrs_dict.get('href') or ''
+            classes = set((attrs_dict.get('class') or '').split())
             if href.startswith('magnet:'):
-                self.row['magnet'] = href
+                row['magnet'] = href
             elif href.startswith('/download/') and href.endswith('.torrent'):
-                self.row['torrent_url'] = f'https://nyaa.si{href}'
-            elif self.cell == 1 and href.startswith('/view/') and '#comments' not in href and 'comments' not in classes:
+                row['torrent_url'] = f'https://nyaa.si{href}'
+            elif (
+                self.cell == 1
+                and href.startswith('/view/')
+                and '#comments' not in href
+                and 'comments' not in classes
+            ):
                 self.anchor = 'title'
 
-    def handle_data(self, data):
-        if self.row is None:
+    def handle_data(self, data: str) -> None:
+        row = self.row
+        if row is None:
             return
         data = data.strip()
         if not data:
             return
         if self.anchor == 'title':
-            self.row['title'] += data
+            row['title'] += data
         elif self.cell is not None:
-            cells = self.row['_cells']
+            cells = row['_cells']
             cells[self.cell] += (' ' if cells[self.cell] else '') + data
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         if tag == 'a':
             self.anchor = None
-        elif tag == 'tr' and self.row is not None:
-            cells = self.row.pop('_cells', [])
+            return
+        row = self.row
+        if tag == 'tr' and row is not None:
+            cells = row.pop('_cells', [])
             # Nyaa columns: category, name, links, size, date, seeders, leechers, completed.
             for key, index in [('size', 3), ('date', 4), ('seeders', 5), ('leechers', 6), ('downloads', 7)]:
                 if index < len(cells):
-                    self.row[key] = cells[index]
-            if self.row['title'] and self.row['magnet']:
-                self.rows.append(self.row)
+                    row[key] = cells[index]
+            if row['title'] and row['magnet']:
+                self.rows.append(BatchItem.from_mapping(row))
             self.row = self.cell = None
 
 
@@ -72,24 +94,24 @@ class _ViewParser(HTMLParser):
         'completed': 'downloads',
     }
 
-    def __init__(self):
+    def __init__(self) -> None:
         super().__init__()
-        self.row = {
+        self.row: dict[str, str] = {
             'title': '', 'magnet': '', 'seeders': '', 'leechers': '',
             'downloads': '', 'size': '', 'date': '',
         }
         self._in_title = False
         self._title_depth = 0
-        self._title_parts = []
+        self._title_parts: list[str] = []
         self._in_label = False
         self._label_depth = 0
-        self._label_parts = []
-        self._pending_key = None
+        self._label_parts: list[str] = []
+        self._pending_key: str | None = None
         self._in_value = False
         self._value_depth = 0
-        self._value_parts = []
+        self._value_parts: list[str] = []
 
-    def handle_starttag(self, tag, attrs):
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attrs_dict = dict(attrs)
         classes = set((attrs_dict.get('class') or '').split())
         is_void = tag in _VOID_HTML_TAGS
@@ -122,7 +144,7 @@ class _ViewParser(HTMLParser):
             elif href.startswith('/download/') and href.endswith('.torrent') and not self.row.get('torrent_url'):
                 self.row['torrent_url'] = f'https://nyaa.si{href}'
 
-    def handle_data(self, data):
+    def handle_data(self, data: str) -> None:
         if self._in_title:
             self._title_parts.append(data)
         if self._in_label:
@@ -130,7 +152,7 @@ class _ViewParser(HTMLParser):
         if self._in_value:
             self._value_parts.append(data)
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag: str) -> None:
         if tag in _VOID_HTML_TAGS:
             return
         if self._in_title:
@@ -154,13 +176,13 @@ class _ViewParser(HTMLParser):
                     self._pending_key = None
 
 
-def _fetch_html(url):
+def _fetch_html(url: str) -> str:
     request = Request(url, headers={'User-Agent': 'AnimeNyaa/1.0 (desktop app)'})
     with urlopen(request, timeout=20) as response:
         return response.read(3_000_000).decode('utf-8', errors='replace')
 
 
-def parse_view_url(query):
+def parse_view_url(query: str | None) -> str | None:
     """Return a canonical Nyaa view URL if query points to a nyaa.si torrent page."""
     text = (query or '').strip()
     if not text:
@@ -182,7 +204,7 @@ def parse_view_url(query):
     return f'https://nyaa.si/view/{torrent_id}'
 
 
-def fetch_view(url):
+def fetch_view(url: str) -> BatchItem:
     """Fetch a single torrent entry from a Nyaa /view/<id> page."""
     canonical = parse_view_url(url)
     if not canonical:
@@ -194,10 +216,10 @@ def fetch_view(url):
         raise ValueError('Não foi possível obter o torrent deste link do Nyaa.')
     torrent_id = canonical.rsplit('/', 1)[-1]
     parser.row.setdefault('torrent_url', f'https://nyaa.si/download/{torrent_id}.torrent')
-    return parser.row
+    return BatchItem.from_mapping(parser.row)
 
 
-def search(query, category='1_0', limit=50):
+def search(query: str, category: str = '1_0', limit: int = 50) -> list[BatchItem]:
     query = query.strip()
     if not query:
         return []
@@ -215,7 +237,7 @@ _TRUSTED_GROUP_PATTERN = re.compile(
 )
 
 
-def is_trusted_group(title):
+def is_trusted_group(title: str) -> bool:
     """Check if the release title belongs to a trusted release group tag."""
     if not title:
         return False
@@ -228,11 +250,11 @@ _CR_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])CR(?=$|[^a-zA-Z0-9])')
 _CRUNCHYROLL_SOURCE_RE = re.compile(r'\bCrunchyroll\b', re.IGNORECASE)
 
 
-def streaming_sources(title):
+def streaming_sources(title: str) -> list[str]:
     """Return streaming source tags ('NF', 'CR') detected in a release title."""
     if not title:
         return []
-    sources = []
+    sources: list[str] = []
     if _NF_SOURCE_RE.search(title) or _NETFLIX_SOURCE_RE.search(title):
         sources.append('NF')
     if _CR_SOURCE_RE.search(title) or _CRUNCHYROLL_SOURCE_RE.search(title):
@@ -240,11 +262,10 @@ def streaming_sources(title):
     return sources
 
 
-def sort_releases_by_trusted(rows):
+def sort_releases_by_trusted(rows: Sequence[BatchItem]) -> list[BatchItem]:
     """Sort releases keeping trusted groups at the top, preserving seeders/original order."""
-    def _rank(item):
-        title = item.get('title', '')
-        return (0 if is_trusted_group(title) else 1)
+    def _rank(item: BatchItem) -> int:
+        return 0 if is_trusted_group(item.title) else 1
 
     return sorted(rows, key=_rank)
 
@@ -269,7 +290,7 @@ _SINGLE_EPISODE_RE = re.compile(
 )
 
 
-def is_batch_title(title):
+def is_batch_title(title: str) -> bool:
     if not title:
         return False
     if _BATCH_TITLE_RE.search(title):
@@ -277,7 +298,7 @@ def is_batch_title(title):
     return bool(_SEASON_PACK_RE.search(title) and not _SINGLE_EPISODE_RE.search(title))
 
 
-def season_number_from_title(title):
+def season_number_from_title(title: str) -> int | None:
     """Return an explicit season number from a catalogue title, if present."""
     match = re.search(r'\bseason[ ._-]*0*(\d{1,2})\b', title, re.IGNORECASE)
     if not match:
@@ -287,7 +308,7 @@ def season_number_from_title(title):
     return int(match.group(1)) if match else None
 
 
-def strip_season_from_title(title):
+def strip_season_from_title(title: str) -> str:
     """Remove a season label (and any subtitle trailing a Season tag) for Nyaa search."""
     cleaned = re.sub(
         r'\s*(?:[-:–—]\s*)?(?:'
@@ -301,14 +322,14 @@ def strip_season_from_title(title):
     return re.sub(r'\s*[-:–—]+\s*$', '', cleaned).strip()
 
 
-def is_movie_media(media):
+def is_movie_media(media: Mapping[str, Any] | None) -> bool:
     """Return True when an AniList media dict represents a movie."""
-    if not isinstance(media, dict):
+    if not isinstance(media, Mapping):
         return False
     return str(media.get('format') or '').strip().upper() == 'MOVIE'
 
 
-def _normalize_search_title(title):
+def _normalize_search_title(title: Any) -> str:
     """Normalize typographic quotes/apostrophes so Nyaa text queries match ASCII titles."""
     return (
         str(title or '')
@@ -320,7 +341,7 @@ def _normalize_search_title(title):
     )
 
 
-def _movie_subtitle_fallback(title):
+def _movie_subtitle_fallback(title: str) -> str:
     """Extract a distinctive subtitle after ':' for long franchise movie titles."""
     if ':' not in title:
         return ''
@@ -330,7 +351,12 @@ def _movie_subtitle_fallback(title):
     return ''
 
 
-def build_batch_query_sets(titles, fallback_query='', *, is_movie=False):
+def build_batch_query_sets(
+    titles: Iterable[str] | None,
+    fallback_query: str = '',
+    *,
+    is_movie: bool = False,
+) -> list[list[str]]:
     """Build prioritized Nyaa batch query variants for an anime's candidate titles."""
     unique_titles = [_normalize_search_title(t) for t in (titles or ()) if _normalize_search_title(t)]
     unique_titles = list(dict.fromkeys(unique_titles))
@@ -355,22 +381,28 @@ def build_batch_query_sets(titles, fallback_query='', *, is_movie=False):
     return query_groups
 
 
-def search_batches_for_queries(query_sets, category='1_0', *, edited=False, is_movie=False, limit=50):
+def search_batches_for_queries(
+    query_sets: Sequence[Sequence[str]],
+    category: str = '1_0',
+    *,
+    edited: bool = False,
+    is_movie: bool = False,
+    limit: int = 50,
+) -> tuple[list[BatchItem], list[str]]:
     """Run batch queries sequentially until non-empty matching rows are found."""
-    rows = []
-    searched = []
+    rows: list[BatchItem] = []
+    searched: list[str] = []
     for queries in query_sets:
-        seen = set()
+        seen: set[str] = set()
         for search_query in queries:
             searched.append(search_query)
             for result in search(search_query, category=category, limit=limit):
-                batch = is_batch_title(result.get('title', ''))
+                batch = is_batch_title(result.title)
                 if not edited and not is_movie and not batch:
                     continue
-                result['is_batch'] = True
-                magnet = result.get('magnet')
-                if magnet not in seen:
-                    seen.add(magnet)
+                result.is_batch = True
+                if result.magnet not in seen:
+                    seen.add(result.magnet)
                     rows.append(result)
         if rows:
             break
@@ -389,7 +421,7 @@ _EPISODE_TECH_NOISE_RE = re.compile(
 )
 
 
-def matches_episode(title, number, season=None):
+def matches_episode(title: str, number: int | str, season: int | None = None) -> bool:
     number = int(number)
     reversed_season_episode = re.search(
         r'\bE(?:P)?0*(\d{1,4})[ ._-]*S0*(\d{1,2})(?!\d)', title, re.IGNORECASE,

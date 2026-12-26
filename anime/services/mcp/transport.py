@@ -87,8 +87,9 @@ class McpHttpServer:
 
     @property
     def port(self) -> int:
-        if self._httpd is not None:
-            return int(self._httpd.server_address[1])
+        httpd = self._httpd
+        if httpd is not None:
+            return int(httpd.server_address[1])
         return self.requested_port
 
     @property
@@ -271,16 +272,19 @@ class McpHttpServer:
             allow_reuse_address = True
             daemon_threads = True
 
-        self._httpd = _ReuseThreadingHTTPServer((self.host, self.requested_port), Handler)
-        self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
-        self._thread.start()
+        httpd = _ReuseThreadingHTTPServer((self.host, self.requested_port), Handler)
+        thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+        self._httpd = httpd
+        self._thread = thread
+        thread.start()
         return self.port
 
     def stop(self) -> None:
-        if self._httpd is not None:
+        httpd = self._httpd
+        if httpd is not None:
             try:
-                self._httpd.shutdown()
-                self._httpd.server_close()
+                httpd.shutdown()
+                httpd.server_close()
             except OSError:
                 pass
             self._httpd = None

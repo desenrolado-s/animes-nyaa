@@ -37,7 +37,8 @@ class LiveAppBridge:
             return None
         if not res.get('ok'):
             raise RuntimeError(res.get('error') or f'Live app error for action: {action}')
-        return res.get('result') if isinstance(res.get('result'), dict) else {}
+        raw_result = res.get('result')
+        return raw_result if isinstance(raw_result, dict) else {}
 
     def find_matching_live_player(self, args: dict[str, Any]) -> dict[str, Any] | None:
         try:

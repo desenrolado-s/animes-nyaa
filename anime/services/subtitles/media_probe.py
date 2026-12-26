@@ -379,7 +379,8 @@ def parse_mpv_ipc_probe(duration: Any, track_list: Any, chapter_list: Any) -> di
 
 def parse_ffprobe_json(payload: dict[str, Any]) -> dict[str, Any]:
     """Normalize ffprobe JSON output into duration, subtitle_tracks, chapters, op/ed."""
-    fmt = payload.get('format') if isinstance(payload.get('format'), dict) else {}
+    raw_fmt = payload.get('format')
+    fmt: dict[str, Any] = raw_fmt if isinstance(raw_fmt, dict) else {}
     try:
         duration = max(0.0, float(fmt.get('duration') or 0.0))
     except (TypeError, ValueError):
@@ -390,8 +391,10 @@ def parse_ffprobe_json(payload: dict[str, Any]) -> dict[str, Any]:
     for stream in payload.get('streams') or ():
         if not isinstance(stream, dict) or stream.get('codec_type') != 'subtitle':
             continue
-        tags = stream.get('tags') if isinstance(stream.get('tags'), dict) else {}
-        disposition = stream.get('disposition') if isinstance(stream.get('disposition'), dict) else {}
+        raw_tags = stream.get('tags')
+        tags: dict[str, Any] = raw_tags if isinstance(raw_tags, dict) else {}
+        raw_disposition = stream.get('disposition')
+        disposition: dict[str, Any] = raw_disposition if isinstance(raw_disposition, dict) else {}
         codec = str(stream.get('codec_name') or 'unknown').lower()
         language = str(tags.get('language') or tags.get('LANGUAGE') or 'und').strip().lower()
         title = str(tags.get('title') or tags.get('TITLE') or '').strip()
@@ -412,7 +415,8 @@ def parse_ffprobe_json(payload: dict[str, Any]) -> dict[str, Any]:
     for idx, ch in enumerate(payload.get('chapters') or ()):
         if not isinstance(ch, dict):
             continue
-        tags = ch.get('tags') if isinstance(ch.get('tags'), dict) else {}
+        raw_tags = ch.get('tags')
+        tags: dict[str, Any] = raw_tags if isinstance(raw_tags, dict) else {}
         try:
             start = max(0.0, float(ch.get('start_time') or 0.0))
             end = max(start, float(ch.get('end_time') or start))

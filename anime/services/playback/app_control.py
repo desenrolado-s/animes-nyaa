@@ -98,13 +98,17 @@ class ControlSocketServer:
         srv.settimeout(0.5)
         self._sock = srv
         self._stop.clear()
-        self._thread = threading.Thread(target=self._serve_loop, daemon=True)
-        self._thread.start()
+        thread = threading.Thread(target=self._serve_loop, daemon=True)
+        self._thread = thread
+        thread.start()
 
     def _serve_loop(self) -> None:
-        while not self._stop.is_set() and self._sock is not None:
+        while not self._stop.is_set():
+            sock = self._sock
+            if sock is None:
+                break
             try:
-                conn, _ = self._sock.accept()
+                conn, _ = sock.accept()
             except socket.timeout:
                 continue
             except OSError:
@@ -127,7 +131,8 @@ class ControlSocketServer:
                 return
             req = json.loads(raw.splitlines()[0])
             action = str(req.get('action') or '').strip()
-            params = req.get('params') if isinstance(req.get('params'), dict) else {}
+            raw_params = req.get('params')
+            params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
             if action == 'ping':
                 resp = {'ok': True, 'result': {'pong': True}}
             else:
@@ -150,9 +155,10 @@ class ControlSocketServer:
 
     def stop(self) -> None:
         self._stop.set()
-        if self._sock is not None:
+        sock = self._sock
+        if sock is not None:
             try:
-                self._sock.close()
+                sock.close()
             except OSError:
                 pass
             self._sock = None
@@ -215,7 +221,8 @@ def query_mpv_status(ipc_socket_path: str | Path) -> dict[str, Any]:
             props[prop] = send_mpv_ipc_command(ipc_socket_path, ['get_property', prop])
         except Exception:
             props[prop] = None
-    tracks = props.get('track-list') if isinstance(props.get('track-list'), list) else []
+    raw_tracks = props.get('track-list')
+    tracks: list[Any] = raw_tracks if isinstance(raw_tracks, list) else []
     sub_tracks = [
         {
             'id': t.get('id'),

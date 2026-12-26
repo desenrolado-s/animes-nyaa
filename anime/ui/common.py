@@ -297,7 +297,8 @@ class CommonUI:
     ):
         covers = getattr(self, 'current_episode_covers', None) or {}
         url = covers.get(number)
-        if not url or not self.current_anime:
+        anime = self.current_anime
+        if not url or anime is None:
             cover_frame.set_visible(False)
             cover_picture.set_visible(False)
             self._sync_episode_cover_chrome(
@@ -328,8 +329,8 @@ class CommonUI:
             )
             return
         loaded_urls[id(cover_picture)] = url
-        media_id = self.current_anime.get('id')
-        mal_id = self.current_anime.get('idMal')
+        media_id = anime.get('id')
+        mal_id = anime.get('idMal')
         cache_key = f'mal-{mal_id}' if mal_id else f'al-{media_id}'
         cover_frame.set_visible(True)
         self._sync_episode_cover_chrome(
@@ -363,7 +364,8 @@ class CommonUI:
         cover_resume_bar=None,
         resume_fraction: float = 0.0,
     ):
-        if not cover_picture.get_parent() or not self.current_anime or self.current_anime.get('id') != media_id:
+        anime = self.current_anime
+        if not cover_picture.get_parent() or anime is None or anime.get('id') != media_id:
             return False
         watched = episode_number in getattr(self, 'watched_episodes', set()) if episode_number is not None else False
         try:

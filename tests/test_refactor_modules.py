@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from anime.services.playback import playback_sessions
+from anime.services.sources import BatchFile, BatchItem, item_get
 from anime.services.subtitles import subtitle_parts
 from anime.services.mcp import BoundedJobRunner
 
@@ -69,13 +70,17 @@ class PlaybackSessionManagerTests(unittest.TestCase):
 
         was_cur, cur = mgr.update(2, phase='playing', position=30.0)
         self.assertTrue(was_cur)
+        assert cur is not None
         self.assertEqual(cur['position'], 30.0)
 
         all_snaps = mgr.snapshot_all()
         self.assertEqual([s['session_id'] for s in all_snaps], [1, 2])
-        self.assertEqual(mgr.snapshot_one(1)['position'], 12.5)
+        snap1 = mgr.snapshot_one(1)
+        assert snap1 is not None
+        self.assertEqual(snap1['position'], 12.5)
 
         removed, new_active = mgr.unregister(2)
+        assert removed is not None and new_active is not None
         self.assertEqual(removed['session_id'], 2)
         self.assertEqual(new_active['session_id'], 1)
         self.assertEqual(mgr.current_id, 1)
@@ -164,6 +169,43 @@ class BoundedJobRunnerTests(unittest.TestCase):
         )
         time.sleep(0.01)
         self.assertIsNone(runner.get_cached_probe(('url', 'http://example/ep1'), max_age=0.0))
+
+
+class SourceModelsTests(unittest.TestCase):
+    def test_batch_file_and_item_roundtrip_and_helpers(self) -> None:
+        raw_file = {
+            'index': 2,
+            'name': 'Show/Ep 03.mkv',
+            'size': '500 MB',
+            'url': 'https://archive.org/download/show/Ep%2003.mkv',
+            'size_bytes': '500000000',
+        }
+        bf = BatchFile.from_mapping(raw_file)
+        self.assertEqual(bf.index, 2)
+        self.assertEqual(bf.size_bytes, 500_000_000)
+        self.assertEqual(bf.effective_url, raw_file['url'])
+        self.assertEqual(bf.to_dict()['size_bytes'], 500_000_000)
+        self.assertIs(BatchFile.from_mapping(bf), bf)
+
+        item = BatchItem.from_mapping({
+            'title': 'Show Archive',
+            'magnet': 'https://archive.org/download/show',
+            'source_type': 'archive',
+            'seeders': 12,
+            'file_count': '1',
+            'archive_files': [raw_file],
+        })
+        self.assertEqual(item.source_url, 'https://archive.org/download/show')
+        self.assertEqual(item.seeders, '12')
+        self.assertEqual(item.file_count, 1)
+        self.assertEqual(len(item.archive_files), 1)
+        self.assertIn('archive_files', item.to_dict())
+        self.assertNotIn('archive_files', item.to_favorite_dict())
+        self.assertEqual(item_get(item, 'title'), 'Show Archive')
+        self.assertEqual(item_get(item, 'source_url'), 'https://archive.org/download/show')
+        self.assertEqual(item_get({'title': 'Dict'}, 'title'), 'Dict')
+        self.assertEqual(item_get(None, 'title', 'fallback'), 'fallback')
+        self.assertIs(BatchItem.from_mapping(item), item)
 
 
 if __name__ == '__main__':

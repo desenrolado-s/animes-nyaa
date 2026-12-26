@@ -143,7 +143,8 @@ class AnimeMcpServer:
         req_id = msg.get('id')
         is_notification = 'id' not in msg
         method = str(msg.get('method') or '')
-        params = msg.get('params') if isinstance(msg.get('params'), dict) else {}
+        raw_params = msg.get('params')
+        params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
 
         def ok(result: Any) -> dict[str, Any] | None:
             if is_notification:
@@ -175,7 +176,8 @@ class AnimeMcpServer:
             return ok({'tools': self.tool_definitions()})
         if method == 'tools/call':
             name = str(params.get('name') or '')
-            arguments = params.get('arguments') if isinstance(params.get('arguments'), dict) else {}
+            raw_arguments = params.get('arguments')
+            arguments: dict[str, Any] = raw_arguments if isinstance(raw_arguments, dict) else {}
             fn = self._tool_handlers().get(name)
             if fn is None:
                 return err(-32601, f'Ferramenta desconhecida: {name}')
@@ -205,7 +207,8 @@ class AnimeMcpServer:
             return ok({'prompts': self.prompt_definitions()})
         if method == 'prompts/get':
             prompt_name = str(params.get('name') or '')
-            prompt_args = params.get('arguments') if isinstance(params.get('arguments'), dict) else {}
+            raw_prompt_args = params.get('arguments')
+            prompt_args: dict[str, Any] = raw_prompt_args if isinstance(raw_prompt_args, dict) else {}
             try:
                 return ok(self.get_prompt(prompt_name, prompt_args))
             except KeyError as exc:

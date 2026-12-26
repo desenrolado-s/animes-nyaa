@@ -30,7 +30,7 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
-from ..services.sources import downloader, nyaa, torrent  # noqa: E402
+from ..services.sources import BatchItem, downloader, nyaa, torrent  # noqa: E402
 from ..services.subtitles import media_probe  # noqa: E402
 from ..storage import history  # noqa: E402
 from .i18n import tr  # noqa: E402
@@ -112,7 +112,8 @@ def _pick_best_nyaa_release(
     """Search Nyaa and return the highest-seeded trusted single-episode release."""
     if not anime or not episode_number:
         return None
-    titles = anime.get('title') if isinstance(anime.get('title'), dict) else {}
+    raw_titles = anime.get('title')
+    titles: dict[str, Any] = raw_titles if isinstance(raw_titles, dict) else {}
     query_title = str(
         titles.get('romaji')
         or anime.get('display_title')
@@ -126,7 +127,7 @@ def _pick_best_nyaa_release(
         f'{query_title} {episode_number:02d}',
         f'{query_title} - {episode_number:02d}',
     )
-    items: list[dict[str, Any]] = []
+    items: list[BatchItem] = []
     for query in queries:
         try:
             results = nyaa.search(query, category=category, limit=20)
@@ -142,13 +143,12 @@ def _pick_best_nyaa_release(
         except Exception:
             items = []
 
-    candidates: list[dict[str, Any]] = []
+    candidates: list[BatchItem] = []
     for item in items:
-        magnet = str(item.get('magnet') or '').strip()
+        magnet = item.magnet.strip()
         if not magnet.startswith('magnet:'):
             continue
-        release_title = str(item.get('title') or '')
-        is_batch = nyaa.is_batch_title(release_title) if hasattr(nyaa, 'is_batch_title') else False
+        is_batch = nyaa.is_batch_title(item.title) if hasattr(nyaa, 'is_batch_title') else False
         if is_batch:
             continue
         candidates.append(item)
@@ -156,13 +156,16 @@ def _pick_best_nyaa_release(
     if not candidates:
         return None
 
-    def score_item(item: dict[str, Any]) -> tuple[int, int]:
-        trusted = 1 if item.get('trusted') else 0
-        seeders = int(item.get('seeders') or 0)
+    def score_item(item: BatchItem) -> tuple[int, int]:
+        trusted = 1 if nyaa.is_trusted_group(item.title) else 0
+        try:
+            seeders = int(item.seeders or 0)
+        except (TypeError, ValueError):
+            seeders = 0
         return (trusted, seeders)
 
     candidates.sort(key=score_item, reverse=True)
-    return candidates[0]
+    return candidates[0].to_dict()
 
 
 def _episode_initial_cache_path(anime: dict[str, Any] | None, episode_number: int) -> Path:
@@ -475,15 +478,17 @@ class EpisodePreviewController:
         self._dwell_source = 0
         payload = self._pending_payload
         self._pending_payload = None
-        if not payload or self._revealer is None:
+        revealer = self._revealer
+        if not payload or revealer is None:
             return False
 
         stack = getattr(self.app, 'stack', None)
         if stack is not None and stack.get_visible_child_name() != 'anime':
             return False
 
-        if self._cancel_event is not None:
-            self._cancel_event.set()
+        prev_cancel = self._cancel_event
+        if prev_cancel is not None:
+            prev_cancel.set()
         cancel_event = threading.Event()
         self._cancel_event = cancel_event
 
@@ -494,22 +499,28 @@ class EpisodePreviewController:
         cover_picture = payload['cover_picture']
         anime = payload['anime']
 
-        if self._episode_badge is not None:
-            self._episode_badge.set_text(f'EP {number:02d}')
-        if self._title_label is not None:
-            self._title_label.set_text(title)
-        if self._hint_label is not None:
-            self._hint_label.set_text(tr('Prévia · Mova para fora para fechar'))
-        if self._picture is not None:
+        episode_badge = self._episode_badge
+        if episode_badge is not None:
+            episode_badge.set_text(f'EP {number:02d}')
+        title_label = self._title_label
+        if title_label is not None:
+            title_label.set_text(title)
+        hint_label = self._hint_label
+        if hint_label is not None:
+            hint_label.set_text(tr('Prévia · Mova para fora para fechar'))
+        picture = self._picture
+        if picture is not None:
             paintable = cover_picture.get_paintable() if cover_picture is not None else None
-            self._picture.set_paintable(paintable)
-            self._picture.set_visible(paintable is not None)
-        if self._video is not None:
-            self._video.set_visible(False)
-            self._video.set_media_stream(None)
-        if self._status_label is not None:
-            self._status_label.set_text(tr('Buscando prévia…'))
-            self._status_label.set_visible(True)
+            picture.set_paintable(paintable)
+            picture.set_visible(paintable is not None)
+        video = self._video
+        if video is not None:
+            video.set_visible(False)
+            video.set_media_stream(None)
+        status_label = self._status_label
+        if status_label is not None:
+            status_label.set_text(tr('Buscando prévia…'))
+            status_label.set_visible(True)
 
         self._active = True
         self._can_dismiss_on_move = False
@@ -517,11 +528,12 @@ class EpisodePreviewController:
         self._pointer_inside_row = True
         self._pointer_inside_card = False
         self._anchor_xy = None
-        self._revealer.set_can_target(True)
-        self._revealer.set_reveal_child(True)
+        revealer.set_can_target(True)
+        revealer.set_reveal_child(True)
 
-        if self._card is not None:
-            self._card.add_css_class('is-visible')
+        card = self._card
+        if card is not None:
+            card.add_css_class('is-visible')
 
         self._grace_source = GLib.timeout_add(DISMISS_GRACE_MS, self._enable_move_dismiss)
         self._resolve_and_play_async(request_id, anime, number, cancel_event)
@@ -540,9 +552,10 @@ class EpisodePreviewController:
     def _set_status(self, request_id: int, text: str) -> bool:
         if request_id != self._open_request_id or not self._active:
             return False
-        if self._status_label is not None:
-            self._status_label.set_text(text)
-            self._status_label.set_visible(bool(text))
+        status_label = self._status_label
+        if status_label is not None:
+            status_label.set_text(text)
+            status_label.set_visible(bool(text))
         return False
 
     def _resolve_and_play_async(
@@ -661,8 +674,10 @@ class EpisodePreviewController:
     ) -> bool:
         if request_id != self._open_request_id or not self._active or clip_path is None:
             return False
-        if self._video is None:
+        video = self._video
+        if video is None:
             return False
+        status_label = self._status_label
         try:
             gfile = Gio.File.new_for_path(str(clip_path))
             media = Gtk.MediaFile.new_for_file(gfile)
@@ -670,13 +685,13 @@ class EpisodePreviewController:
             media.set_volume(0.8)
             media.set_loop(False)
             self._media_file = media
-            self._video.set_media_stream(media)
-            self._video.set_visible(True)
+            video.set_media_stream(media)
+            video.set_visible(True)
             media.play()
-            if self._status_label is not None:
+            if status_label is not None:
                 label = tr('Prévia · 1 min') if is_full else tr('Prévia · carregando 1 min…')
-                self._status_label.set_text(label)
-                self._status_label.set_visible(True)
+                status_label.set_text(label)
+                status_label.set_visible(True)
             if self._cap_source:
                 GLib.source_remove(self._cap_source)
             self._cap_source = GLib.timeout_add(
@@ -684,19 +699,21 @@ class EpisodePreviewController:
                 self._auto_dismiss_after_cap,
             )
         except Exception:
-            if self._status_label is not None:
-                self._status_label.set_visible(False)
+            if status_label is not None:
+                status_label.set_visible(False)
         return False
 
     def _upgrade_to_full_video(self, request_id: int, clip_path: Path) -> bool:
         """Seamlessly swap the running 15s clip for the full 60s clip at the same timestamp."""
-        if request_id != self._open_request_id or not self._active or self._video is None:
+        video = self._video
+        if request_id != self._open_request_id or not self._active or video is None:
             return False
         current_ts = 0
-        if self._media_file is not None:
+        media_file = self._media_file
+        if media_file is not None:
             try:
-                current_ts = max(0, int(self._media_file.get_timestamp()))
-                self._media_file.pause()
+                current_ts = max(0, int(media_file.get_timestamp()))
+                media_file.pause()
             except Exception:
                 current_ts = 0
         try:
@@ -706,17 +723,18 @@ class EpisodePreviewController:
             media.set_volume(0.8)
             media.set_loop(False)
             self._media_file = media
-            self._video.set_media_stream(media)
-            self._video.set_visible(True)
+            video.set_media_stream(media)
+            video.set_visible(True)
             if current_ts > 0:
                 try:
                     media.seek(current_ts)
                 except Exception:
                     pass
             media.play()
-            if self._status_label is not None:
-                self._status_label.set_text(tr('Prévia · 1 min'))
-                self._status_label.set_visible(True)
+            status_label = self._status_label
+            if status_label is not None:
+                status_label.set_text(tr('Prévia · 1 min'))
+                status_label.set_visible(True)
         except Exception:
             pass
         return False
@@ -743,8 +761,9 @@ class EpisodePreviewController:
     def dismiss(self) -> None:
         """Cancel any active fetch, stop inline playback, and fade out immediately."""
         self._cancel_timers()
-        if self._cancel_event is not None:
-            self._cancel_event.set()
+        cancel_event = self._cancel_event
+        if cancel_event is not None:
+            cancel_event.set()
             self._cancel_event = None
         if not self._active:
             return
@@ -756,21 +775,25 @@ class EpisodePreviewController:
         self._anchor_xy = None
         self._open_request_id += 1
 
-        if self._media_file is not None:
+        media_file = self._media_file
+        if media_file is not None:
             try:
-                self._media_file.pause()
-                self._media_file.clear()
+                media_file.pause()
+                media_file.clear()
             except Exception:
                 pass
             self._media_file = None
 
-        if self._video is not None:
-            self._video.set_media_stream(None)
-            self._video.set_visible(False)
+        video = self._video
+        if video is not None:
+            video.set_media_stream(None)
+            video.set_visible(False)
 
-        if self._card is not None:
-            self._card.remove_css_class('is-visible')
+        card = self._card
+        if card is not None:
+            card.remove_css_class('is-visible')
 
-        if self._revealer is not None:
-            self._revealer.set_can_target(False)
-            self._revealer.set_reveal_child(False)
+        revealer = self._revealer
+        if revealer is not None:
+            revealer.set_can_target(False)
+            revealer.set_reveal_child(False)

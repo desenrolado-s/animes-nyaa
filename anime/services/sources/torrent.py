@@ -1,5 +1,8 @@
 """Torrent metadata helpers used to browse the episodes inside batch releases."""
+from __future__ import annotations
+
 import atexit
+from collections.abc import Callable
 import os
 from pathlib import Path
 import re
@@ -9,8 +12,10 @@ import subprocess
 import tempfile
 import threading
 import time
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from urllib.request import Request, urlopen
+
+from .models import BatchFile
 
 VIDEO_EXTENSIONS = {
     '.avi', '.m2ts', '.m4v', '.mkv', '.mov', '.mp4', '.mpeg', '.mpg',
@@ -50,22 +55,22 @@ def _bdecode(data, offset=0):
     raise ValueError('Invalid bencode token')
 
 
-def _format_size(size):
-    size = max(0, int(size or 0))
+def _format_size(size: int | float | None) -> str:
+    value = max(0.0, float(size or 0))
     for unit in ('B', 'KB', 'MB', 'GB', 'TB'):
-        if size < 1000 or unit == 'TB':
-            return f'{size} {unit}' if unit == 'B' else f'{size:.0f} {unit}' if size >= 100 else f'{size:.1f} {unit}'
-        size /= 1000.0
+        if value < 1000 or unit == 'TB':
+            return f'{int(value)} {unit}' if unit == 'B' else f'{value:.0f} {unit}' if value >= 100 else f'{value:.1f} {unit}'
+        value /= 1000.0
     return ''
 
 
-def _decode_path(raw):
+def _decode_path(raw: bytes | str) -> str:
     if isinstance(raw, bytes):
         return raw.decode('utf-8', errors='replace')
     return str(raw)
 
 
-def list_video_files_from_torrent_bytes(payload):
+def list_video_files_from_torrent_bytes(payload: bytes) -> list[BatchFile]:
     """Extract indexed video files from raw .torrent metadata bytes."""
     metadata, _ = _bdecode(payload, 0)
     if not isinstance(metadata, dict):
@@ -74,7 +79,8 @@ def list_video_files_from_torrent_bytes(payload):
     if not isinstance(info, dict):
         raise ValueError('Missing torrent info dictionary')
     entries = info.get(b'files')
-    files = []
+    files: list[BatchFile] = []
+    video_exts = tuple(VIDEO_EXTENSIONS)
     if isinstance(entries, list):
         root = _decode_path(info.get(b'name') or b'').strip('/')
         for index, entry in enumerate(entries):
@@ -83,24 +89,38 @@ def list_video_files_from_torrent_bytes(payload):
             parts = [_decode_path(part) for part in (entry.get(b'path') or [])]
             rel_path = '/'.join(part for part in parts if part)
             name = f'{root}/{rel_path}' if root and rel_path else (rel_path or root)
-            if name.lower().endswith(tuple(VIDEO_EXTENSIONS)):
-                files.append({'index': index, 'name': name, 'size': _format_size(entry.get(b'length', 0))})
+            if name.lower().endswith(video_exts):
+                raw_len = entry.get(b'length', 0)
+                size_bytes = max(0, int(raw_len or 0)) if isinstance(raw_len, (int, float)) else None
+                files.append(BatchFile(
+                    index=index,
+                    name=name,
+                    size=_format_size(size_bytes),
+                    size_bytes=size_bytes,
+                ))
     else:
         name = _decode_path(info.get(b'name') or b'')
-        if name.lower().endswith(tuple(VIDEO_EXTENSIONS)):
-            files.append({'index': 0, 'name': name, 'size': _format_size(info.get(b'length', 0))})
+        if name.lower().endswith(video_exts):
+            raw_len = info.get(b'length', 0)
+            size_bytes = max(0, int(raw_len or 0)) if isinstance(raw_len, (int, float)) else None
+            files.append(BatchFile(
+                index=0,
+                name=name,
+                size=_format_size(size_bytes),
+                size_bytes=size_bytes,
+            ))
     if not files:
         raise RuntimeError('Este batch não contém arquivos de vídeo reconhecidos.')
     return files
 
 
-def download_torrent_file(torrent_url, timeout=20):
+def download_torrent_file(torrent_url: str, timeout: int = 20) -> bytes:
     request = Request(torrent_url, headers={'User-Agent': 'AnimeNyaa/1.0 (desktop app)'})
     with urlopen(request, timeout=timeout) as response:
         return response.read(10_000_000)
 
 
-def find_streamer_executable():
+def find_streamer_executable() -> str | None:
     on_path = shutil.which('anime-stream')
     if on_path:
         return on_path
@@ -194,7 +214,14 @@ def _run_list_command(command, temp_dir, timeout, on_status=None, cancel_event=N
     return process.returncode, ''.join(stdout_lines), ''.join(stderr_chunks)
 
 
-def list_video_files(magnet, timeout=120, torrent_url=None, on_status=None, cancel_event=None, process_callback=None):
+def list_video_files(
+    magnet: str,
+    timeout: int = 120,
+    torrent_url: str | None = None,
+    on_status: Callable[[str], Any] | None = None,
+    cancel_event: threading.Event | None = None,
+    process_callback: Callable[[subprocess.Popen[str]], Any] | None = None,
+) -> list[BatchFile]:
     if cancel_event is not None and cancel_event.is_set():
         raise RuntimeError('Carregamento do batch cancelado.')
     if torrent_url:
@@ -237,7 +264,8 @@ def list_video_files(magnet, timeout=120, torrent_url=None, on_status=None, canc
         message = stderr.strip() or stdout.strip() or 'Não foi possível ler os arquivos do torrent.'
         raise RuntimeError(message[-600:])
 
-    files = []
+    files: list[BatchFile] = []
+    video_exts = tuple(VIDEO_EXTENSIONS)
     for line in stdout.splitlines():
         # webtorrent-cli may decorate its index/size with terminal color codes,
         # depending on the version and how it detects the calling terminal.
@@ -249,11 +277,11 @@ def list_video_files(magnet, timeout=120, torrent_url=None, on_status=None, canc
             match = re.match(r'^(\d+)\s+(.+)$', line)
         if not match:
             continue
-        index, name, *size = match.groups()
-        size = size[0] if size else ''
+        index, name, *size_groups = match.groups()
+        size = size_groups[0] if size_groups else ''
         name = name.strip()
-        if name.lower().endswith(tuple(VIDEO_EXTENSIONS)):
-            files.append({'index': int(index), 'name': name, 'size': size})
+        if name.lower().endswith(video_exts):
+            files.append(BatchFile(index=int(index), name=name, size=size))
     if not files:
         raise RuntimeError('Este batch não contém arquivos de vídeo reconhecidos.')
     return files

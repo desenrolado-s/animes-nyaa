@@ -79,8 +79,12 @@ class MalUI:
         self.mal_redirect_entry.set_text(credentials['redirect_uri'] or 'http://localhost:8765/callback')
         self.mal_status.set_label(self.mal_status_text())
         self.mal_auth_button.connect('clicked', self.start_mal_authorization)
-        builder.get_object('mal_disconnect_button').connect('clicked', self.disconnect_mal)
-        builder.get_object('mal_finish_button').connect('clicked', self.finish_mal_authorization)
+        disconnect_button = builder.get_object('mal_disconnect_button')
+        if disconnect_button is not None:
+            disconnect_button.connect('clicked', self.disconnect_mal)
+        finish_button = builder.get_object('mal_finish_button')
+        if finish_button is not None:
+            finish_button.connect('clicked', self.finish_mal_authorization)
         return builder.get_object('mal_group')
 
     @staticmethod

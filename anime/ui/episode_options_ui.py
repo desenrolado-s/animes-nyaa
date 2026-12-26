@@ -1,6 +1,7 @@
 """Concurrent episode downloader manager and Episode Options dialog entry point."""
 from __future__ import annotations
 
+from collections.abc import Mapping
 import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -11,7 +12,7 @@ gi.require_version('Adw', '1')
 gi.require_version('Gtk', '4.0')
 from gi.repository import GLib, Gtk
 
-from ..services.sources import downloader, torrent
+from ..services.sources import BatchItem, downloader, item_get, torrent
 from .episode_options_dialog import (
     EpisodeOptionsDialog,
     _format_chapter_subtitle,
@@ -40,14 +41,16 @@ class EpisodeOptionsUI:
         return lock
 
     @staticmethod
-    def _resolve_anime_title(anime_obj: Any, item_obj: dict[str, Any] | None) -> str:
-        item_dict = item_obj if isinstance(item_obj, dict) else {}
+    def _resolve_anime_title(
+        anime_obj: Any,
+        item_obj: BatchItem | Mapping[str, Any] | None,
+    ) -> str:
         candidates = [
             (anime_obj or {}).get('display_title') if isinstance(anime_obj, dict) else None,
             (anime_obj or {}).get('title') if isinstance(anime_obj, dict) else None,
-            item_dict.get('display_title'),
-            item_dict.get('anime_title'),
-            item_dict.get('title'),
+            item_get(item_obj, 'display_title'),
+            item_get(item_obj, 'anime_title'),
+            item_get(item_obj, 'title'),
         ]
         for cand in candidates:
             if isinstance(cand, dict):
@@ -67,14 +70,14 @@ class EpisodeOptionsUI:
 
     def _episode_download_hash(
         self: AnimeAppProtocol,
-        item: dict[str, Any],
+        item: BatchItem | Mapping[str, Any],
         *,
         file_index: int | None = None,
         file_name: str | None = None,
         stream_url: str | None = None,
     ) -> str:
-        direct_url = stream_url or (item.get('stream_url') if isinstance(item, dict) else None)
-        magnet = item.get('magnet') if isinstance(item, dict) else None
+        direct_url = stream_url or item_get(item, 'stream_url')
+        magnet = item_get(item, 'magnet')
         return downloader.episode_download_hash(
             magnet=magnet,
             file_index=file_index,
@@ -84,14 +87,14 @@ class EpisodeOptionsUI:
 
     def find_downloaded_episode(
         self: AnimeAppProtocol,
-        item: dict[str, Any],
+        item: BatchItem | Mapping[str, Any],
         *,
         file_index: int | None = None,
         file_name: str | None = None,
         stream_url: str | None = None,
     ) -> Path | None:
-        direct_url = stream_url or (item.get('stream_url') if isinstance(item, dict) else None)
-        magnet = item.get('magnet') if isinstance(item, dict) else None
+        direct_url = stream_url or item_get(item, 'stream_url')
+        magnet = item_get(item, 'magnet')
         return downloader.find_existing_download(
             magnet=magnet,
             file_index=file_index,
@@ -101,14 +104,14 @@ class EpisodeOptionsUI:
 
     def find_custom_subtitle_file(
         self: AnimeAppProtocol,
-        item: dict[str, Any],
+        item: BatchItem | Mapping[str, Any],
         *,
         file_index: int | None = None,
         file_name: str | None = None,
         stream_url: str | None = None,
     ) -> Path | None:
-        direct_url = stream_url or (item.get('stream_url') if isinstance(item, dict) else None)
-        magnet = item.get('magnet') if isinstance(item, dict) else None
+        direct_url = stream_url or item_get(item, 'stream_url')
+        magnet = item_get(item, 'magnet')
         return downloader.find_custom_subtitle(
             magnet=magnet,
             file_index=file_index,
@@ -154,7 +157,7 @@ class EpisodeOptionsUI:
     def _sync_download_button_widget(
         self: AnimeAppProtocol,
         button: Gtk.Button | None,
-        item: dict[str, Any],
+        item: BatchItem | Mapping[str, Any],
         *,
         file_index: int | None = None,
         file_name: str | None = None,
@@ -194,17 +197,17 @@ class EpisodeOptionsUI:
                 self._sync_download_button_widget(
                     btn,
                     batch,
-                    file_index=file.get('index'),
-                    file_name=file.get('name'),
-                    stream_url=file.get('url'),
+                    file_index=item_get(file, 'index'),
+                    file_name=item_get(file, 'name'),
+                    stream_url=item_get(file, 'url'),
                 )
         for item, btn in getattr(self, 'release_download_buttons', []):
             self._sync_download_button_widget(
                 btn,
                 item,
-                file_index=item.get('file_index'),
-                file_name=item.get('file_name') or item.get('title'),
-                stream_url=item.get('stream_url'),
+                file_index=item_get(item, 'file_index'),
+                file_name=item_get(item, 'file_name') or item_get(item, 'title'),
+                stream_url=item_get(item, 'stream_url'),
             )
         modal_refresh = getattr(self, '_active_episode_options_refresh', None)
         if callable(modal_refresh):
@@ -213,7 +216,7 @@ class EpisodeOptionsUI:
 
     def trigger_row_download(
         self: AnimeAppProtocol,
-        item: dict[str, Any],
+        item: BatchItem | Mapping[str, Any],
         *,
         file_index: int | None = None,
         file_name: str | None = None,
@@ -253,7 +256,7 @@ class EpisodeOptionsUI:
 
     def start_episode_download(
         self: AnimeAppProtocol,
-        item: dict[str, Any],
+        item: BatchItem | Mapping[str, Any],
         *,
         use_current_anime: bool = True,
         file_index: int | None = None,
@@ -262,7 +265,7 @@ class EpisodeOptionsUI:
         stream_url: str | None = None,
         track_progress: bool = True,
     ) -> str | None:
-        direct_url = stream_url or item.get('stream_url')
+        direct_url = stream_url or item_get(item, 'stream_url')
         dl_hash = self._episode_download_hash(
             item, file_index=file_index, file_name=file_name, stream_url=direct_url,
         )
@@ -279,9 +282,10 @@ class EpisodeOptionsUI:
             return dl_hash
 
         anime = self.current_anime if use_current_anime else None
-        anime_id = (anime or {}).get('id') or item.get('anilist_id')
+        anime_id = (anime or {}).get('id') or item_get(item, 'anilist_id')
         anime_title = self._resolve_anime_title(anime, item)
-        display_name = file_name or item.get('title') or 'episode.mkv'
+        item_title = item_get(item, 'title')
+        display_name = file_name or item_title or 'episode.mkv'
         if track_progress and episode_number is None and file_name:
             episode_number = torrent.episode_number(file_name)
 
@@ -289,7 +293,7 @@ class EpisodeOptionsUI:
             anime_title,
             display_name,
             dl_hash,
-            fallback_title=item.get('title', 'Anime'),
+            fallback_title=item_title or 'Anime',
         )
         cancel_event = threading.Event()
         task: dict[str, Any] = {
@@ -336,7 +340,7 @@ class EpisodeOptionsUI:
                     )
                 else:
                     final_path = downloader.download_torrent_file(
-                        item['magnet'],
+                        str(item_get(item, 'magnet') or ''),
                         file_index,
                         dest_path,
                         child_env=self._child_environment() if hasattr(self, '_child_environment') else None,
@@ -346,7 +350,7 @@ class EpisodeOptionsUI:
                     )
                 downloader.register_download(
                     final_path,
-                    magnet=item.get('magnet'),
+                    magnet=item_get(item, 'magnet'),
                     file_index=file_index,
                     file_name=file_name or final_path.name,
                     stream_url=direct_url,
@@ -385,7 +389,7 @@ class EpisodeOptionsUI:
     # Episode options modal entry point
     def open_episode_options(
         self: AnimeAppProtocol,
-        item: dict[str, Any],
+        item: BatchItem | Mapping[str, Any],
         *,
         use_current_anime: bool = True,
         file_index: int | None = None,

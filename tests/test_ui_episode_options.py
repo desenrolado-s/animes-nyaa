@@ -44,7 +44,7 @@ def _collect_widgets_by_id(root) -> dict:
 
 class EpisodeOptionsUITests(BaseUITestCase):
     def test_concurrent_download_local_reuse_and_episode_options_multisubs(self):
-        from anime.services.sources import downloader
+        from anime.services.sources import BatchFile, BatchItem, downloader
         from anime.services.subtitles import media_probe
         from anime.ui import results_ui
         from anime.ui.i18n import tr
@@ -99,8 +99,8 @@ class EpisodeOptionsUITests(BaseUITestCase):
             try:
                 url = 'https://archive.org/download/monster-ptbr/ep11.mkv'
                 local_http_url = f'http://127.0.0.1:{port}/ep11.mkv'
-                files = [{'name': 'Monster - Chapter 11.mkv', 'size': '10 KB', 'index': 0, 'url': local_http_url}]
-                batch = {'title': 'Monster Archive', 'magnet': 'https://archive.org/details/monster-ptbr', 'source_type': 'archive'}
+                files = [BatchFile(name='Monster - Chapter 11.mkv', size='10 KB', index=0, url=local_http_url)]
+                batch = BatchItem(title='Monster Archive', magnet='https://archive.org/details/monster-ptbr', source_type='archive')
                 self.app.finish_batch_episodes(files, None, batch)
 
                 # Simulate an independent active download to verify concurrency isolation
@@ -231,7 +231,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
                 custom_srt.write_text('1\n00:00:05,000 --> 00:00:08,000\nCustom OP\n', encoding='utf-8')
                 downloader.register_custom_subtitle(
                     custom_srt,
-                    magnet=batch['magnet'],
+                    magnet=batch.magnet,
                     file_index=0,
                     file_name='Monster - Chapter 11.mkv',
                     stream_url=local_http_url,
@@ -246,7 +246,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
                     self.app.play_item(
                         {
                             'title': 'Monster - Chapter 11.mkv',
-                            'magnet': batch['magnet'],
+                            'magnet': batch.magnet,
                             'stream_url': local_http_url,
                         },
                         file_index=0,
@@ -271,7 +271,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
                     self.assertIn('--secondary-sid=2', dual_cmd)
                     self.assertIn('--secondary-sub-pos=100', dual_cmd)
                 downloader.remove_custom_subtitle(
-                    magnet=batch['magnet'], file_index=0, file_name='Monster - Chapter 11.mkv',
+                    magnet=batch.magnet, file_index=0, file_name='Monster - Chapter 11.mkv',
                     stream_url=local_http_url, delete_file=True,
                 )
                 self.assertEqual(
@@ -282,7 +282,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
                 self.assertEqual(url.startswith('https://'), True)
                 self.app.cancel_active_download('other-dl')
                 downloader.remove_download_record(
-                    magnet=batch['magnet'], file_index=0, file_name='Monster - Chapter 11.mkv',
+                    magnet=batch.magnet, file_index=0, file_name='Monster - Chapter 11.mkv',
                     stream_url=local_http_url, delete_file=True,
                 )
             finally:

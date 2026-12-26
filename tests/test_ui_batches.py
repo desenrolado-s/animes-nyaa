@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.ui_test_helpers import BaseUITestCase, GLib, Gtk
+from anime.services.sources import BatchFile, BatchItem
 
 
 class BatchViewUITests(BaseUITestCase):
@@ -15,15 +16,15 @@ class BatchViewUITests(BaseUITestCase):
         from anime.services.sources import nyaa
         from anime.ui import results_ui
 
-        fetched = {
-            'title': 'Monster S01 MULTi 480p NF WEB-DL AAC2.0 x264-Tsundere-Raws',
-            'magnet': 'magnet:?xt=urn:btih:b61e54a5fd9e162df5826045d5018317ed11bf30',
-            'size': '19.2 GiB',
-            'seeders': '29',
-            'leechers': '0',
-            'downloads': '667',
-            'date': '2026-06-28 04:53 UTC',
-        }
+        fetched = BatchItem(
+            title='Monster S01 MULTi 480p NF WEB-DL AAC2.0 x264-Tsundere-Raws',
+            magnet='magnet:?xt=urn:btih:b61e54a5fd9e162df5826045d5018317ed11bf30',
+            size='19.2 GiB',
+            seeders='29',
+            leechers='0',
+            downloads='667',
+            date='2026-06-28 04:53 UTC',
+        )
 
         class SyncThread:
             def __init__(self, target=None, args=(), daemon=None):
@@ -35,7 +36,7 @@ class BatchViewUITests(BaseUITestCase):
 
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(Path, 'home', return_value=Path(home)), \
-                patch.object(nyaa, 'fetch_view', return_value=dict(fetched)) as fetch_mock, \
+                patch.object(nyaa, 'fetch_view', return_value=fetched) as fetch_mock, \
                 patch.object(results_ui.threading, 'Thread', SyncThread), \
                 patch.object(GLib, 'idle_add', side_effect=lambda fn, *args: fn(*args)):
             self.app.batch_search_query.set_text('https://nyaa.si/view/2126205#comments')
@@ -46,24 +47,24 @@ class BatchViewUITests(BaseUITestCase):
         fetch_mock.assert_called_once_with('https://nyaa.si/view/2126205')
         self.assertEqual(self.app.batch_search_query.get_text(), 'https://nyaa.si/view/2126205')
         self.assertEqual(len(self.app.batch_results), 1)
-        self.assertTrue(self.app.batch_results[0]['is_batch'])
+        self.assertTrue(self.app.batch_results[0].is_batch)
         row = self.app.batch_list.get_row_at_index(0)
         self.assertIsNotNone(row)
-        self.assertEqual(row.get_title(), fetched['title'])
+        self.assertEqual(row.get_title(), fetched.title)
 
     def test_edited_batch_search_keeps_non_standard_batch_titles(self):
         from anime.services.sources import nyaa
         from anime.ui import results_ui
 
-        search_row = {
-            'title': 'Monster S01 MULTi 480p NF WEB-DL AAC2.0 x264-Tsundere-Raws',
-            'magnet': 'magnet:?xt=urn:btih:b61e54a5fd9e162df5826045d5018317ed11bf30',
-            'size': '19.2 GiB',
-            'seeders': '29',
-            'leechers': '0',
-            'downloads': '667',
-            'date': '2026-06-28 04:53 UTC',
-        }
+        search_row = BatchItem(
+            title='Monster S01 MULTi 480p NF WEB-DL AAC2.0 x264-Tsundere-Raws',
+            magnet='magnet:?xt=urn:btih:b61e54a5fd9e162df5826045d5018317ed11bf30',
+            size='19.2 GiB',
+            seeders='29',
+            leechers='0',
+            downloads='667',
+            date='2026-06-28 04:53 UTC',
+        )
 
         class SyncThread:
             def __init__(self, target=None, args=(), daemon=None):
@@ -75,7 +76,7 @@ class BatchViewUITests(BaseUITestCase):
 
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(Path, 'home', return_value=Path(home)), \
-                patch.object(nyaa, 'search', return_value=[dict(search_row)]) as search_mock, \
+                patch.object(nyaa, 'search', return_value=[search_row]) as search_mock, \
                 patch.object(results_ui.threading, 'Thread', SyncThread), \
                 patch.object(GLib, 'idle_add', side_effect=lambda fn, *args: fn(*args)):
             self.app.batch_search_query.set_text('Monster S01')
@@ -83,7 +84,7 @@ class BatchViewUITests(BaseUITestCase):
 
         search_mock.assert_called_once()
         self.assertEqual(len(self.app.batch_results), 1)
-        self.assertEqual(self.app.batch_results[0]['title'], search_row['title'])
+        self.assertEqual(self.app.batch_results[0].title, search_row.title)
 
     def test_default_batch_queries_include_season_code(self):
         self.app.current_anime = {'id': 19, 'title': {'english': 'Monster'}}
@@ -101,16 +102,16 @@ class BatchViewUITests(BaseUITestCase):
         from anime.services.sources import nyaa
         from anime.ui import results_ui
 
-        fetched = {
-            'title': 'Monster.S01.rerip.480p.NF.WEB-DL.AAC2.0.x264.Dual.Audio.and.Multi.Subs-Emmid',
-            'magnet': 'magnet:?xt=urn:btih:0d97310b5654c77f4fab4487d5a3edc8173f758c',
-            'torrent_url': 'https://nyaa.si/download/1637315.torrent',
-            'size': '11.8 GiB',
-            'seeders': '3',
-            'leechers': '0',
-            'downloads': '1311',
-            'date': '2023-02-13 22:41 UTC',
-        }
+        fetched = BatchItem(
+            title='Monster.S01.rerip.480p.NF.WEB-DL.AAC2.0.x264.Dual.Audio.and.Multi.Subs-Emmid',
+            magnet='magnet:?xt=urn:btih:0d97310b5654c77f4fab4487d5a3edc8173f758c',
+            torrent_url='https://nyaa.si/download/1637315.torrent',
+            size='11.8 GiB',
+            seeders='3',
+            leechers='0',
+            downloads='1311',
+            date='2023-02-13 22:41 UTC',
+        )
 
         class SyncThread:
             def __init__(self, target=None, args=(), daemon=None):
@@ -122,7 +123,7 @@ class BatchViewUITests(BaseUITestCase):
 
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(Path, 'home', return_value=Path(home)), \
-                patch.object(nyaa, 'fetch_view', return_value=dict(fetched)) as fetch_mock, \
+                patch.object(nyaa, 'fetch_view', return_value=fetched) as fetch_mock, \
                 patch.object(results_ui.threading, 'Thread', SyncThread), \
                 patch.object(GLib, 'idle_add', side_effect=lambda fn, *args: fn(*args)):
             self.app.busy = True
@@ -134,7 +135,7 @@ class BatchViewUITests(BaseUITestCase):
 
         fetch_mock.assert_called_once_with('https://nyaa.si/view/1637315')
         self.assertEqual(len(self.app.batch_results), 1)
-        self.assertEqual(self.app.batch_results[0]['title'], fetched['title'])
+        self.assertEqual(self.app.batch_results[0].title, fetched.title)
         self.assertFalse(self.app.busy)
 
     def test_pasting_archive_link_loads_batch_lists_episodes_and_plays_via_mpv(self):
@@ -142,29 +143,29 @@ class BatchViewUITests(BaseUITestCase):
         from anime.storage import history
         from anime.ui import results_ui
 
-        fetched = {
-            'title': 'Monster - Legendado (portugues) PT-BR',
-            'magnet': 'https://archive.org/download/monster-ptbr',
-            'source_type': 'archive',
-            'size': '579 MB',
-            'seeders': '—',
-            'leechers': '—',
-            'downloads': '—',
-            'date': '',
-            'file_count': 1,
-            'archive_files': [{
-                'index': 0,
-                'name': 'TIPE MKV/Monster - Chapter 11 - Kinderheim 511.mkv',
-                'size': '579 MB',
-                'url': 'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2011%20-%20Kinderheim%20511.mkv',
-            }],
-        }
+        fetched = BatchItem(
+            title='Monster - Legendado (portugues) PT-BR',
+            magnet='https://archive.org/download/monster-ptbr',
+            source_type='archive',
+            size='579 MB',
+            seeders='—',
+            leechers='—',
+            downloads='—',
+            date='',
+            file_count=1,
+            archive_files=(BatchFile(
+                index=0,
+                name='TIPE MKV/Monster - Chapter 11 - Kinderheim 511.mkv',
+                size='579 MB',
+                url='https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2011%20-%20Kinderheim%20511.mkv',
+            ),),
+        )
 
         proc = type('Proc', (), {'pid': 12345, 'stdout': None, 'returncode': 0, 'poll': lambda self: 0, 'wait': lambda self: 0})()
 
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(Path, 'home', return_value=Path(home)), \
-                patch.object(archive, 'fetch_item', return_value=dict(fetched)) as fetch_mock, \
+                patch.object(archive, 'fetch_item', return_value=fetched) as fetch_mock, \
                 patch.object(results_ui.shutil, 'which', side_effect=lambda name: '/usr/bin/mpv' if name == 'mpv' else None), \
                 patch.object(results_ui.subprocess, 'Popen', return_value=proc) as popen_mock:
             self.app.batch_search_query.set_text('https://archive.org/download/monster-ptbr')
@@ -189,21 +190,21 @@ class BatchViewUITests(BaseUITestCase):
             self.assertIn('--quiet', cmd)
             self.assertIn('--msg-level=all=error', cmd)
             self.assertTrue(any(arg.startswith('--input-ipc-server=') for arg in cmd))
-            self.assertEqual(cmd[-1], fetched['archive_files'][0]['url'])
+            self.assertEqual(cmd[-1], fetched.archive_files[0].url)
             saved_history = history.load()
-            self.assertEqual(saved_history[0]['stream_url'], fetched['archive_files'][0]['url'])
+            self.assertEqual(saved_history[0]['stream_url'], fetched.archive_files[0].url)
             self.assertEqual(saved_history[0]['episode_number'], 11)
 
     def test_finish_batch_episodes_sorts_by_parsed_episode_number(self):
         files = [
-            {'name': '[Judas] Horimiya - S01E13.mkv', 'size': '350 MB', 'index': 0},
-            {'name': '[Judas] Horimiya - S01E02.mkv', 'size': '258 MB', 'index': 1},
-            {'name': '[Judas] Horimiya - NCOP.mkv', 'size': '40 MB', 'index': 2},
-            {'name': '[Judas] Horimiya - S01E01.mkv', 'size': '270 MB', 'index': 3},
+            BatchFile(name='[Judas] Horimiya - S01E13.mkv', size='350 MB', index=0),
+            BatchFile(name='[Judas] Horimiya - S01E02.mkv', size='258 MB', index=1),
+            BatchFile(name='[Judas] Horimiya - NCOP.mkv', size='40 MB', index=2),
+            BatchFile(name='[Judas] Horimiya - S01E01.mkv', size='270 MB', index=3),
         ]
-        self.app.finish_batch_episodes(files, None, {'title': 'Horimiya Batch'})
+        self.app.finish_batch_episodes(files, None, BatchItem(title='Horimiya Batch', magnet='magnet:?xt=urn:btih:hori'))
         self.assertEqual(
-            [(num, file['index']) for num, _name, file in self.app.batch_episode_files],
+            [(num, file.index) for num, _name, file in self.app.batch_episode_files],
             [(1, 3), (2, 1), (13, 0), (3, 2)],
         )
         self.assertEqual(
@@ -216,14 +217,14 @@ class BatchViewUITests(BaseUITestCase):
         from anime.ui import results_ui
 
         files = [
-            {'name': '[Trix] Shingeki no Kyojin - AV1/Season 1/[Trix] Shingeki no Kyojin S01E02 (02).mkv', 'size': '331 MB', 'index': 0},
-            {'name': '[Trix] Shingeki no Kyojin - AV1/Season 4/[Trix] Shingeki no Kyojin S04E01 (60).mkv', 'size': '253 MB', 'index': 1},
-            {'name': '[Trix] Shingeki no Kyojin - AV1/Season 2/[Trix] Shingeki no Kyojin S02E01 (26).mkv', 'size': '418 MB', 'index': 2},
-            {'name': '[Trix] Shingeki no Kyojin - AV1/OVAs/[Trix] Shingeki no Kyojin OVA 01.mkv', 'size': '150 MB', 'index': 3},
-            {'name': '[Trix] Shingeki no Kyojin - AV1/Season 1/[Trix] Shingeki no Kyojin S01E01 (01).mkv', 'size': '339 MB', 'index': 4},
-            {'name': '[Trix] Shingeki no Kyojin - AV1/Season 3/[Trix] Shingeki no Kyojin S03E01 (38).mkv', 'size': '212 MB', 'index': 5},
+            BatchFile(name='[Trix] Shingeki no Kyojin - AV1/Season 1/[Trix] Shingeki no Kyojin S01E02 (02).mkv', size='331 MB', index=0),
+            BatchFile(name='[Trix] Shingeki no Kyojin - AV1/Season 4/[Trix] Shingeki no Kyojin S04E01 (60).mkv', size='253 MB', index=1),
+            BatchFile(name='[Trix] Shingeki no Kyojin - AV1/Season 2/[Trix] Shingeki no Kyojin S02E01 (26).mkv', size='418 MB', index=2),
+            BatchFile(name='[Trix] Shingeki no Kyojin - AV1/OVAs/[Trix] Shingeki no Kyojin OVA 01.mkv', size='150 MB', index=3),
+            BatchFile(name='[Trix] Shingeki no Kyojin - AV1/Season 1/[Trix] Shingeki no Kyojin S01E01 (01).mkv', size='339 MB', index=4),
+            BatchFile(name='[Trix] Shingeki no Kyojin - AV1/Season 3/[Trix] Shingeki no Kyojin S03E01 (38).mkv', size='212 MB', index=5),
         ]
-        batch_item = {'title': '[Trix] Shingeki no Kyojin (Complete Series + OVAs)', 'magnet': 'magnet:?xt=urn:btih:aot'}
+        batch_item = BatchItem(title='[Trix] Shingeki no Kyojin (Complete Series + OVAs)', magnet='magnet:?xt=urn:btih:aot')
         proc = type('Proc', (), {'pid': 12345, 'stdout': None, 'returncode': 0, 'wait': lambda self: 0})()
 
         with tempfile.TemporaryDirectory() as home, \
@@ -243,7 +244,7 @@ class BatchViewUITests(BaseUITestCase):
             self.app.finish_batch_episodes(files, None, batch_item)
 
             self.assertEqual(
-                [file['index'] for _num, _name, file in self.app.batch_episode_files],
+                [file.index for _num, _name, file in self.app.batch_episode_files],
                 [4, 0, 2, 5, 1, 3],
             )
             self.assertTrue(self.app.batch_has_multiple_seasons)
@@ -296,10 +297,10 @@ class BatchViewUITests(BaseUITestCase):
         self.assertTrue(any(q.endswith(' S01E01') for q in ep_queries[0]))
 
         one_piece_files = [
-            {'name': '[Anime Time] One Piece (0001-1071)/Season 01/[Anime Time] One Piece - 0001.mkv', 'size': '200 MB', 'index': 0},
-            {'name': '[Anime Time] One Piece (0001-1071)/Season 02/[Anime Time] One Piece - 0063.mkv', 'size': '210 MB', 'index': 1},
+            BatchFile(name='[Anime Time] One Piece (0001-1071)/Season 01/[Anime Time] One Piece - 0001.mkv', size='200 MB', index=0),
+            BatchFile(name='[Anime Time] One Piece (0001-1071)/Season 02/[Anime Time] One Piece - 0063.mkv', size='210 MB', index=1),
         ]
-        batch_item = {'title': 'One Piece Batch', 'magnet': 'magnet:?xt=urn:btih:op'}
+        batch_item = BatchItem(title='One Piece Batch', magnet='magnet:?xt=urn:btih:op')
         proc = type('Proc', (), {'pid': 12345, 'stdout': None, 'returncode': 0, 'wait': lambda self: 0})()
 
         with tempfile.TemporaryDirectory() as home, \
@@ -320,8 +321,8 @@ class BatchViewUITests(BaseUITestCase):
             # Multi-arc batch without Sxx tags scopes progress by matching arc folder
             mal_queue_mock.reset_mock()
             demon_slayer_files = [
-                {'name': 'Kimetsu no Yaiba/Kimetsu no Yaiba Yuukaku-hen/[DB]Kimetsu_-_01_(x265).mkv', 'size': '300 MB', 'index': 0},
-                {'name': 'Kimetsu no Yaiba/Kimetsu no Yaiba Hashira Geiko-hen/[DB]Kimetsu_-_01_(x265).mkv', 'size': '300 MB', 'index': 1},
+                BatchFile(name='Kimetsu no Yaiba/Kimetsu no Yaiba Yuukaku-hen/[DB]Kimetsu_-_01_(x265).mkv', size='300 MB', index=0),
+                BatchFile(name='Kimetsu no Yaiba/Kimetsu no Yaiba Hashira Geiko-hen/[DB]Kimetsu_-_01_(x265).mkv', size='300 MB', index=1),
             ]
             self.app.current_anime = {
                 'id': 166240,
@@ -366,10 +367,10 @@ class BatchViewUITests(BaseUITestCase):
             self.assertTrue(ep1_nb.get_visible())
 
             files = [
-                {'name': 'Frieren/Season 1/Frieren S01E01.mkv', 'size': '500 MB', 'index': 0},
-                {'name': 'Frieren/Season 2/Frieren S02E01.mkv', 'size': '500 MB', 'index': 1},
+                BatchFile(name='Frieren/Season 1/Frieren S01E01.mkv', size='500 MB', index=0),
+                BatchFile(name='Frieren/Season 2/Frieren S02E01.mkv', size='500 MB', index=1),
             ]
-            self.app.finish_batch_episodes(files, None, {'title': 'Frieren Complete'})
+            self.app.finish_batch_episodes(files, None, BatchItem(title='Frieren Complete', magnet='magnet:?xt=urn:btih:frieren'))
             batch_s1_row = self.app.batch_episode_rows[0][2]
             batch_s2_row = self.app.batch_episode_rows[1][2]
             batch_s1_frame, batch_s1_pic, batch_s1_nb, batch_s1_cwb, batch_s1_bar, batch_s1_swb = (
@@ -418,9 +419,9 @@ class BatchViewUITests(BaseUITestCase):
 
     def test_batch_rows_show_nf_and_cr_source_badges(self):
         self.app.batch_results = [
-            {'title': '[ToonsHub] Fool Night S01 1080p NF WEB-DL [BATCH]', 'magnet': 'magnet:?xt=urn:btih:nf', 'size': '5 GB'},
-            {'title': '[SubsPlease] Frieren 01-28 (1080p CR WEB-DL) [Batch]', 'magnet': 'magnet:?xt=urn:btih:cr', 'size': '10 GB'},
-            {'title': '[Judas] Frieren S01 (BD 1080p) [Batch]', 'magnet': 'magnet:?xt=urn:btih:bd', 'size': '8 GB'},
+            BatchItem(title='[ToonsHub] Fool Night S01 1080p NF WEB-DL [BATCH]', magnet='magnet:?xt=urn:btih:nf', size='5 GB'),
+            BatchItem(title='[SubsPlease] Frieren 01-28 (1080p CR WEB-DL) [Batch]', magnet='magnet:?xt=urn:btih:cr', size='10 GB'),
+            BatchItem(title='[Judas] Frieren S01 (BD 1080p) [Batch]', magnet='magnet:?xt=urn:btih:bd', size='8 GB'),
         ]
         self.app.render_batch_rows()
 
@@ -464,11 +465,11 @@ class BatchViewUITests(BaseUITestCase):
             self.assertEqual(self.app.batch_empty_status.get_title(), tr('Nenhum batch salvo ainda'))
 
         # 2. Loading uncached Internet Archive batch enters loading view with progress & allows cancel.
-        ia_batch = {
-            'title': 'Monster Archive Batch',
-            'magnet': 'https://archive.org/download/monster-ptbr',
-            'source_type': 'archive',
-        }
+        ia_batch = BatchItem(
+            title='Monster Archive Batch',
+            magnet='https://archive.org/download/monster-ptbr',
+            source_type='archive',
+        )
         started_worker = threading.Event()
         release_worker = threading.Event()
 
@@ -477,10 +478,13 @@ class BatchViewUITests(BaseUITestCase):
                 on_status('Lendo lista de arquivos do Internet Archive…')
             started_worker.set()
             release_worker.wait(timeout=2)
-            return {
-                'archive_files': [{'index': 0, 'name': 'Ep 01.mkv', 'size': '200 MB', 'url': 'https://archive.org/download/x/01.mkv'}],
-                'file_count': 1,
-            }
+            return BatchItem(
+                title='Monster Archive Batch',
+                magnet='https://archive.org/download/monster-ptbr',
+                source_type='archive',
+                file_count=1,
+                archive_files=(BatchFile(index=0, name='Ep 01.mkv', size='200 MB', url='https://archive.org/download/x/01.mkv'),),
+            )
 
         with patch.object(archive, 'fetch_item', side_effect=slow_ia_fetch):
             self.app.load_batch_episodes(ia_batch)
@@ -502,11 +506,11 @@ class BatchViewUITests(BaseUITestCase):
             self.assertFalse(self.app._batch_spinner_active)
 
         # 3. Nyaa batch loading error switches loading card to error state with retry, then succeeds.
-        nyaa_batch = {
-            'title': '[SubsPlease] Show Batch',
-            'magnet': 'magnet:?xt=urn:btih:abc',
-            'torrent_url': 'https://nyaa.si/download/123.torrent',
-        }
+        nyaa_batch = BatchItem(
+            title='[SubsPlease] Show Batch',
+            magnet='magnet:?xt=urn:btih:abc',
+            torrent_url='https://nyaa.si/download/123.torrent',
+        )
         with patch.object(torrent, 'list_video_files', side_effect=RuntimeError('Timeout de teste')):
             self.app.load_batch_episodes(nyaa_batch)
             deadline = time.monotonic() + 2
@@ -521,7 +525,7 @@ class BatchViewUITests(BaseUITestCase):
         with patch.object(
             torrent,
             'list_video_files',
-            return_value=[{'index': 0, 'name': 'Show - 01.mkv', 'size': '300 MB'}],
+            return_value=[BatchFile(index=0, name='Show - 01.mkv', size='300 MB')],
         ):
             self.app.retry_batch_episode_load()
             deadline = time.monotonic() + 2

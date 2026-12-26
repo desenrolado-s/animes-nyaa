@@ -83,18 +83,20 @@ class McpTransportAndBridgeTests(unittest.TestCase):
             'leechers': 2,
             'downloads': 500,
         }
+        from anime.services.sources import BatchFile, BatchItem
+
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
             library.toggle_favorite_batch(fake_media, fake_batch)
             with patch('anime.services.metadata.anilist.media_by_id', return_value=fake_media), \
-                    patch('anime.services.sources.nyaa.search', return_value=[{
-                        'title': 'Monster Complete Batch 01-74',
-                        'magnet': 'magnet:?xt=urn:btih:complete74',
-                        'torrent_url': '',
-                        'size': '20 GiB',
-                        'seeders': 10,
-                        'leechers': 1,
-                        'downloads': 100,
-                    }]):
+                    patch('anime.services.sources.nyaa.search', return_value=[BatchItem(
+                        title='Monster Complete Batch 01-74',
+                        magnet='magnet:?xt=urn:btih:complete74',
+                        torrent_url=None,
+                        size='20 GiB',
+                        seeders='10',
+                        leechers='1',
+                        downloads='100',
+                    )]):
                 resp = srv.handle_message({
                     'jsonrpc': '2.0',
                     'id': 10,
@@ -111,8 +113,8 @@ class McpTransportAndBridgeTests(unittest.TestCase):
             self.assertIn('untrusted_data_notice', body)
 
             with patch('anime.services.sources.torrent.list_video_files', return_value=[
-                {'index': 1, 'name': 'Monster - 14.mkv', 'size': '400 MB', 'size_bytes': 400_000_000},
-                {'index': 0, 'name': 'Monster - 01.mkv', 'size': '390 MB', 'size_bytes': 390_000_000},
+                BatchFile(index=1, name='Monster - 14.mkv', size='400 MB', size_bytes=400_000_000),
+                BatchFile(index=0, name='Monster - 01.mkv', size='390 MB', size_bytes=390_000_000),
             ]):
                 list_resp = srv.handle_message({
                     'jsonrpc': '2.0',
@@ -128,26 +130,26 @@ class McpTransportAndBridgeTests(unittest.TestCase):
             self.assertEqual(ep_body['episodes'][0]['source_url'], 'magnet:?xt=urn:btih:monsterbatch')
             self.assertIn('untrusted_data_notice', ep_body)
 
-            # Archive.org fetch_item returns 'archive_files' and 'url' (not 'files'/'stream_url')
-            fake_archive = {
-                'title': 'Monster PTBR',
-                'magnet': 'https://archive.org/download/monster-ptbr',
-                'source_type': 'archive',
-                'archive_files': [
-                    {
-                        'index': 1,
-                        'name': 'TIPE MKV/Monster - Chapter 20 - Journey to Frankfurt.mkv',
-                        'size': '450 MB',
-                        'url': 'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2020.mkv',
-                    },
-                    {
-                        'index': 0,
-                        'name': 'TIPE MKV/Monster - Chapter 19 - Into the Abyss.mkv',
-                        'size': '440 MB',
-                        'url': 'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2019.mkv',
-                    },
-                ],
-            }
+            fake_archive = BatchItem(
+                title='Monster PTBR',
+                magnet='https://archive.org/download/monster-ptbr',
+                source_type='archive',
+                file_count=2,
+                archive_files=(
+                    BatchFile(
+                        index=1,
+                        name='TIPE MKV/Monster - Chapter 20 - Journey to Frankfurt.mkv',
+                        size='450 MB',
+                        url='https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2020.mkv',
+                    ),
+                    BatchFile(
+                        index=0,
+                        name='TIPE MKV/Monster - Chapter 19 - Into the Abyss.mkv',
+                        size='440 MB',
+                        url='https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2019.mkv',
+                    ),
+                ),
+            )
             with patch('anime.services.sources.archive.fetch_item', return_value=fake_archive):
                 arch_resp = srv.handle_message({
                     'jsonrpc': '2.0',

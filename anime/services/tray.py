@@ -418,12 +418,13 @@ class SystemTray:
         if self._name_owner_id:
             Gio.bus_unown_name(self._name_owner_id)
             self._name_owner_id = 0
-        if self._bus is not None:
+        bus = self._bus
+        if bus is not None:
             if self._sni_reg_id:
-                self._bus.unregister_object(self._sni_reg_id)
+                bus.unregister_object(self._sni_reg_id)
                 self._sni_reg_id = 0
             if self._menu_reg_id:
-                self._bus.unregister_object(self._menu_reg_id)
+                bus.unregister_object(self._menu_reg_id)
                 self._menu_reg_id = 0
         self._bus = None
         self._watcher_present = False
@@ -436,10 +437,11 @@ class SystemTray:
             return
         self._window_visible = new_state
         self._revision += 1
-        if self._bus is None:
+        bus = self._bus
+        if bus is None:
             return
         try:
-            self._bus.emit_signal(
+            bus.emit_signal(
                 None,
                 DBUSMENU_OBJECT_PATH,
                 DBUSMENU_INTERFACE,
@@ -447,7 +449,7 @@ class SystemTray:
                 GLib.Variant('(ui)', (self._revision, 0)),
             )
             props = self._menu_item_props(MENU_ITEM_TOGGLE)
-            self._bus.emit_signal(
+            bus.emit_signal(
                 None,
                 DBUSMENU_OBJECT_PATH,
                 DBUSMENU_INTERFACE,
@@ -466,10 +468,11 @@ class SystemTray:
         self._registered = False
 
     def _register_with_watcher(self) -> None:
-        if self._bus is None:
+        bus = self._bus
+        if bus is None:
             return
         try:
-            self._bus.call_sync(
+            bus.call_sync(
                 SNI_WATCHER_NAME,
                 SNI_WATCHER_PATH,
                 SNI_WATCHER_INTERFACE,

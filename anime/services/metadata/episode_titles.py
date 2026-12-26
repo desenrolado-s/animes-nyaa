@@ -5,6 +5,7 @@ import re
 import threading
 import time
 from pathlib import Path
+from typing import Any
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -41,9 +42,12 @@ def _read_cache(path):
 def _read_metadata_cache(path):
     try:
         value = json.loads(path.read_text(encoding='utf-8'))
-        titles = value.get('titles') if isinstance(value.get('titles'), dict) else {}
-        covers = value.get('covers') if isinstance(value.get('covers'), dict) else {}
-        dates = value.get('dates') if isinstance(value.get('dates'), dict) else {}
+        raw_titles = value.get('titles')
+        titles: dict[str, Any] = raw_titles if isinstance(raw_titles, dict) else {}
+        raw_covers = value.get('covers')
+        covers: dict[str, Any] = raw_covers if isinstance(raw_covers, dict) else {}
+        raw_dates = value.get('dates')
+        dates: dict[str, Any] = raw_dates if isinstance(raw_dates, dict) else {}
         return value, titles, covers, dates
     except (OSError, ValueError, AttributeError):
         pass

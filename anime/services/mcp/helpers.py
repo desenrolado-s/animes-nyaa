@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 import socket
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -10,12 +11,14 @@ from urllib.parse import urlparse
 from ...storage import library, settings
 from ..metadata import anilist
 from ..sources import archive, downloader, torrent
+from ..sources.models import BatchItem
 
 _BTIH_RE = re.compile(r'xt=urn:btih:([A-Za-z0-9]{32,40})', re.IGNORECASE)
 
 
 def _summarize_anime(media: dict[str, Any], *, include_titles: bool = True) -> dict[str, Any]:
-    titles = media.get('title') if isinstance(media.get('title'), dict) else {}
+    raw_titles = media.get('title')
+    titles: dict[str, Any] = raw_titles if isinstance(raw_titles, dict) else {}
     ep_titles, _covers = anilist.streaming_episodes_metadata(media)
     summary: dict[str, Any] = {
         'id': media.get('id'),
@@ -103,8 +106,12 @@ def _infer_source_type(raw_magnet: Any, *, stream_url: Any = None, explicit: Any
     return 'torrent' if mag else 'unknown'
 
 
-def _with_source_fields(entry: dict[str, Any], *, explicit_source_type: Any = None) -> dict[str, Any]:
-    out = dict(entry)
+def _with_source_fields(
+    entry: BatchItem | Mapping[str, Any],
+    *,
+    explicit_source_type: Any = None,
+) -> dict[str, Any]:
+    out = entry.to_dict() if isinstance(entry, BatchItem) else dict(entry)
     s_type = _infer_source_type(
         out.get('magnet'),
         stream_url=out.get('stream_url'),

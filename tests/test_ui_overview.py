@@ -23,14 +23,15 @@ class OverviewAndCatalogLayoutTests(BaseUITestCase):
         self.assertIsNotNone(self.app.anime_paned.get_start_child())
 
     def test_episode_context_menu_updates_both_lists_with_filter(self):
+        from anime.services.sources import BatchFile, BatchItem
         from anime.storage import watch_progress
         from anime.ui.i18n import tr
 
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
             self.app.populate_episodes(12)
-            files = [{'name': f'Show - {n:02}.mkv', 'size': '1 GB', 'index': n}
+            files = [BatchFile(name=f'Show - {n:02}.mkv', size='1 GB', index=n)
                      for n in range(1, 5)]
-            self.app.finish_batch_episodes(files, None, {'title': 'Batch'})
+            self.app.finish_batch_episodes(files, None, BatchItem(title='Batch', magnet='magnet:?xt=urn:btih:ctx'))
             self.app.episode_search.set_text('04')
             self.app.filter_episodes()
             row = self.app.episode_rows[0][1]
@@ -101,21 +102,27 @@ class OverviewAndCatalogLayoutTests(BaseUITestCase):
         self.assertEqual(self.app.batch_view.get_visible_child_name(), 'catalog')
 
     def test_finish_releases_handles_none_active_episode(self):
+        from anime.services.sources import BatchItem
+
         self.app.active_episode = None
-        releases = [{'title': 'Release 1', 'size': '1 GB', 'seeders': '10', 'leechers': '2', 'downloads': '5', 'magnet': 'magnet:?'}]
+        releases = [BatchItem(title='Release 1', size='1 GB', seeders='10', leechers='2', downloads='5', magnet='magnet:?')]
         self.app.finish_releases(releases, None)
         self.assertEqual(len(self.app.results), 1)
 
     def test_finish_releases_handles_valid_active_episode(self):
+        from anime.services.sources import BatchItem
+
         self.app.active_episode = 1
-        releases = [{'title': 'Release 1', 'size': '1 GB', 'seeders': '10', 'leechers': '2', 'downloads': '5', 'magnet': 'magnet:?'}]
+        releases = [BatchItem(title='Release 1', size='1 GB', seeders='10', leechers='2', downloads='5', magnet='magnet:?')]
         self.app.finish_releases(releases, None)
         self.assertEqual(len(self.app.results), 1)
 
     def test_finish_releases_handles_special_markup_characters(self):
+        from anime.services.sources import BatchItem
+
         self.app.active_episode = 1
         special_title = '1[喵萌奶茶屋&VCB-Studio] 夏日重现 / Summer Time Rendering <1080p>'
-        releases = [{'title': special_title, 'size': '1.3 GiB & fast', 'seeders': '10', 'leechers': '2', 'downloads': '5', 'magnet': 'magnet:?'}]
+        releases = [BatchItem(title=special_title, size='1.3 GiB & fast', seeders='10', leechers='2', downloads='5', magnet='magnet:?')]
         self.app.finish_releases(releases, None)
         self.assertEqual(len(self.app.results), 1)
         row = self.app.release_list.get_row_at_index(0)

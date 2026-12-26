@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from gi.repository import Adw, Gtk
 
     from ..services.mal import mal_callback
+    from ..services.sources.models import BatchFile, BatchItem
 
 
 class AnimeAppProtocol(Protocol):
@@ -19,7 +20,7 @@ class AnimeAppProtocol(Protocol):
     # Core application state (AnimeApp.__init__ / do_activate)
     smoke: bool
     smoke_error: str | None
-    results: list[dict[str, Any]]
+    results: list[BatchItem]
     current_anime: dict[str, Any] | None
     busy: bool
     catalog_query: str
@@ -155,17 +156,17 @@ class AnimeAppProtocol(Protocol):
     _batch_link_source: int
     _last_auto_batch_url: str
     batch_search_performed: bool
-    batch_episode_files: list[tuple[int, str, dict[str, Any]]]
+    batch_episode_files: list[tuple[int, str, BatchFile]]
     batch_episode_meta: dict[int, Any]
     batch_episode_arcs: dict[int, str]
     batch_has_multiple_seasons: bool
     batch_target_season: int | None
     batch_has_multiple_arcs: bool
     batch_target_arc: str | None
-    batch_filtered_files: list[tuple[int, str, dict[str, Any]]]
+    batch_filtered_files: list[tuple[int, str, BatchFile]]
     batch_episode_filter_query: str
     batch_files_rendered: int
-    batch_episode_rows: list[tuple[int, str, Adw.ActionRow, dict[str, Any]]]
+    batch_episode_rows: list[tuple[int, str, Adw.ActionRow, BatchFile]]
 
     # ResultsUI widgets and state
     results_heading: Gtk.Label
@@ -181,15 +182,15 @@ class AnimeAppProtocol(Protocol):
     release_search_request: int
     active_search_query: str
     active_episode: int | None
-    batch_results: list[dict[str, Any]]
+    batch_results: list[BatchItem]
     batch_rows_rendered: int
-    selected_batch: dict[str, Any] | None
+    selected_batch: BatchItem | None
     batch_load_request: int
     batch_watched_badges: dict[int, list[Gtk.Image]]
     batch_episode_cover_widgets: dict[int, tuple[Any, ...]]
     batch_episode_resume_bars: dict[int, Any]
     batch_download_buttons: dict[int, Gtk.Button]
-    release_download_buttons: list[tuple[dict[str, Any], Gtk.Button]]
+    release_download_buttons: list[tuple[BatchItem | dict[str, Any], Gtk.Button]]
     active_downloads: dict[str, dict[str, Any]]
     download_revealer: Gtk.Revealer
     download_title_label: Gtk.Label
