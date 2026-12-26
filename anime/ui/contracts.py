@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, Callable, Iterable, Protocol, Sequence
 if TYPE_CHECKING:
     from gi.repository import Adw, Gtk
 
-    from ..services import mal_callback
+    from ..services.mal import mal_callback
 
 
 class AnimeAppProtocol(Protocol):

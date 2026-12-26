@@ -8,7 +8,7 @@ import threading
 from typing import Any, IO
 import uuid
 
-from .mcp_core import AnimeMcpServer, MCP_PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION
+from ..mcp_core import AnimeMcpServer, MCP_PROTOCOL_VERSION, SERVER_NAME, SERVER_VERSION
 
 
 def serve_stdio(

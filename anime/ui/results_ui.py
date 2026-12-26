@@ -17,7 +17,12 @@ from typing import TYPE_CHECKING, Any
 
 from gi.repository import GLib
 
-from ..services import anilist, archive, downloader, lastfm, mal_sync, media_probe, mpv_ipc, nyaa, torrent
+from ..services import lastfm
+from ..services.mal import mal_sync
+from ..services.metadata import anilist
+from ..services.playback import mpv_ipc
+from ..services.sources import archive, downloader, nyaa, torrent
+from ..services.subtitles import media_probe
 from ..storage import history, lastfm_progress, library, settings, watch_progress
 from .common import CATEGORY_CODES
 from .i18n import tr
@@ -64,6 +69,7 @@ class ResultsUI:
         batch_download_buttons: dict[int, Gtk.Button]
         release_download_buttons: list[tuple[dict[str, Any], Gtk.Button]]
 
+    # Results page & batch search loading
     def build_results_page(self: AnimeAppProtocol):
         builder = load_ui('results_page')
         bind_widgets(
@@ -229,6 +235,7 @@ class ResultsUI:
         return CATEGORY_CODES[0]
 
     def search_releases(self: AnimeAppProtocol, query, mode='episode', episode=None, edited=False):
+        # Incrementing request_id invalidates any older in-flight Nyaa/Archive worker results.
         self.release_search_request = getattr(self, 'release_search_request', 0) + 1
         request_id = self.release_search_request
         self.busy = True
@@ -790,6 +797,7 @@ class ResultsUI:
         self.batch_episode_count.set_text(tr(f'{len(self.batch_filtered_files)} episódios'))
         self.load_more_batch_episodes()
 
+    # Batch files, multi-season/arc disambiguation & rows
     @staticmethod
     def _batch_arc_folder(filename: str) -> str:
         parts = [part for part in filename.replace('\\', '/').split('/') if part]
@@ -867,6 +875,7 @@ class ResultsUI:
         return torrent.parse_episode_info(file['name'])
 
     def _batch_file_tracks_progress(self: AnimeAppProtocol, file: dict[str, Any]) -> bool:
+        # Only track progress when the file unambiguously matches this season/arc.
         info = self._batch_file_info(file)
         if info.is_extra or info.episode is None:
             return False
@@ -1108,6 +1117,7 @@ class ResultsUI:
             self.refresh_history_page()
         return False
 
+    # Watch progress tracking
     @staticmethod
     def _effective_progress_percent(pos: float, dur: float, pct: float) -> float:
         if pct > 0.0:
@@ -1131,6 +1141,7 @@ class ResultsUI:
         effective_pct = self._effective_progress_percent(pos, dur, pct)
         now = time.monotonic()
 
+        # Require 2s above threshold (or EOF) so brief seeks don't mark watched.
         if (progress_context.get('track_progress')
                 and not progress_state.get('watched_committed')):
             threshold = int(progress_context.get('threshold') or 0)
@@ -1207,6 +1218,7 @@ class ResultsUI:
         if final:
             GLib.idle_add(self._refresh_playback_progress_ui)
 
+    # mpv playback launch & IPC monitor
     def _watch_direct_mpv_ipc(
         self: AnimeAppProtocol,
         ipc_socket_path: str,
@@ -1843,6 +1855,7 @@ class ResultsUI:
             else:
                 if hasattr(self, 'update_playback_status'):
                     GLib.idle_add(self.update_playback_status, tr('Reprodução concluída'), True, session_id)
+        # Clean up IPC socket and temp WebTorrent directory even if mpv exits abnormally.
         finally:
             if ipc_socket_path:
                 try:

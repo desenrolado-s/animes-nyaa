@@ -10,7 +10,8 @@ from urllib.parse import urlparse
 
 from gi.repository import GLib
 
-from ..services import anilist, mal_callback, mal_sync, myanimelist
+from ..services.mal import mal_callback, mal_sync, myanimelist
+from ..services.metadata import anilist
 from ..storage import history, settings
 from .i18n import tr
 from .loader import bind_widgets, load_ui

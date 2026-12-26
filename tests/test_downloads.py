@@ -10,7 +10,9 @@ import time
 import unittest
 from unittest.mock import patch
 
-from anime.services import app_control, downloader, media_probe, torrent
+from anime.services.playback import app_control
+from anime.services.sources import downloader, torrent
+from anime.services.subtitles import media_probe
 from anime.storage import settings
 
 
@@ -162,10 +164,10 @@ class DownloaderAndTorrentBridgeTests(unittest.TestCase):
             with (
                 tempfile.TemporaryDirectory() as home,
                 patch.object(Path, 'home', return_value=Path(home)),
-                patch('anime.services.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
-                patch('anime.services.torrent._streamer_supports_serve', return_value=True),
-                patch('anime.services.torrent._terminate_process', side_effect=lambda p: p.terminate()),
-                patch('anime.services.torrent.subprocess.Popen', side_effect=_fake_popen),
+                patch('anime.services.sources.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
+                patch('anime.services.sources.torrent._streamer_supports_serve', return_value=True),
+                patch('anime.services.sources.torrent._terminate_process', side_effect=lambda p: p.terminate()),
+                patch('anime.services.sources.torrent.subprocess.Popen', side_effect=_fake_popen),
             ):
                 magnet = 'magnet:?xt=urn:btih:bridge123'
                 url1 = torrent.acquire_torrent_stream_url(
@@ -233,9 +235,9 @@ class DownloaderAndTorrentBridgeTests(unittest.TestCase):
 
             with (
                 patch.dict(os.environ, {'WAYLAND_DISPLAY': 'wayland-0'}, clear=False),
-                patch('anime.services.app_control.send_control_command', return_value=None),
-                patch('anime.services.app_control.shutil.which', side_effect=lambda name: '/usr/bin/wl-copy' if name == 'wl-copy' else None),
-                patch('anime.services.app_control.subprocess.Popen', side_effect=_fake_popen),
+                patch('anime.services.playback.app_control.send_control_command', return_value=None),
+                patch('anime.services.playback.app_control.shutil.which', side_effect=lambda name: '/usr/bin/wl-copy' if name == 'wl-copy' else None),
+                patch('anime.services.playback.app_control.subprocess.Popen', side_effect=_fake_popen),
             ):
                 res_wl = app_control.copy_file_to_clipboard(wav)
             self.assertEqual(res_wl['method'], 'wl-copy')

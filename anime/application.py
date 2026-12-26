@@ -5,11 +5,9 @@ from collections.abc import Callable
 import json
 import os
 from pathlib import Path
-import signal
 import subprocess
 import sys
 import threading
-import time
 import webbrowser
 from typing import TYPE_CHECKING, Any
 
@@ -19,7 +17,10 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from .services import anilist, app_control, lastfm, mcp_core, mcp_transport, tray
+from .services import lastfm, mcp_core, tray
+from .services.mcp import transport as mcp_transport
+from .services.metadata import anilist
+from .services.playback import app_control, playback_sessions
 from .storage import settings
 from .ui.catalog_ui import CatalogUI
 from .ui.common import CommonUI
@@ -98,6 +99,7 @@ class AnimeApp(
         current_playback_session_id: int | None
         cancelled_playback_sessions: set[int]
 
+    # Startup, lifecycle & bundled icons
     def __init__(self, smoke=False):
         Adw.Application.__init__(self, application_id='io.github.desenrolado_s.AnimeNyaa')
         self.smoke = smoke
@@ -112,12 +114,16 @@ class AnimeApp(
         self.active_query = ''
         self.playback_session_counter = 0
         self.current_playback_session_id = None
-        self.cancelled_playback_sessions = set()
         self._loading_direct_url = None
         self._active_mpv_ipc_socket = None
         self._active_playback_info = None
-        self._playback_sessions: dict[int, dict[str, Any]] = {}
-        self._playback_sessions_lock = threading.RLock()
+        # Track multiple concurrent mpv players so MCP can inspect/control each session by id.
+        self._session_manager = playback_sessions.PlaybackSessionManager(
+            killpg_fn=lambda pgid, sig: os.killpg(pgid, sig),
+        )
+        self._playback_sessions = self._session_manager.sessions
+        self._playback_sessions_lock = self._session_manager.lock()
+        self.cancelled_playback_sessions = self._session_manager.cancelled
         self._control_socket_server: app_control.ControlSocketServer | None = None
         self._mcp_http_server: mcp_transport.McpHttpServer | None = None
         self._tray: tray.SystemTray | None = None
@@ -244,6 +250,7 @@ class AnimeApp(
 
         self.setup_shortcuts()
         self.window.present()
+        # Smoke mode verifies bundled icons and exits without launching background services.
         if not self.smoke:
             threading.Thread(target=settings.cleanup_temporary_directory, daemon=True).start()
             self._ensure_mcp_bridges()
@@ -260,6 +267,7 @@ class AnimeApp(
         self._stop_mcp_bridges()
         Adw.Application.do_shutdown(self)
 
+    # System tray & window visibility
     def _ensure_tray(self) -> None:
         if self._tray is None:
             self._tray = tray.create_system_tray(
@@ -328,6 +336,7 @@ class AnimeApp(
             return True
         return False
 
+    # MCP bridges & live playback sessions
     def _ensure_mcp_bridges(self) -> None:
         if self._control_socket_server is None:
             try:
@@ -361,13 +370,9 @@ class AnimeApp(
             self._control_socket_server = None
         self._stop_mcp_http_server()
 
-    def _sync_current_playback_aliases_locked(self) -> None:
-        cur_id = getattr(self, 'current_playback_session_id', None)
-        cur = self._playback_sessions.get(cur_id) if cur_id is not None else None
-        if cur is None and self._playback_sessions:
-            cur_id = max(self._playback_sessions)
-            cur = self._playback_sessions[cur_id]
-            self.current_playback_session_id = cur_id
+    def _apply_active_session_aliases(self, cur: dict[str, Any] | None) -> None:
+        # Mirror the active session onto legacy single-player attributes used by older UI paths.
+        self.current_playback_session_id = self._session_manager.current_id
         if cur is not None:
             self.playback_process = cur.get('process')
             self._active_mpv_ipc_socket = cur.get('ipc_socket')
@@ -378,114 +383,34 @@ class AnimeApp(
             self._active_mpv_ipc_socket = None
             self._active_playback_info = None
 
+    def _sync_current_playback_aliases_locked(self) -> None:
+        self._apply_active_session_aliases(self._session_manager.active_record_locked())
+
     def _register_playback_session(self, session_id: int, entry: dict[str, Any]) -> None:
-        with self._playback_sessions_lock:
-            rec = dict(entry)
-            rec['session_id'] = int(session_id)
-            self._playback_sessions[int(session_id)] = rec
-            self.current_playback_session_id = int(session_id)
-            self._sync_current_playback_aliases_locked()
+        cur = self._session_manager.register(session_id, entry)
+        self._apply_active_session_aliases(cur)
 
     def _update_playback_session(self, session_id: int | None, **fields: Any) -> None:
-        if session_id is None:
-            return
-        with self._playback_sessions_lock:
-            rec = self._playback_sessions.get(int(session_id))
-            if rec is None:
-                return
-            for key, val in fields.items():
-                if val is not None:
-                    rec[key] = val
-            if int(session_id) == getattr(self, 'current_playback_session_id', None):
-                self._sync_current_playback_aliases_locked()
+        was_current, cur = self._session_manager.update(session_id, **fields)
+        if was_current:
+            self._apply_active_session_aliases(cur)
 
     def _unregister_playback_session(self, session_id: int | None) -> dict[str, Any] | None:
-        if session_id is None:
-            return None
-        with self._playback_sessions_lock:
-            removed = self._playback_sessions.pop(int(session_id), None)
-            if int(session_id) == getattr(self, 'current_playback_session_id', None):
-                self.current_playback_session_id = max(self._playback_sessions) if self._playback_sessions else None
-            self._sync_current_playback_aliases_locked()
-            return removed
+        removed, cur = self._session_manager.unregister(session_id)
+        self._apply_active_session_aliases(cur)
+        return removed
 
     def _playback_sessions_snapshot(self) -> list[dict[str, Any]]:
-        with self._playback_sessions_lock:
-            return [dict(self._playback_sessions[sid]) for sid in sorted(self._playback_sessions)]
+        return self._session_manager.snapshot_all()
 
     def _get_playback_session_snapshot(self, session_id: Any = None) -> dict[str, Any] | None:
-        with self._playback_sessions_lock:
-            if session_id is not None and str(session_id).lower() != 'all':
-                try:
-                    target_id = int(session_id)
-                except (TypeError, ValueError) as exc:
-                    raise ValueError(f'session_id inválido: {session_id}') from exc
-                rec = self._playback_sessions.get(target_id)
-                return dict(rec) if rec is not None else None
-            cur_id = getattr(self, 'current_playback_session_id', None)
-            if cur_id is not None and cur_id in self._playback_sessions:
-                return dict(self._playback_sessions[cur_id])
-            if self._playback_sessions:
-                return dict(self._playback_sessions[max(self._playback_sessions)])
-            return None
+        return self._session_manager.snapshot_one(session_id)
 
     def _build_player_state(self, sess: dict[str, Any], current_id: int | None) -> dict[str, Any]:
-        sid = int(sess['session_id'])
-        ipc_sock = str(sess.get('ipc_socket') or '').strip() or None
-        proc = sess.get('process')
-        proc_alive = proc is None or proc.poll() is None
-        started_at = float(sess.get('started_at') or time.time())
-        elapsed_seconds = round(max(0.0, time.time() - started_at), 1)
-        phase = str(sess.get('phase') or 'loading')
-        status_text = str(sess.get('status_text') or '')
-
-        live_mpv: dict[str, Any] | None = None
-        ipc_ready = bool(ipc_sock and os.path.exists(ipc_sock))
-        if ipc_sock and (ipc_ready or not proc):
-            try:
-                live_mpv = app_control.query_mpv_status(ipc_sock)
-                ipc_ready = True
-                if phase == 'loading':
-                    phase = 'playing'
-            except Exception:
-                live_mpv = None
-                ipc_ready = False
-
-        base: dict[str, Any] = {
-            'session_id': sid,
-            'is_current': sid == current_id,
-            'pid': sess.get('pid') or (getattr(proc, 'pid', None) if proc is not None else None),
-            'process_alive': proc_alive,
-            'title': sess.get('title'),
-            'episode_number': sess.get('episode_number'),
-            'anime_id': sess.get('anime_id'),
-            'file_name': sess.get('file_name'),
-            'stream_url': sess.get('stream_url'),
-            'proxy_stream_url': sess.get('proxy_stream_url'),
-            'magnet': sess.get('magnet'),
-            'file_index': sess.get('file_index'),
-            'is_local': bool(sess.get('is_local')),
-            'direct_stream': bool(sess.get('direct_stream')),
-            'phase': phase,
-            'status_text': status_text,
-            'elapsed_seconds': elapsed_seconds,
-            'ipc_ready': ipc_ready,
-            'ipc_socket': ipc_sock,
-        }
-        if live_mpv is not None:
-            base.update(live_mpv)
-        else:
-            base['position'] = sess.get('position')
-            base['duration'] = sess.get('duration')
-            base['percent'] = sess.get('percent')
-            if proc_alive and not ipc_ready:
-                base['loading_note'] = (
-                    'mpv ainda está iniciando ou conectando ao stream — '
-                    'torrents e links remotos podem levar de 10s a 60s para abrir o IPC.'
-                )
-        return base
+        return self._session_manager.build_player_state(sess, current_id)
 
     def _run_on_gtk_main(self, fn: Callable[[], dict[str, Any]], *, timeout: float = 15.0) -> dict[str, Any]:
+        # Marshal GTK mutations onto the main thread and block the caller until completion.
         if threading.current_thread() is threading.main_thread():
             return fn()
         box: dict[str, Any] = {}
@@ -551,25 +476,12 @@ class AnimeApp(
         }
 
     def _assemble_live_state(self, ui_snap: dict[str, Any]) -> dict[str, Any]:
-        sessions = self._playback_sessions_snapshot()
-        cur_id = getattr(self, 'current_playback_session_id', None)
-        players = [self._build_player_state(sess, cur_id) for sess in sessions]
-        if not players:
-            legacy_sock = getattr(self, '_active_mpv_ipc_socket', None)
-            legacy_info = getattr(self, '_active_playback_info', None)
-            if legacy_sock or isinstance(legacy_info, dict):
-                pseudo = dict(legacy_info or {})
-                pseudo.setdefault('session_id', cur_id or 1)
-                pseudo.setdefault('ipc_socket', legacy_sock)
-                pseudo.setdefault('process', getattr(self, 'playback_process', None))
-                players.append(self._build_player_state(pseudo, cur_id or 1))
-        current_player = next((p for p in players if p.get('is_current')), players[-1] if players else None)
-        return {
-            **ui_snap,
-            'player_count': len(players),
-            'players': players,
-            'playback': current_player,
-        }
+        return self._session_manager.assemble_live_state(
+            ui_snap,
+            legacy_sock=getattr(self, '_active_mpv_ipc_socket', None),
+            legacy_info=getattr(self, '_active_playback_info', None),
+            legacy_proc=getattr(self, 'playback_process', None),
+        )
 
     def _execute_stop_control(self, ctrl: str, target_sid: Any) -> dict[str, Any]:
         if ctrl == 'stop_all' or str(target_sid or '').lower() == 'all':
@@ -585,70 +497,14 @@ class AnimeApp(
         session_id: Any = None,
         wait_seconds: Any = None,
     ) -> dict[str, Any]:
-        sess = self._get_playback_session_snapshot(session_id)
-        if sess is None:
-            legacy_sock = getattr(self, '_active_mpv_ipc_socket', None)
-            if not legacy_sock:
-                raise RuntimeError('Nenhum reprodutor mpv ativo no momento.')
-            sess = {
-                'session_id': getattr(self, 'current_playback_session_id', 1) or 1,
-                'ipc_socket': legacy_sock,
-                'process': getattr(self, 'playback_process', None),
-                'phase': 'playing',
-                'status_text': '',
-                'started_at': time.time(),
-            }
-        sid = int(sess['session_id'])
-        ipc_sock = str(sess.get('ipc_socket') or '').strip() or None
-        proc = sess.get('process')
-        if not ipc_sock:
-            raise RuntimeError(f'Sessão #{sid} não possui socket IPC configurado.')
-
-        if wait_seconds is None:
-            eff_wait = 2.0 if str(sess.get('phase') or '') == 'loading' else 0.0
-        else:
-            eff_wait = max(0.0, min(30.0, float(wait_seconds)))
-
-        if not os.path.exists(ipc_sock) and eff_wait > 0.0 and threading.current_thread() is not threading.main_thread():
-            deadline = time.monotonic() + eff_wait
-            while not os.path.exists(ipc_sock) and time.monotonic() < deadline:
-                if proc is not None and proc.poll() is not None:
-                    break
-                time.sleep(0.2)
-
-        if not os.path.exists(ipc_sock):
-            latest = self._get_playback_session_snapshot(sid) or sess
-            started_at = float(latest.get('started_at') or time.time())
-            elapsed = max(0.0, time.time() - started_at)
-            status_txt = str(latest.get('status_text') or 'Conectando ao stream…')
-            if proc is None or proc.poll() is None:
-                raise RuntimeError(
-                    f'Player (sessão #{sid}) ainda está carregando há {elapsed:.0f}s: "{status_txt}". '
-                    'Streams de torrent/Internet Archive podem levar 10–60s para abrir o mpv; aguarde ou consulte get_app_state.'
-                )
-            raise RuntimeError(f'O reprodutor da sessão #{sid} foi encerrado antes de abrir o IPC.')
-
-        if ctrl == 'get_status':
-            return {'session_id': sid, **app_control.query_mpv_status(ipc_sock)}
-        if ctrl == 'pause':
-            app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'pause', True])
-        elif ctrl == 'resume':
-            app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'pause', False])
-        elif ctrl == 'toggle_pause':
-            app_control.send_mpv_ipc_command(ipc_sock, ['cycle', 'pause'])
-        elif ctrl == 'seek':
-            app_control.send_mpv_ipc_command(ipc_sock, ['seek', float(value or 0), 'relative'])
-        elif ctrl == 'seek_absolute':
-            app_control.send_mpv_ipc_command(ipc_sock, ['seek', float(value or 0), 'absolute'])
-        elif ctrl == 'set_subtitle_sid':
-            arg = int(value) if value not in (None, 'no', 'auto') else (value or 'auto')
-            app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'sid', arg])
-        elif ctrl == 'set_secondary_sid':
-            arg = int(value) if value not in (None, 'no', 'auto') else (value or 'no')
-            app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'secondary-sid', arg])
-        else:
-            raise ValueError(f'Ação desconhecida para player_control: {ctrl}')
-        return {'session_id': sid, **app_control.query_mpv_status(ipc_sock)}
+        return self._session_manager.execute_ipc_control(
+            ctrl,
+            value,
+            session_id=session_id,
+            wait_seconds=wait_seconds,
+            legacy_sock=getattr(self, '_active_mpv_ipc_socket', None),
+            legacy_proc=getattr(self, 'playback_process', None),
+        )
 
     def _execute_live_control_on_main(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
         if action == 'get_state':
@@ -701,7 +557,7 @@ class AnimeApp(
             return {'status': 'started', 'download_hash': dl_hash}
 
         if action == 'play_episode':
-            from .services import downloader as _dl_svc
+            from .services.sources import downloader as _dl_svc
             if params.get('close_existing'):
                 self.terminate_all_playback_sessions()
             raw_file_path = params.get('file_path')
@@ -777,6 +633,7 @@ class AnimeApp(
             'file_name': resolved.name,
         }
 
+    # Playback status banner & teardown
     def show_playback_status(self, title, status_text, process=None, session_id=None):
         self.playback_process = process
         self.current_playback_session_id = session_id
@@ -813,17 +670,8 @@ class AnimeApp(
         self._loading_direct_url = None
         return False
 
-    @staticmethod
-    def _terminate_process_group(proc) -> None:
-        if not proc:
-            return
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except OSError:
-            try:
-                proc.terminate()
-            except OSError:
-                pass
+    def _terminate_process_group(self, proc) -> None:
+        self._session_manager.terminate_process_group(proc)
 
     def terminate_playback_session(self, session_id: int | None = None) -> dict[str, Any]:
         sess = self._get_playback_session_snapshot(session_id)
@@ -882,6 +730,7 @@ class AnimeApp(
     def cancel_current_playback(self):
         return self.terminate_playback_session(self.current_playback_session_id)
 
+    # Settings dialog, language reload & integrations
     def show_settings(self):
         existing = getattr(self, 'settings_window', None)
         if existing is not None and existing.get_visible():
@@ -953,7 +802,7 @@ class AnimeApp(
         optional_tools_row = builder.get_object('optional_tools_row')
 
         if optional_tools_row is not None:
-            from .services import media_probe as _mp
+            from .services.subtitles import media_probe as _mp
             has_songrec = bool(_mp.find_songrec())
             has_ffprobe = bool(_mp.find_ffprobe())
             has_ffmpeg = bool(_mp.find_ffmpeg())
@@ -1023,6 +872,7 @@ class AnimeApp(
         settings_window = getattr(self, 'settings_window', None)
         if settings_window:
             settings_window.close()
+        # Rebuild the main window in place so newly translated Blueprint templates take effect.
         self._reloading_window = True
         try:
             self.window.close()
@@ -1160,6 +1010,7 @@ class AnimeApp(
         self.lastfm_finish_button.set_sensitive(True)
         return False
 
+    # Directory pickers & sidebar navigation
     def choose_temporary_directory(self, parent, row):
         chooser = Gtk.FileChooserNative.new(
             tr('Escolher pasta para vídeos temporários'), parent,
@@ -1315,6 +1166,7 @@ class AnimeApp(
             self.sidebar_revealer.set_reveal_child(True)
         start = self.sidebar_paned.get_position()
         started_at = GLib.get_monotonic_time()
+        # Ease out cubic over 220ms using ~60fps GLib timeouts.
         duration = 220_000
         self.sidebar_animating = True
 
@@ -1349,6 +1201,7 @@ class AnimeApp(
             self.sidebar_position = position
 
 
+# Entry point (GUI or headless MCP server)
 def main(argv=None):
     argv = list(sys.argv if argv is None else argv)
     if '--mcp-http' in argv[1:]:

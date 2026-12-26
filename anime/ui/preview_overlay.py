@@ -30,7 +30,8 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gio, GLib, Gtk, Pango  # noqa: E402
 
-from ..services import downloader, media_probe, nyaa, torrent  # noqa: E402
+from ..services.sources import downloader, nyaa, torrent  # noqa: E402
+from ..services.subtitles import media_probe  # noqa: E402
 from ..storage import history  # noqa: E402
 from .i18n import tr  # noqa: E402
 

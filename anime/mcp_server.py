@@ -8,7 +8,7 @@ import threading
 
 from .storage import settings
 from .services.mcp_core import AnimeMcpServer
-from .services.mcp_transport import McpHttpServer, serve_stdio
+from .services.mcp.transport import McpHttpServer, serve_stdio
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -4,7 +4,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from anime.services import anilist, archive, episode_titles, kitsu, nyaa, torrent
+from anime.services.metadata import anilist, episode_titles, kitsu
+from anime.services.sources import archive, nyaa, torrent
 
 
 class SearchParsingTests(unittest.TestCase):
@@ -80,14 +81,14 @@ class SearchParsingTests(unittest.TestCase):
         fake_results = [
             {'title': '[Judas] Koe no Katachi [BD 1080p]', 'magnet': 'magnet:?xt=urn:btih:1', 'seeders': '205'},
         ]
-        with patch('anime.services.nyaa.search', return_value=fake_results) as mock_search:
+        with patch('anime.services.sources.nyaa.search', return_value=fake_results) as mock_search:
             rows, searched = nyaa.search_batches_for_queries([['A Silent Voice']], is_movie=True, limit=10)
         mock_search.assert_called_once_with('A Silent Voice', category='1_0', limit=10)
         self.assertEqual(searched, ['A Silent Voice'])
         self.assertEqual(len(rows), 1)
         self.assertTrue(rows[0]['is_batch'])
 
-        with patch('anime.services.nyaa.search', return_value=fake_results):
+        with patch('anime.services.sources.nyaa.search', return_value=fake_results):
             tv_rows, _ = nyaa.search_batches_for_queries([['A Silent Voice batch']], is_movie=False, limit=10)
         self.assertEqual(tv_rows, [])
 

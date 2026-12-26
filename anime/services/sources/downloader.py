@@ -17,7 +17,7 @@ from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
 from urllib.request import Request, urlopen
 
-from ..storage import settings
+from ...storage import settings
 from . import torrent
 
 _INDEX_LOCK = threading.RLock()
@@ -663,7 +663,7 @@ def download_torrent_file(
     if streamer:
         command = [streamer, 'download', magnet, index_arg, str(temp_dir), str(dest)]
     else:
-        helper = Path(__file__).resolve().parent / 'stream_episode.mjs'
+        helper = Path(__file__).resolve().parent.parent / 'stream_episode.mjs'
         env['ANIME_NYAA_DOWNLOAD_DEST'] = str(dest)
         command = [str(node), str(helper), str(webtorrent), magnet, index_arg, str(temp_dir), 'mpv']
 

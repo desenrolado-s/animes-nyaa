@@ -7,7 +7,9 @@ import time
 import unittest
 from unittest.mock import MagicMock, patch
 
-from anime.services import archive, lastfm, mpv_ipc, torrent
+from anime.services import lastfm
+from anime.services.playback import mpv_ipc
+from anime.services.sources import archive, torrent
 from anime.storage import history, lastfm_progress, settings, watch_progress
 from anime.ui.i18n import tr
 

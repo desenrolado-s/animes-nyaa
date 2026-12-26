@@ -12,7 +12,7 @@ from tests.ui_test_helpers import BaseUITestCase, GLib, Gtk
 
 class BatchViewUITests(BaseUITestCase):
     def test_batch_search_accepts_nyaa_view_link(self):
-        from anime.services import nyaa
+        from anime.services.sources import nyaa
         from anime.ui import results_ui
 
         fetched = {
@@ -52,7 +52,7 @@ class BatchViewUITests(BaseUITestCase):
         self.assertEqual(row.get_title(), fetched['title'])
 
     def test_edited_batch_search_keeps_non_standard_batch_titles(self):
-        from anime.services import nyaa
+        from anime.services.sources import nyaa
         from anime.ui import results_ui
 
         search_row = {
@@ -98,7 +98,7 @@ class BatchViewUITests(BaseUITestCase):
         )
 
     def test_pasting_nyaa_link_auto_loads_even_when_busy(self):
-        from anime.services import nyaa
+        from anime.services.sources import nyaa
         from anime.ui import results_ui
 
         fetched = {
@@ -138,7 +138,7 @@ class BatchViewUITests(BaseUITestCase):
         self.assertFalse(self.app.busy)
 
     def test_pasting_archive_link_loads_batch_lists_episodes_and_plays_via_mpv(self):
-        from anime.services import archive
+        from anime.services.sources import archive
         from anime.storage import history
         from anime.ui import results_ui
 
@@ -442,7 +442,7 @@ class BatchViewUITests(BaseUITestCase):
         self.assertEqual(badge_states(self.app.batch_list.get_row_at_index(2)), {'NF': False, 'CR': False})
 
     def test_batch_search_and_episode_loading_indicators_and_cancellation(self):
-        from anime.services import archive, torrent
+        from anime.services.sources import archive, torrent
         from anime.ui import results_ui
         from anime.ui.i18n import tr
 

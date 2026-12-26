@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from anime.services import downloader
+from anime.services.sources import downloader
 from anime.services.mcp_core import AnimeMcpServer
 
 
@@ -37,13 +37,13 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                 Path(dest).write_bytes(b'RIFFTESTWAVE')
                 return Path(dest)
 
-            with patch('anime.services.media_probe.probe_media', return_value=fake_probe), \
-                    patch('anime.services.media_probe.extract_audio_segment', side_effect=fake_extract_audio), \
-                    patch('anime.services.media_probe.find_songrec', return_value='/usr/bin/songrec'), \
-                    patch('anime.services.media_probe.identify_song_with_songrec', return_value={'artist': 'David Sylvian', 'track': 'For the Love of Life', 'label': 'For the Love of Life (David Sylvian)'}), \
+            with patch('anime.services.subtitles.media_probe.probe_media', return_value=fake_probe), \
+                    patch('anime.services.subtitles.media_probe.extract_audio_segment', side_effect=fake_extract_audio), \
+                    patch('anime.services.subtitles.media_probe.find_songrec', return_value='/usr/bin/songrec'), \
+                    patch('anime.services.subtitles.media_probe.identify_song_with_songrec', return_value={'artist': 'David Sylvian', 'track': 'For the Love of Life', 'label': 'For the Love of Life (David Sylvian)'}), \
                     patch('anime.services.lastfm.episode_themes_by_role', return_value={'ed': {'artist': 'David Sylvian', 'track': 'For the Love of Life'}}), \
-                    patch('anime.services.app_control.copy_file_to_clipboard', return_value={'copied': True, 'method': 'gtk'}) as mock_clip, \
-                    patch('anime.services.media_probe.build_segment_timing_report', return_value={
+                    patch('anime.services.playback.app_control.copy_file_to_clipboard', return_value={'copied': True, 'method': 'gtk'}) as mock_clip, \
+                    patch('anime.services.subtitles.media_probe.build_segment_timing_report', return_value={
                         'duration': 71.5,
                         'start_srt': '00:22:26,000',
                         'end_srt': '00:23:37,500',
@@ -82,7 +82,7 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                 mock_clip.assert_called_once()
 
             # AI applies ED and then OP separately -> both merged cleanly & subtitle_sid=2 saved
-            with patch('anime.services.media_probe.probe_media', return_value=fake_probe):
+            with patch('anime.services.subtitles.media_probe.probe_media', return_value=fake_probe):
                 ed_apply = srv.handle_message({
                     'jsonrpc': '2.0',
                     'id': 21,
@@ -156,13 +156,13 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                 'srt_text': '1\n00:00:02,000 --> 00:00:06,000\nFor the love of life\n',
             }
             with (
-                patch('anime.services.torrent.acquire_torrent_stream_url', return_value='http://127.0.0.1:45555/video') as mock_acq,
-                patch('anime.services.media_probe.probe_media', return_value=fake_probe) as mock_probe,
-                patch('anime.services.media_probe.extract_subtitle_cues', return_value=fake_cues) as mock_cues,
-                patch('anime.services.media_probe.extract_audio_segment', return_value=audio_wav) as mock_audio,
-                patch('anime.services.media_probe.find_songrec', return_value='/usr/bin/songrec'),
-                patch('anime.services.media_probe.identify_song_with_songrec', return_value={'label': 'David Sylvian - For the Love of Life'}),
-                patch('anime.services.media_probe.build_segment_timing_report', return_value=fake_report),
+                patch('anime.services.sources.torrent.acquire_torrent_stream_url', return_value='http://127.0.0.1:45555/video') as mock_acq,
+                patch('anime.services.subtitles.media_probe.probe_media', return_value=fake_probe) as mock_probe,
+                patch('anime.services.subtitles.media_probe.extract_subtitle_cues', return_value=fake_cues) as mock_cues,
+                patch('anime.services.subtitles.media_probe.extract_audio_segment', return_value=audio_wav) as mock_audio,
+                patch('anime.services.subtitles.media_probe.find_songrec', return_value='/usr/bin/songrec'),
+                patch('anime.services.subtitles.media_probe.identify_song_with_songrec', return_value={'label': 'David Sylvian - For the Love of Life'}),
+                patch('anime.services.subtitles.media_probe.build_segment_timing_report', return_value=fake_report),
                 patch('anime.services.lastfm.episode_themes_by_role', return_value={}),
             ):
                 srv = AnimeMcpServer()
@@ -282,7 +282,7 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                     self.assertIn('pasta de downloads', resp['result']['content'][0]['text'])
 
             # Valid file inside downloads directory succeeds
-            with patch('anime.services.app_control.copy_file_to_clipboard', return_value={'copied': True, 'method': 'gtk'}):
+            with patch('anime.services.playback.app_control.copy_file_to_clipboard', return_value={'copied': True, 'method': 'gtk'}):
                 ok_resp = srv.handle_message({
                     'jsonrpc': '2.0',
                     'id': 100,
@@ -321,11 +321,11 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                 return p
 
             with (
-                patch('anime.services.media_probe.probe_media', return_value=fake_probe),
-                patch('anime.services.media_probe.extract_audio_segment', side_effect=_fake_audio),
-                patch('anime.services.media_probe.find_songrec', return_value='/usr/bin/songrec'),
-                patch('anime.services.media_probe.identify_song_with_songrec', return_value={'artist': 'BiSH', 'track': 'innocent arrogance', 'label': 'innocent arrogance (BiSH)'}),
-                patch('anime.services.media_probe.build_segment_timing_report', return_value={
+                patch('anime.services.subtitles.media_probe.probe_media', return_value=fake_probe),
+                patch('anime.services.subtitles.media_probe.extract_audio_segment', side_effect=_fake_audio),
+                patch('anime.services.subtitles.media_probe.find_songrec', return_value='/usr/bin/songrec'),
+                patch('anime.services.subtitles.media_probe.identify_song_with_songrec', return_value={'artist': 'BiSH', 'track': 'innocent arrogance', 'label': 'innocent arrogance (BiSH)'}),
+                patch('anime.services.subtitles.media_probe.build_segment_timing_report', return_value={
                     'duration': 91.5,
                     'start_srt': '00:00:00,000',
                     'end_srt': '00:01:31,500',
@@ -334,7 +334,7 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                     'audio_segments': [{'start': 4.0, 'end': 42.0}],
                     'srt_text': '1\n00:00:04,000 --> 00:00:42,000\n[OP Linha 1]\n',
                 }),
-                patch('anime.services.lyrics._lrclib_request', return_value=fake_lrclib),
+                patch('anime.services.subtitles.lyrics._lrclib_request', return_value=fake_lrclib),
             ):
                 ext_body = json.loads(srv.handle_message({
                     'jsonrpc': '2.0',
@@ -365,7 +365,7 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                 self.assertIn('apply_custom_subtitle', guide_res['result']['contents'][0]['text'])
 
                 # Calling with copy_to_clipboard=True copies .wav to clipboard without sending audio block
-                with patch('anime.services.app_control.copy_file_to_clipboard', return_value={
+                with patch('anime.services.playback.app_control.copy_file_to_clipboard', return_value={
                     'copied': True,
                     'method': 'gtk',
                     'file_path': ext_body['audio_path'],
@@ -495,9 +495,9 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
 
         srv = AnimeMcpServer(live_handler=_fake_live)
         with (
-            patch('anime.services.app_control.probe_mpv_ipc', return_value=ipc_probe_payload) as mock_ipc_probe,
-            patch('anime.services.torrent.acquire_torrent_stream_url') as mock_acq,
-            patch('anime.services.media_probe.probe_media') as mock_ffprobe,
+            patch('anime.services.playback.app_control.probe_mpv_ipc', return_value=ipc_probe_payload) as mock_ipc_probe,
+            patch('anime.services.sources.torrent.acquire_torrent_stream_url') as mock_acq,
+            patch('anime.services.subtitles.media_probe.probe_media') as mock_ffprobe,
         ):
             probe_res = json.loads(srv.handle_message({
                 'jsonrpc': '2.0',
@@ -518,7 +518,7 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
             mock_ffprobe.assert_not_called()
 
             # Also check extract_subtitle_cues reuses live proxy_stream_url without acquire_torrent_stream_url
-            with patch('anime.services.media_probe.extract_subtitle_cues', return_value=[{'start': 2782.0, 'end': 2786.0, 'text': 'Oblivious'}]) as mock_cues:
+            with patch('anime.services.subtitles.media_probe.extract_subtitle_cues', return_value=[{'start': 2782.0, 'end': 2786.0, 'text': 'Oblivious'}]) as mock_cues:
                 cues_res = json.loads(srv.handle_message({
                     'jsonrpc': '2.0',
                     'id': 82,
@@ -555,8 +555,8 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
 
         srv_loading = AnimeMcpServer(live_handler=_loading_live)
         with (
-            patch('anime.services.app_control.probe_mpv_ipc', return_value={'duration': 0.0, 'subtitle_tracks': [], 'chapters': []}),
-            patch('anime.services.media_probe.probe_media') as mock_ffprobe,
+            patch('anime.services.playback.app_control.probe_mpv_ipc', return_value={'duration': 0.0, 'subtitle_tracks': [], 'chapters': []}),
+            patch('anime.services.subtitles.media_probe.probe_media') as mock_ffprobe,
         ):
             res_loading = json.loads(srv_loading.handle_message({
                 'jsonrpc': '2.0',
@@ -591,8 +591,8 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
 
         srv_cold = AnimeMcpServer()
         with (
-            patch('anime.services.torrent.acquire_torrent_stream_url', return_value='http://127.0.0.1:46001/stream') as mock_acq,
-            patch('anime.services.media_probe.probe_media', side_effect=_slow_probe),
+            patch('anime.services.sources.torrent.acquire_torrent_stream_url', return_value='http://127.0.0.1:46001/stream') as mock_acq,
+            patch('anime.services.subtitles.media_probe.probe_media', side_effect=_slow_probe),
             patch('anime.services.lastfm.episode_themes_by_role', return_value={}),
         ):
             first = json.loads(srv_cold.handle_message({
@@ -675,8 +675,8 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
 
             srv = AnimeMcpServer(live_handler=_fake_live)
             with (
-                patch('anime.services.app_control.send_mpv_ipc_command', side_effect=_fake_ipc),
-                patch('anime.services.downloader.custom_subtitles_index_path', return_value=tmp_path / 'subtitles.json'),
+                patch('anime.services.playback.app_control.send_mpv_ipc_command', side_effect=_fake_ipc),
+                patch('anime.services.sources.downloader.custom_subtitles_index_path', return_value=tmp_path / 'subtitles.json'),
                 patch('anime.storage.settings.downloads_directory', return_value=tmp_path),
             ):
                 res = json.loads(srv.handle_message({

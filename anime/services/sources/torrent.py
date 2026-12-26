@@ -476,7 +476,7 @@ def acquire_torrent_stream_url(
             _ACTIVE_BRIDGES.pop(key, None)
             _stop_bridge_entry(existing)
 
-    from ..storage import settings
+    from ...storage import settings
 
     streamer = find_streamer_executable()
     index_arg = str(norm_idx) if norm_idx is not None else '-1'
@@ -493,7 +493,7 @@ def acquire_torrent_stream_url(
         if not webtorrent or not node:
             shutil.rmtree(temp_dir, ignore_errors=True)
             raise RuntimeError('Instale anime-stream ou webtorrent-cli para inspecionar torrents sem baixar.')
-        helper = Path(__file__).resolve().parent / 'stream_episode.mjs'
+        helper = Path(__file__).resolve().parent.parent / 'stream_episode.mjs'
         env['ANIME_NYAA_SERVE_ONLY'] = '1'
         command = [str(node), str(helper), str(webtorrent), magnet_clean, index_arg, str(temp_dir), 'mpv']
 

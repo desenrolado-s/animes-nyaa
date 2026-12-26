@@ -15,7 +15,7 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, GLib, Gtk
 
-from ..services import anilist
+from ..services.metadata import anilist
 from .common import IMAGE_POOL, draw_vector_spinner
 from .i18n import tr
 from .loader import bind_widgets, load_ui

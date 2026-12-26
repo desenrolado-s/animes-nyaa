@@ -14,7 +14,9 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, GLib, Gtk
 
-from ..services import anilist, archive, episode_titles, mal_sync, nyaa
+from ..services.mal import mal_sync
+from ..services.metadata import anilist, episode_titles
+from ..services.sources import archive, nyaa
 from ..storage import library, settings, watch_progress
 from .common import IMAGE_POOL, draw_vector_spinner
 from .i18n import tr
@@ -113,6 +115,7 @@ class DetailUI:
         batch_files_rendered: int
         batch_episode_rows: list[tuple[int, str, Adw.ActionRow, dict[str, Any]]]
 
+    # Anime page lifecycle & metadata fetching
     def build_anime_page(self: AnimeAppProtocol):
         builder = load_ui('anime_page')
         bind_widgets(
@@ -487,6 +490,7 @@ class DetailUI:
             self.anime_poster.set_paintable(None)
         return False
 
+    # Poster lightbox overlay
     def _ensure_poster_lightbox(self: AnimeAppProtocol):
         existing = getattr(self, '_poster_lightbox_revealer', None)
         if existing is not None:
@@ -596,6 +600,7 @@ class DetailUI:
         revealer.set_can_target(False)
         revealer.set_reveal_child(False)
 
+    # Paginated episode list & scroll loader
     def populate_episodes(self: AnimeAppProtocol, count):
         self.clear_list(self.episode_list)
         self.episode_scroll.get_vadjustment().set_value(0)
@@ -625,6 +630,7 @@ class DetailUI:
         adjustment.connect('changed', callback)
 
     def _queue_scroll_loader(self: AnimeAppProtocol, scroller, loader, key):
+        # Deduplicate pending idle callbacks because GtkAdjustment emits rapidly during scrolling.
         if key in self._scroll_loader_pending:
             return
         if not self._is_near_scroll_end(scroller):
@@ -721,6 +727,7 @@ class DetailUI:
         else:
             self.show_catalog()
 
+    # Episode context menu & watch progress sync
     def add_episode_context_menu(self: AnimeAppProtocol, row, number, above_numbers, file=None):
         row._episode_ctx = (number, above_numbers, file)  # type: ignore[attr-defined]
         gesture = Gtk.GestureClick.new()
@@ -924,6 +931,7 @@ class DetailUI:
         ):
             self.show_saved_batches()
 
+    # Search, pasted batch link detection & spinner
     def search_episode(self: AnimeAppProtocol, number):
         self.search_mode = 'episode'
         self.active_episode = number
@@ -968,6 +976,7 @@ class DetailUI:
             return
         if batch_url == getattr(self, '_last_auto_batch_url', ''):
             return
+        # Debounce pasted Nyaa/Archive URLs (120ms) before triggering automatic batch lookup.
         self._cancel_batch_link_timer()
         self._last_auto_batch_url = batch_url
         self._batch_link_source = GLib.timeout_add(120, self._trigger_pasted_batch_link, batch_url)
@@ -1023,6 +1032,7 @@ class DetailUI:
         spinner = getattr(self, 'batch_loading_spinner', None)
         if spinner is None:
             return
+        # Drive the Cairo spinner from GTK's VSync frame clock instead of a fixed timer.
         if not getattr(self, '_batch_spinner_tick_id', 0):
             self._batch_spinner_start_us = 0
             self._batch_spinner_tick_id = spinner.add_tick_callback(self._on_batch_spinner_tick)

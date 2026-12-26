@@ -300,7 +300,7 @@ class PlaybackUITests(BaseUITestCase):
             self.assertIsInstance(set_calls[0], Gdk.ContentProvider)
 
     def test_play_item_keeps_overlay_sub_file_when_explicit_subtitle_sid_passed(self):
-        from anime.services import downloader
+        from anime.services.sources import downloader
 
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
             mkv = Path(home) / '[Erai-raws] Tengoku Daimakyou - 13.mkv'
@@ -351,7 +351,7 @@ class PlaybackUITests(BaseUITestCase):
 
             # Same check for non-downloaded torrent stream path when subtitle_sid=2 is passed explicitly
             with (
-                patch('anime.services.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
+                patch('anime.services.sources.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
                 patch('anime.ui.results_ui.subprocess.Popen') as mock_popen,
                 patch('anime.ui.results_ui.shutil.which', return_value='/usr/bin/mpv'),
             ):
@@ -404,7 +404,7 @@ class PlaybackUITests(BaseUITestCase):
                 return p
 
             with (
-                patch('anime.services.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
+                patch('anime.services.sources.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
                 patch('anime.ui.results_ui.subprocess.Popen', side_effect=_make_proc) as mock_popen,
                 patch('anime.ui.results_ui.shutil.which', return_value='/usr/bin/mpv'),
                 patch('anime.application.os.killpg', side_effect=OSError('no pgid in test')),

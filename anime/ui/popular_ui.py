@@ -11,7 +11,8 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, GLib, Gtk, Pango  # noqa: E402
 
-from ..services import myanimelist, popular  # noqa: E402
+from ..services.mal import myanimelist  # noqa: E402
+from ..services.metadata import popular  # noqa: E402
 from ..storage import settings  # noqa: E402
 from .common import IMAGE_POOL  # noqa: E402
 from .i18n import tr  # noqa: E402

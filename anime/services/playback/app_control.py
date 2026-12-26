@@ -243,7 +243,7 @@ def query_mpv_status(ipc_socket_path: str | Path) -> dict[str, Any]:
 
 def probe_mpv_ipc(ipc_socket_path: str | Path) -> dict[str, Any]:
     """Read embedded subtitle tracks, chapters, duration, and active media path via mpv IPC."""
-    from . import media_probe
+    from ..subtitles import media_probe
 
     props: dict[str, Any] = {}
     for prop in ('duration', 'track-list', 'chapter-list', 'path'):
