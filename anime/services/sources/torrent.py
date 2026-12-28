@@ -298,8 +298,8 @@ _SEASON_EPISODE_RE = re.compile(
     re.IGNORECASE,
 )
 _FOLDER_SEASON_PATTERNS = (
-    re.compile(r'(?:^|[^a-zA-Z0-9])(?:season|temporada|series)[ ._-]*0*(\d{1,2})(?!\d)', re.IGNORECASE),
     re.compile(r'(?:^|[^a-zA-Z0-9])0*(\d{1,2})(?:st|nd|rd|th)[ ._-]*season(?=$|[^a-zA-Z0-9])', re.IGNORECASE),
+    re.compile(r'(?:^|[^a-zA-Z0-9])(?:season|temporada|series)(?:[ ._]+|-(?!\s))?0*(\d{1,2})(?!\d)', re.IGNORECASE),
     re.compile(r'(?:^|[^a-zA-Z0-9])S0*(\d{1,2})(?=$|[^a-zA-Z0-9])', re.IGNORECASE),
 )
 _PACK_ROOT_RE = re.compile(
@@ -308,32 +308,46 @@ _PACK_ROOT_RE = re.compile(
 )
 _EXTRA_FOLDER_RE = re.compile(
     r'(?:^|[^a-zA-Z0-9])(?:'
-    r'OVAs?|OADs?|Specials?|Extras?|Movies?|Films?|Openings?|Endings?|'
-    r'NCOP\d*|NCED\d*|NC|4-?Koma|Trailers?|Menus?|Previews?|PV\d*|CM\d*|Bonus|Outtakes?'
+    r'OVAs?|OADs?|Specials?|SPs?|Extras?|Movies?|Films?|Openings?|Endings?|'
+    r'NCOP\d*|NCED\d*|NC|Creditless|Textless|Omakes?|Recaps?|'
+    r'4-?Koma|Trailers?|Menus?|Previews?|PV\d*|CM\d*|Bonus|Outtakes?'
     r')(?=$|[^a-zA-Z0-9])',
     re.IGNORECASE,
 )
 _EXTRA_NAME_RE = re.compile(
     r'(?:^|[^a-zA-Z0-9])(?:'
     r'OVAs?|OADs?|Specials|Extras|Extra\s*\d+|Special\s*\d+|S0*\d{1,2}SP\d+|SP\d*|'
-    r'NCOP\d*|NCED\d*|(?:OP|ED)\s*\d+|The\s+Movie|Movie(?:\s*\d+)?|'
+    r'NCOP\d*|NCED\d*|(?:OP|ED)\s*\d+|The\s+Movie|Movie(?:\s*\d+)?|Recaps?|'
     r'4-?Koma|Trailers?|Menus?|Previews?|PV\d*|CM\d*'
     r')(?=$|[^a-zA-Z0-9])',
     re.IGNORECASE,
 )
 _TECH_NOISE_RE = re.compile(
-    r'\[[0-9A-Fa-f]{8}\]'
-    r'|\b(?:x|h\.?)26[45]\b'
-    r'|\b(?:av1|hevc(?:-\d+b(?:it)?)?|avc|flac|opus|ac3|eac3|mp4|mkv)\b'
-    r'|\b(?:aac|ddp?|dts)\s*\d+(?:\.\d+)?\b'
-    r'|\b\d{1,2}bit\b'
+    r'[\[(][0-9A-Fa-f]{8}[\])]'
+    r'|[\[(]\s*(?:19|20)\d{2}\s*[\])]'
+    r'|(?<![a-zA-Z0-9])(?:x\.?|h\.?)26[45](?:[-_]?(?:8|10|12)b(?:it)?)?(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])(?:av1|vp9|hevc(?:[-_]?(?:8|10|12)b(?:it)?)?|avc|mp3|mp4|mkv|m2ts)(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])(?:divx|xvid)\s*\d+(?:\.\d+)*(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])(?:\d+x?)?(?:flac|opus|aac|e-?ac-?3|ac-?3|ddp?|dts(?:-?hd(?:\s*ma)?)?|truehd|lpcm|alac)(?:x\d+|[-_\s]*\d\.\d|\d(?:\.\d)?)?(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])(?:ma(?:in)?(?:444)?[-_]?\d{1,2}p?|hi(?:10|444)p{0,2}|yuv\d{3}p\d{0,2}|hdr10\+?)(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])\d{1,2}-?bit(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])(?:8|10|12)b(?=\s*[\])]|[_ .\-]+(?:flac|aac|opus|ac3|eac3|dts|hevc|x26|av1|1080|720|2160))'
     r'|(?<!\d)\d{3,4}\s*[x×]\s*\d{3,4}[pi]?(?!\d)'
-    r'|\b\d{3,4}[pi]\b'
-    r'|\b\d\.\d\b'
-    r'|\b4-?koma\b',
+    r'|(?<!\d)\d{3,4}[pi](?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])\d{2,4}k(?:bps)?(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])(?:23\.976|24|25|29\.97|30|50|59\.94|60|120)fps(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])4K(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])v\d(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])\d\.\d(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])4-?koma(?![a-zA-Z0-9])',
     re.IGNORECASE,
 )
-_HALF_EPISODE_RE = re.compile(r'(?<!\d)0*(\d{1,4})[._]5(?=$|[\s._\[(])')
+_HALF_EPISODE_RE = re.compile(
+    r'(?:^|[-~–][\s._]*|\b(?:EP(?:IS[ÓO]DIO|ISODE)?|E)[ ._-]*)0*(\d{1,4})[._]5(?=$|[\s._\[(])'
+    r'|(?<!\d)0*(\d{1,4})[._]5(?=$|\s*[\[(])',
+    re.IGNORECASE,
+)
+_CJK_EPISODE_RE = re.compile(r'第\s*0*(\d{1,4})\s*[話话集]')
 
 
 def _season_from_parts(parts):
@@ -361,21 +375,25 @@ def _extract_episode_from_name(name, allow_bare=True):
     season = _SEASON_EPISODE_RE.search(name)
     if season:
         return int(season.group(2))
+    cjk = _CJK_EPISODE_RE.search(name)
+    if cjk:
+        return int(cjk.group(1))
+    cleaned = _TECH_NOISE_RE.sub(' ', name)
     explicit = re.search(
-        r'\b(?:EP(?:IS[ÓO]DIO|ISODE)?|CAP(?:[IÍ]TULO)?|CHAPTER|OVA|OAD|SPECIAL|EXTRA|S0*\d{1,2}SP|SP|OP|ED)[ ._-]*0*(\d{1,4})(?!\d)',
-        name, re.IGNORECASE,
+        r'\b(?:EP(?:IS[ÓO]DIO|ISODE)?|CAP(?:[IÍ]TULO)?|CHAPTER|OVA|OAD|SPECIAL|EXTRA|S0*\d{1,2}SP|SP|OP|ED)[ ._-]*0*(\d{1,4})(?!\d)'
+        r'|(?<![a-zA-Z0-9])E0*(\d{1,4})(?!\d)',
+        cleaned, re.IGNORECASE,
     )
     if explicit:
-        return int(explicit.group(1))
+        return int(explicit.group(1) or explicit.group(2))
     after_separator = re.search(
-        r'[-~–][\s._]*0*(\d{1,4})(?:v\d+)?(?=\s|[._\[(]|$)', name, re.IGNORECASE,
+        r'[-~–][\s._#]*0*(\d{1,4})(?:v\d+)?(?=\s|[._\[(]|$)', cleaned, re.IGNORECASE,
     )
     if after_separator:
         return int(after_separator.group(1))
     if not allow_bare:
         return None
-    cleaned = _TECH_NOISE_RE.sub(' ', name)
-    candidates = re.findall(r'(?<!\d)0*(\d{1,4})(?!\d)', cleaned)
+    candidates = re.findall(r'(?<!\d)0*(\d{1,4})(?:v\d+)?(?!\d)', cleaned)
     return int(candidates[-1]) if candidates else None
 
 
@@ -400,7 +418,7 @@ def parse_episode_info(filename):
 
     season = _season_from_parts(parents) or _season_from_parts([name])
     if half_match:
-        return EpisodeInfo(season=season, episode=int(half_match.group(1)), is_extra=True)
+        return EpisodeInfo(season=season, episode=int(half_match.group(1) or half_match.group(2)), is_extra=True)
     episode = _extract_episode_from_name(name, allow_bare=not is_extra)
     if episode is None and parents and not is_extra:
         fallback_parts = parents[1:] if len(parents) >= 2 else (

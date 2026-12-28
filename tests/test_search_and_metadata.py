@@ -485,5 +485,383 @@ class EpisodeMetadataTests(unittest.TestCase):
         self.assertEqual(c, {1: 'https://img.example/1.jpg', 2: 'https://img.example/2.jpg', 3: 'https://media.kitsu.app/3.jpg'})
 
 
+class BatchParsingMatrixTests(unittest.TestCase):
+    """Broad regression matrix covering real-world fansub, BD raw, scene, and multi-season batches."""
+
+    def test_parse_episode_info_across_fansub_and_raw_batch_conventions(self):
+        cases = [
+            # Classic GSK / BDRip WxH / no separator
+            (
+                'Ao haru ride/[GSK_kun] Ao Haru Ride 01 [BDRip 1920x1080 x264 FLAC] [A1CEE1EB].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            (
+                'Ao haru ride/[GSK_kun] Ao Haru Ride 04 [BDRip 1920x1080 x264 FLAC] [E8106E24].mkv',
+                torrent.EpisodeInfo(None, 4, False),
+            ),
+            (
+                'Ao haru ride/[GSK_kun] Ao Haru Ride 08 [BDRip 1920x1080 x264 FLAC] [E3529FD5].mkv',
+                torrent.EpisodeInfo(None, 8, False),
+            ),
+            (
+                'Ao haru ride/NC/[GSK_kun] Ao Haru Ride (Creditless OP) [BDRip 1920x1080 x264 FLAC] [D35B2BB2].mkv',
+                torrent.EpisodeInfo(None, None, True),
+            ),
+            (
+                'Ao haru ride/NC/[GSK_kun] Ao Haru Ride (Creditless ED) [BDRip 1920x1080 x264 FLAC] [94077D09].mkv',
+                torrent.EpisodeInfo(None, None, True),
+            ),
+            # Real MAL Top 100 Nyaa regressions: CRC32 starting with E/ED, DivX, 320k bitrate, standalone _V2
+            (
+                '[Erai-raws] Black Clover (TV) - 026 [1080p][Multiple Subtitle][E720C810].mkv',
+                torrent.EpisodeInfo(None, 26, False),
+            ),
+            (
+                '[Erai-raws] Chiikawa - 001 [1080p][E9D06A67].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            (
+                '[MTBB] Monogatari Series Off & Monster Season S1 (BD 1080p)/'
+                '[MTBB] Monogatari Series Off & Monster Season - 12 (BD 1080p) [E9177DF9].mkv',
+                torrent.EpisodeInfo(1, 12, False),
+            ),
+            (
+                '[SZN & I-O] Hajime no Ippo New Challenger - 18[720p][ED06C10B] v2.mkv',
+                torrent.EpisodeInfo(None, 18, False),
+            ),
+            (
+                '[EG] Tengen Toppa Gurren Lagann BD/[EG]Gurren_Lagann_22_BD_V2(720p_10bit)[89529968].mkv',
+                torrent.EpisodeInfo(None, 22, False),
+            ),
+            (
+                '[EG] Tengen Toppa Gurren Lagann BD/[EG]Gurren_Lagann_02_BD(720p_10bit)[E7E4162F].mkv',
+                torrent.EpisodeInfo(None, 2, False),
+            ),
+            (
+                'Code Geass 2/[Zero-Raws] Code Geass Hangyaku no Lelouch R2 01 RAW (D-TBS DivX6.6 1280x720).avi',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            (
+                'Code Geass 2/[Zero-Raws] Code Geass Hangyaku no Lelouch R2 04 RAW (D-TBS DivX6.8.2 1280x720).avi',
+                torrent.EpisodeInfo(None, 4, False),
+            ),
+            (
+                'Clannad After Story [1080p AAC 320k 5.1]/'
+                '[Az] Clannad After Story - Another World - Kyou Chapter [1080p AAC 320k 5.1].mkv',
+                torrent.EpisodeInfo(None, None, False),
+            ),
+            (
+                'Clannad After Story [1080p AAC 320k 5.1]/'
+                '[Az] Clannad After Story - Under the Green Tree - Recap [1080p AAC 320k 5.1].mkv',
+                torrent.EpisodeInfo(None, None, True),
+            ),
+            (
+                'Ao haru ride/[GSK_kun] Ao Haru Ride 12 [BDRip 1920x1080 x264 FLAC] [4686B677].mkv',
+                torrent.EpisodeInfo(None, 12, False),
+            ),
+            (
+                'Ao haru ride/[GSK_kun] Ao Haru Ride 00 [BDRip 1920x1080 x264 FLAC] [00000001].mkv',
+                torrent.EpisodeInfo(None, 0, False),
+            ),
+            (
+                'Ao haru ride/[GSK_kun] Ao Haru Ride 01v2 [BDRip 1920x1080 x264 FLAC] [A1CEE1EB].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            (
+                'Ao haru ride/[GSK_kun] Ao Haru Ride OVA 01 [BDRip 1920x1080 x264 FLAC] [1234ABCD].mkv',
+                torrent.EpisodeInfo(None, 1, True),
+            ),
+            (
+                'Ao haru ride/[GSK_kun] Ao Haru Ride OAD 02 [BDRip 1920x1080 x264 FLAC] [1234ABCD].mkv',
+                torrent.EpisodeInfo(None, 2, True),
+            ),
+            (
+                r'Ao haru ride\Season 2\[GSK_kun] Ao Haru Ride 04 [BDRip 1920x1080 x264 FLAC].mkv',
+                torrent.EpisodeInfo(2, 4, False),
+            ),
+            # WxH resolution variants
+            ('[Group] Show 03 [BDRip 1280x720 x264 FLAC].mkv', torrent.EpisodeInfo(None, 3, False)),
+            ('[Group] Show 04 [UHD BDRip 3840x2160 HEVC 10bit HDR10 FLAC].mkv', torrent.EpisodeInfo(None, 4, False)),
+            ('[Group] Show 05 [BDRip 1920×1080 x264 FLAC].mkv', torrent.EpisodeInfo(None, 5, False)),
+            ('[Group] Show 06 [WEB-DL 1920x1080p H.265 DDP 5.1].mkv', torrent.EpisodeInfo(None, 6, False)),
+            ('[Group] Show 07 (1440x1080_BD_FLAC).mkv', torrent.EpisodeInfo(None, 7, False)),
+            ('[Group] Show 08 [BD1920x1080 x264].mkv', torrent.EpisodeInfo(None, 8, False)),
+            ('[Group] Show 09 [720x480 DVD x264 AC3].mkv', torrent.EpisodeInfo(None, 9, False)),
+            # Classic fansubs: Coalgirls, Kamigami, Beatrice-Raws, Moozzi2, UTW, Doki, ReinForce, Commie
+            (
+                '[Coalgirls]_Toradora!_01_(1920x1080_Blu-Ray_FLAC)_[7B3F12A4].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            (
+                '[Coalgirls]_Clannad_After_Story_05_(1280x720_Blu-ray_FLAC)_[1234ABCD].mkv',
+                torrent.EpisodeInfo(None, 5, False),
+            ),
+            ('[Kamigami] Steins;Gate 01 [BD 1920x1080 x264 Hi10P FLAC].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Kamigami] Steins;Gate 02 [BD 1920x1080 x264 Hi10 FLAC].mkv', torrent.EpisodeInfo(None, 2, False)),
+            (
+                '[Beatrice-Raws] Your Lie in April 01 [BDRip 1920x1080 x264 10-bit FLAC].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            (
+                '[Beatrice-Raws] Your Lie in April 02 [BDRip 1920x1080 x264 8-bit FLAC].mkv',
+                torrent.EpisodeInfo(None, 2, False),
+            ),
+            ('[Moozzi2] Ao Haru Ride 01 (BD 1920x1080 x.264 FLAC).mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Moozzi2] Ao Haru Ride 01 (BD 1920x1080 x.265-10Bit FLAC).mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Moozzi2] Ao Haru Ride 05 (BD 1920x1080 x.264 FLACx2).mkv', torrent.EpisodeInfo(None, 5, False)),
+            ('[Moozzi2] Clannad - SP01 (BD 1920x1080 x.264 FLAC).mkv', torrent.EpisodeInfo(None, 1, True)),
+            ('[Moozzi2] Clannad [SP01] (BD 1920x1080 x.264 FLAC).mkv', torrent.EpisodeInfo(None, 1, True)),
+            (
+                '[UTW]_Fate_Zero_-_01_[BD][h264-10bit][1080p][FLAC][9A1B2C3D].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            ('[Doki] Chihayafuru - 01 (1280x720 Hi10P BD FLAC) [12345678].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[ReinForce] K-On! 01 (BDRip 1920x1080 x264 FLAC).mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[ReinForce] K-On!! 05 (BDRip 1920x1080 x264 FLAC).mkv', torrent.EpisodeInfo(None, 5, False)),
+            ('[Commie] Nisekoi - 01v2 [BD 1080p AAC] [DEADBEEF].mkv', torrent.EpisodeInfo(None, 1, False)),
+            # VCB-Studio, Snow-Raws, Ohys-Raws, Kawaiika-Raws
+            (
+                '[VCB-Studio] Violet Evergarden [01][Ma10p_1080p][x265_flac].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            (
+                '[VCB-Studio] Hibike! Euphonium [03][Ma10p_1080p][x265_2flac].mkv',
+                torrent.EpisodeInfo(None, 3, False),
+            ),
+            (
+                '[VCB-Studio] Kaguya-sama wa Kokurasetai [01][Ma444-10p_1080p][x265_flac].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            (
+                '[VCB-Studio] Bakemonogatari [12][Ma10p_1080p][x265_flac].mkv',
+                torrent.EpisodeInfo(None, 12, False),
+            ),
+            (
+                '[VCB-Studio] Violet Evergarden/SPs/[VCB-Studio] Violet Evergarden [NCOP][Ma10p_1080p][x265_flac].mkv',
+                torrent.EpisodeInfo(None, None, True),
+            ),
+            (
+                '[VCB-Studio] Violet Evergarden/SPs/[VCB-Studio] Violet Evergarden [Menu01][Ma10p_1080p][x265_flac].mkv',
+                torrent.EpisodeInfo(None, None, True),
+            ),
+            (
+                '[VCB-Studio] Violet Evergarden/SPs/[VCB-Studio] Violet Evergarden [01][Ma10p_1080p][x265_flac].mkv',
+                torrent.EpisodeInfo(None, None, True),
+            ),
+            (
+                '[Snow-Raws] Sousou no Frieren 第01話 (BD 1920x1080 HEVC-YUV420P10 FLAC).mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            (
+                '[Snow-Raws] Sousou no Frieren 第28話 (BD 1920x1080 HEVC-YUV420P10 FLAC).mkv',
+                torrent.EpisodeInfo(None, 28, False),
+            ),
+            ('[Ohys-Raws] Jujutsu Kaisen - 01 (MBS 1280x720 x264 AAC).mp4', torrent.EpisodeInfo(None, 1, False)),
+            (
+                '[Kawaiika-Raws] (2014) Ao Haru Ride 01 [BDRip 1920x1080 HEVC FLAC].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            # Tech noise: codecs, audio channels, bit depth, HDR, fps, 4K, CRC in parens
+            ('[Group] Show 01 (Dual_Audio_BD1080p_x265_10bit).mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Show 02 [BDRip_1080p_x264_10bit_FLAC].mkv', torrent.EpisodeInfo(None, 2, False)),
+            ('[Group] Show 03 [BDRip 1080p x264-10bit FLAC].mkv', torrent.EpisodeInfo(None, 3, False)),
+            ('[Group] Show 04 [BDRip 1080p x265 10b FLAC].mkv', torrent.EpisodeInfo(None, 4, False)),
+            ('[Group] Show 05 [BDRip 1080p x264 Hi444PP FLAC].mkv', torrent.EpisodeInfo(None, 5, False)),
+            ('[Group] Show 06 [BDRip 1920x1080 x264 60fps FLAC].mkv', torrent.EpisodeInfo(None, 6, False)),
+            ('[Group] Show 07 [BDRip 1920x1080 x264 24bit FLAC].mkv', torrent.EpisodeInfo(None, 7, False)),
+            ('[Group] Show 08 [BDRip 1080p H264 AAC-2.0].mkv', torrent.EpisodeInfo(None, 8, False)),
+            ('[Group] Show 09 [BDRip 1080p x265 AC3-5.1].mkv', torrent.EpisodeInfo(None, 9, False)),
+            ('[Group] Show 10 [BDRip 1080p x265 Ma10p FLAC].mkv', torrent.EpisodeInfo(None, 10, False)),
+            ('[Group] Show 11 [BDRip 1080p HEVC YUV420P10 FLAC].mkv', torrent.EpisodeInfo(None, 11, False)),
+            ('[Group] Show 12 [BDRip 1080p x265 2FLAC].mkv', torrent.EpisodeInfo(None, 12, False)),
+            ('[Group] Show 13 [BDRip 1080p x264 2xFLAC].mkv', torrent.EpisodeInfo(None, 13, False)),
+            ('[Group] Show 14 [BDRip 1080p x265 Opus2.0].mkv', torrent.EpisodeInfo(None, 14, False)),
+            ('[Group] Show 15 [BDRip 1080p x265 FLAC2.0].mkv', torrent.EpisodeInfo(None, 15, False)),
+            ('[Group] Show 01 [BD 1080p VP9 Opus].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Show 01 [480p XviD MP3].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Show 01 [4K HDR10+ HEVC TrueHD 7.1].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Show 01 [1080p HEVC DTS-HD MA 5.1].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Show 01 [1080p x264 E-AC3 5.1].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Show 01 [1080p x264 AC-3 2.0].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Show 01 [1080p x264 LPCM 2.0].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Show 01 [1080p x264 23.976fps FLAC].mkv', torrent.EpisodeInfo(None, 1, False)),
+            (
+                '[Group] Show 01 (BD 1920x1080 x264 10bit FLAC 2.0) (A1CEE1EB).mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            ('[Group] Show FLAC 01 [1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            # Tricky titles with numbers, decimals, years, hyphens, or "Extra"
+            ('[SubsPlease] 2.5 Dimensional Seduction - 01 (1080p) [1A2B3C4D].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[SubsPlease] 2.5 Dimensional Seduction - 12 (1080p) [1A2B3C4D].mkv', torrent.EpisodeInfo(None, 12, False)),
+            ('[SubsPlease] 2.5 Dimensional Seduction - 07.5 (1080p).mkv', torrent.EpisodeInfo(None, 7, True)),
+            ('[SubsPlease] 2.5-jigen no Ririsa - 01 (1080p) [1A2B3C4D].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[SubsPlease] 16bit Sensation - Another Layer - 01 (1080p).mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[HorribleSubs] Mob Psycho 100 - 01 [1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[HorribleSubs] Mob Psycho 100 II - 01 [1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Mob Psycho 100 01 [1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Mob Psycho 100 [01] [BD 1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[SubsPlease] 86 - Eighty Six - 01 (1080p) [1A2B3C4D].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] 86 - Eighty Six 01 [1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Erai-raws] 91 Days - 04 [1080p][Multiple Subtitle].mkv', torrent.EpisodeInfo(None, 4, False)),
+            ('[Group] 91 Days 01 [1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] 3D Kanojo Real Girl 01 [1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Extra Olympia Kyklos - 01 [1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            (
+                '[Judas] 3-gatsu no Lion (Season 1)/[Judas] 3-gatsu no Lion - 01 [1080p][HEVC x265 10bit].mkv',
+                torrent.EpisodeInfo(1, 1, False),
+            ),
+            (
+                '[Judas] 3-gatsu no Lion (Season 2)/[Judas] 3-gatsu no Lion S02 - 01 [1080p][HEVC x265 10bit].mkv',
+                torrent.EpisodeInfo(2, 1, False),
+            ),
+            (
+                '[Judas] Steins;Gate 0/[Judas] Steins;Gate 0 - 01 [1080p][HEVC x265 10bit].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            ('[Group] Steins;Gate 0 05 [BD 1080p].mkv', torrent.EpisodeInfo(None, 5, False)),
+            (
+                '[Judas] Hunter x Hunter (2011) - 001 [1080p][HEVC x265 10bit][Dual-Audio].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            (
+                '[Judas] Hunter x Hunter (2011) 001 [1080p][HEVC x265 10bit].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            (
+                '[Group] Fullmetal Alchemist (2003) 01 [BDRip 1440x1080 x264 FLAC].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            (
+                '[Group] Neon Genesis Evangelion 01 (1995) [BDRip 1440x1080 x264 FLAC].mkv',
+                torrent.EpisodeInfo(None, 1, False),
+            ),
+            ('[Group] Psycho-Pass 2 - 01 [BD 1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Psycho-Pass 2 01 [BD 1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Code Geass R2 - 01 [BD 1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Code Geass R2 01 [BD 1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] No. 6 - 01 [BD 1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] 07-Ghost - 01 [720p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] 07-Ghost 01 [720p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            # High episode numbers must not be mistaken for resolutions
+            ('[SubsPlease] One Piece - 1080 (1080p) [1A2B3C4D].mkv', torrent.EpisodeInfo(None, 1080, False)),
+            ('[Group] One Piece 1080 [BDRip 1920x1080 x264 FLAC].mkv', torrent.EpisodeInfo(None, 1080, False)),
+            ('[Group] One Piece 720 [BDRip 1280x720 x264 FLAC].mkv', torrent.EpisodeInfo(None, 720, False)),
+            ('[Group] Detective Conan - 1000 [1080p].mkv', torrent.EpisodeInfo(None, 1000, False)),
+            ('[Group] Sazae-san 2500 [720p].mkv', torrent.EpisodeInfo(None, 2500, False)),
+            # Explicit markers, separators, scene dots, seasons, extras, PT-BR
+            ('[Group] Show - E01 - Room 402 [1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Show E05 [1080p].mkv', torrent.EpisodeInfo(None, 5, False)),
+            ('[Group] Show - #05 - Room 402 [1080p].mkv', torrent.EpisodeInfo(None, 5, False)),
+            ('[Group] Show Ep.01 [1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Show - 01 - 100 Years Later [1080p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[Group] Show - 2nd Season - 01 [1080p].mkv', torrent.EpisodeInfo(2, 1, False)),
+            ('[Group] Show S02 - 05 [1080p].mkv', torrent.EpisodeInfo(2, 5, False)),
+            ('[Judas] Show - S01E01v2 [1080p][HEVC x265 10bit].mkv', torrent.EpisodeInfo(1, 1, False)),
+            ('[Group] Show S1E01 [1080p].mkv', torrent.EpisodeInfo(1, 1, False)),
+            ("JoJo's Bizarre Adventure - Part 3 - Stardust Crusaders - 01 [1080p].mkv", torrent.EpisodeInfo(None, 1, False)),
+            ('Monster.2004.S01E01.1080p.BluRay.DUAL.FLAC.2.0.x264-Kitsune.mkv', torrent.EpisodeInfo(1, 1, False)),
+            ('Monster.2004.S01.E01.1080p.BluRay.x264-Kitsune.mkv', torrent.EpisodeInfo(1, 1, False)),
+            ('Cowboy.Bebop.1998.EP01.1080p.BluRay.x264-Group.mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('Death.Note.2006.01.1080p.BluRay.x264-Group.mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('Show/Season 1/Show - 01.mkv', torrent.EpisodeInfo(1, 1, False)),
+            ('Show/Temporada 2/Show - 05.mkv', torrent.EpisodeInfo(2, 5, False)),
+            ('Show/3rd Season/Show - 12.mkv', torrent.EpisodeInfo(3, 12, False)),
+            ('Show/S02/01.mkv', torrent.EpisodeInfo(2, 1, False)),
+            ('Show/Specials/Show - SP01.mkv', torrent.EpisodeInfo(None, 1, True)),
+            ('Show/Creditless/OP 01.mkv', torrent.EpisodeInfo(None, 1, True)),
+            ('Show/Extras/Show - NCOP1.mkv', torrent.EpisodeInfo(None, None, True)),
+            ('Show/Extras/Show - NCED02.mkv', torrent.EpisodeInfo(None, None, True)),
+            ('Show/Extras/Show - PV01.mkv', torrent.EpisodeInfo(None, None, True)),
+            ('Show/Extras/Show - Menu 01.mkv', torrent.EpisodeInfo(None, None, True)),
+            ('Show/OVAs/Show - OVA 01.mkv', torrent.EpisodeInfo(None, 1, True)),
+            ('Show/OAD/Show - OAD 02.mkv', torrent.EpisodeInfo(None, 2, True)),
+            ('Show/Movies/Show - The Movie [BD 1080p].mkv', torrent.EpisodeInfo(None, None, True)),
+            ('Show/Show - 12.5 [1080p].mkv', torrent.EpisodeInfo(None, 12, True)),
+            ('Show/Show - 12_5 [1080p].mkv', torrent.EpisodeInfo(None, 12, True)),
+            ('Show/07.5.mkv', torrent.EpisodeInfo(None, 7, True)),
+            ('Show/Show - S01E07.5 [1080p].mkv', torrent.EpisodeInfo(1, 7, True)),
+            ('Show/Show - S01E00 [1080p].mkv', torrent.EpisodeInfo(1, 0, False)),
+            ('Show/BDMV/STREAM/00001.m2ts', torrent.EpisodeInfo(None, 1, False)),
+            ('[AnimesTelecine] Naruto Shippuden - Episódio 001 [720p].mkv', torrent.EpisodeInfo(None, 1, False)),
+            ('[AnimesHouse] One Piece - Episodio 1000 [1080p].mp4', torrent.EpisodeInfo(None, 1000, False)),
+            ('[FansubBR] Bleach - Capítulo 15 [BD 1080p].mkv', torrent.EpisodeInfo(None, 15, False)),
+            ('[SubBR] Cavaleiros do Zodíaco - Ep 01 [480p].avi', torrent.EpisodeInfo(None, 1, False)),
+            (
+                '[Group] Show S01-S02 Complete/Season 2/[Group] Show 04 [BDRip 1920x1080 x264 10-bit].mkv',
+                torrent.EpisodeInfo(2, 4, False),
+            ),
+        ]
+        for path, expected in cases:
+            with self.subTest(path=path):
+                self.assertEqual(torrent.parse_episode_info(path), expected)
+
+    def test_nyaa_matches_episode_is_batch_and_season_matrix(self):
+        match_cases = [
+            ('[GSK_kun] Ao Haru Ride 01 [BDRip 1920x1080 x264 FLAC] [A1CEE1EB]', 1, True),
+            ('[GSK_kun] Ao Haru Ride 01 [BDRip 1920x1080 x264 FLAC] [A1CEE1EB]', 1080, False),
+            ('[GSK_kun] Ao Haru Ride 01 [BDRip 1920x1080 x264 FLAC] [A1CEE1EB]', 1920, False),
+            ('[Beatrice-Raws] Your Lie in April 01 [BDRip 1920x1080 x264 10-bit FLAC]', 1, True),
+            ('[Beatrice-Raws] Your Lie in April 01 [BDRip 1920x1080 x264 10-bit FLAC]', 10, False),
+            ('[Kamigami] Steins;Gate 01 [BD 1920x1080 x264 Hi10P FLAC]', 10, False),
+            ('[Moozzi2] Ao Haru Ride 01 (BD 1920x1080 x.264 FLAC)', 1, True),
+            ('[Moozzi2] Ao Haru Ride 01 (BD 1920x1080 x.264 FLAC)', 264, False),
+            ('[Moozzi2] Ao Haru Ride 05 (BD 1920x1080 x.264 FLACx2)', 5, True),
+            ('[Moozzi2] Ao Haru Ride 05 (BD 1920x1080 x.264 FLACx2)', 2, False),
+            ('[Group] Show 01 [BDRip 1920x1080 x264 60fps FLAC]', 60, False),
+            ('[Group] Show 01 [BDRip 1080p x264-10bit FLAC]', 10, False),
+            ('[Group] Show 01 [BDRip 1080p H264 AAC-2.0]', 2, False),
+            ('[Group] Show 01 [BDRip 1080p x265 AC3-5.1]', 5, False),
+            ('[Group] Show 01 (Dual_Audio_BD1080p_x265_10bit)', 1080, False),
+            ('[Group] Show 01 (Dual_Audio_BD1080p_x265_10bit)', 10, False),
+            ('[Group] Show 01 [UHD BDRip 3840x2160 HEVC 10bit HDR10 FLAC]', 10, False),
+            ('[Group] Show 01v2 [BDRip 1920x1080 x264 FLAC]', 1, True),
+            ('[Group] Show 01v2 [BDRip 1920x1080 x264 FLAC]', 2, False),
+            ('[VCB-Studio] Violet Evergarden [01][Ma10p_1080p][x265_flac]', 1, True),
+            ('[VCB-Studio] Violet Evergarden [01][Ma10p_1080p][x265_flac]', 10, False),
+            ('[VCB-Studio] Violet Evergarden [01][Ma10p_1080p][x265_flac]', 1080, False),
+            ('[VCB-Studio] Violet Evergarden [01][Ma10p_1080p][x265_flac]', 265, False),
+            ('[VCB-Studio] Kaguya-sama [01][Ma444-10p_1080p][x265_flac]', 10, False),
+            ('[SubsPlease] 2.5 Dimensional Seduction - 01 (1080p)', 1, True),
+            ('[SubsPlease] 2.5 Dimensional Seduction - 01 (1080p)', 2, False),
+            ('[SubsPlease] 2.5 Dimensional Seduction - 01 (1080p)', 5, False),
+            ('[Erai-raws] Black Clover (TV) - 026 [1080p][Multiple Subtitle][E720C810]', 26, True),
+            ('[Erai-raws] Black Clover (TV) - 026 [1080p][Multiple Subtitle][E720C810]', 720, False),
+            ('[GSK_kun] Ao Haru Ride 04 [BDRip 1920x1080 x264 FLAC] [E8106E24]', 4, True),
+            ('[GSK_kun] Ao Haru Ride 04 [BDRip 1920x1080 x264 FLAC] [E8106E24]', 8106, False),
+            ('[Zero-Raws] Code Geass Hangyaku no Lelouch R2 04 RAW (D-TBS DivX6.8.2 1280x720)', 4, True),
+            ('[Zero-Raws] Code Geass Hangyaku no Lelouch R2 04 RAW (D-TBS DivX6.8.2 1280x720)', 6, False),
+            ('[Az] Clannad After Story - Another World - Kyou Chapter [1080p AAC 320k 5.1]', 320, False),
+            ('[EG]Gurren_Lagann_22_BD_V2(720p_10bit)[89529968]', 22, True),
+            ('[EG]Gurren_Lagann_22_BD_V2(720p_10bit)[89529968]', 2, False),
+        ]
+        for title, ep, expected in match_cases:
+            with self.subTest(title=title, episode=ep):
+                self.assertEqual(nyaa.matches_episode(title, ep), expected)
+
+        batch_title_cases = [
+            ('[VCB-Studio] Violet Evergarden [Ma10p_1080p][BDRip][01-13+OVA]', True),
+            ('[Erai-raws] Fullmetal Alchemist - Brotherhood - 01 ~ 64 [1080p]', True),
+            ('[Judas] Steins;Gate (Season 1) [BD 1080p]', True),
+            ('[Group] Show Complete [BD 1080p]', True),
+            ('[Group] Show Batch [1080p]', True),
+            ('[Group] Show S01 [BD 1080p]', True),
+            ('[Group] Show S01-S03 [BD 1080p]', True),
+            ('[Group] Show 12 Episodes [1080p]', True),
+            ('[SubsPlease] Show - 01 (1080p) [1A2B3C4D]', False),
+            ('[SubsPlease] 86 - Eighty Six - 01 (1080p) [1A2B3C4D]', False),
+            ('[Beatrice-Raws] Your Lie in April 01 [BDRip 1920x1080 x264 10-bit FLAC]', False),
+            ('[Group] Show S01E01 [1080p]', False),
+            ('[Group] Show S01 - 05 [1080p]', False),
+        ]
+        for title, expected in batch_title_cases:
+            with self.subTest(batch_title=title):
+                self.assertEqual(nyaa.is_batch_title(title), expected)
+
+        self.assertEqual(nyaa.season_number_from_title('Show 2nd Season - 01'), 2)
+        self.assertEqual(nyaa.season_number_from_title('Show - 3rd Season'), 3)
+        self.assertEqual(nyaa.season_number_from_title('Show Season 2'), 2)
+        self.assertIsNone(nyaa.season_number_from_title('Show Season - 01'))
+
+
 if __name__ == '__main__':
     unittest.main()

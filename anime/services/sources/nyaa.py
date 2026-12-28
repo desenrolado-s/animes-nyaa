@@ -300,9 +300,9 @@ def is_batch_title(title: str) -> bool:
 
 def season_number_from_title(title: str) -> int | None:
     """Return an explicit season number from a catalogue title, if present."""
-    match = re.search(r'\bseason[ ._-]*0*(\d{1,2})\b', title, re.IGNORECASE)
+    match = re.search(r'\b0*(\d{1,2})(?:st|nd|rd|th)[ ._-]*season\b', title, re.IGNORECASE)
     if not match:
-        match = re.search(r'\b0*(\d{1,2})(?:st|nd|rd|th)[ ._-]*season\b', title, re.IGNORECASE)
+        match = re.search(r'\bseason(?:[ ._]+|-(?!\s))?0*(\d{1,2})\b', title, re.IGNORECASE)
     if not match:
         match = re.search(r'(?:^|\s)S0*(\d{1,2})(?=$|\s)', title, re.IGNORECASE)
     return int(match.group(1)) if match else None
@@ -410,14 +410,22 @@ def search_batches_for_queries(
 
 
 _EPISODE_TECH_NOISE_RE = re.compile(
-    r'\[[0-9A-Fa-f]{8}\]'
-    r'|\b(?:x|h\.?)26[45]\b'
-    r'|\b(?:av1|hevc(?:-\d+b(?:it)?)?|avc|flac|opus|ac3|eac3|mp4|mkv)\b'
-    r'|\b(?:aac|ddp?|dts)\s*\d+(?:\.\d+)?\b'
-    r'|\b\d{1,2}bit\b'
+    r'[\[(][0-9A-Fa-f]{8}[\])]'
+    r'|[\[(]\s*(?:19|20)\d{2}\s*[\])]'
+    r'|(?<![a-zA-Z0-9])(?:x\.?|h\.?)26[45](?:[-_]?(?:8|10|12)b(?:it)?)?(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])(?:av1|vp9|hevc(?:[-_]?(?:8|10|12)b(?:it)?)?|avc|mp3|mp4|mkv|m2ts)(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])(?:divx|xvid)\s*\d+(?:\.\d+)*(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])(?:\d+x?)?(?:flac|opus|aac|e-?ac-?3|ac-?3|ddp?|dts(?:-?hd(?:\s*ma)?)?|truehd|lpcm|alac)(?:x\d+|[-_\s]*\d\.\d|\d(?:\.\d)?)?(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])(?:ma(?:in)?(?:444)?[-_]?\d{1,2}p?|hi(?:10|444)p{0,2}|yuv\d{3}p\d{0,2}|hdr10\+?)(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])\d{1,2}-?bit(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])(?:8|10|12)b(?=\s*[\])]|[_ .\-]+(?:flac|aac|opus|ac3|eac3|dts|hevc|x26|av1|1080|720|2160))'
     r'|(?<!\d)\d{3,4}\s*[x×]\s*\d{3,4}[pi]?(?!\d)'
-    r'|\b\d{3,4}[pi]\b'
-    r'|\b\d\.\d\b',
+    r'|(?<!\d)\d{3,4}[pi](?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])\d{2,4}k(?:bps)?(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])(?:23\.976|24|25|29\.97|30|50|59\.94|60|120)fps(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])4K(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])v\d(?![a-zA-Z0-9])'
+    r'|(?<![a-zA-Z0-9])\d\.\d(?![a-zA-Z0-9])',
     re.IGNORECASE,
 )
 
@@ -437,10 +445,10 @@ def matches_episode(title: str, number: int | str, season: int | None = None) ->
     if season_episode:
         return (int(season_episode.group(2)) == number and
                 (season is None or int(season_episode.group(1)) == season))
-    explicit_episode = re.search(r'\b(?:EP(?:ISODE)?|E)[ ._-]*0?(\d{1,4})(?!\d)', title, re.IGNORECASE)
+    cleaned = _EPISODE_TECH_NOISE_RE.sub(' ', title)
+    explicit_episode = re.search(r'\b(?:EP(?:ISODE)?|E)[ ._-]*0?(\d{1,4})(?!\d)', cleaned, re.IGNORECASE)
     if explicit_episode:
         return int(explicit_episode.group(1)) == number
-    cleaned = _EPISODE_TECH_NOISE_RE.sub(' ', title)
     after_separator = re.search(
         r'[-~–][\s._]*0*(\d{1,4})(?:v\d+)?(?=\s|[._\[(]|$)', cleaned, re.IGNORECASE,
     )
