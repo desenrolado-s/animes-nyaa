@@ -327,6 +327,7 @@ _TECH_NOISE_RE = re.compile(
     r'|\b(?:av1|hevc(?:-\d+b(?:it)?)?|avc|flac|opus|ac3|eac3|mp4|mkv)\b'
     r'|\b(?:aac|ddp?|dts)\s*\d+(?:\.\d+)?\b'
     r'|\b\d{1,2}bit\b'
+    r'|(?<!\d)\d{3,4}\s*[x×]\s*\d{3,4}[pi]?(?!\d)'
     r'|\b\d{3,4}[pi]\b'
     r'|\b\d\.\d\b'
     r'|\b4-?koma\b',

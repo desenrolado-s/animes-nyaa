@@ -45,6 +45,9 @@ class SearchParsingTests(unittest.TestCase):
         self.assertFalse(nyaa.matches_episode('[SubsPlease] Show - 11 (1080p) [AAC2.0][AV1][10bit][DDP5.1]', 5))
         self.assertFalse(nyaa.matches_episode('[SubsPlease] Show - 11 (1080p) [AAC2.0][AV1][10bit][DDP5.1]', 10))
         self.assertTrue(nyaa.matches_episode('[SubsPlease] Show - 11v2 (1080p) [AV1]', 11))
+        self.assertTrue(nyaa.matches_episode('[GSK_kun] Ao Haru Ride 01 [BDRip 1920x1080 x264 FLAC] [A1CEE1EB]', 1))
+        self.assertFalse(nyaa.matches_episode('[GSK_kun] Ao Haru Ride 01 [BDRip 1920x1080 x264 FLAC] [A1CEE1EB]', 1080))
+        self.assertFalse(nyaa.matches_episode('[GSK_kun] Ao Haru Ride 01 [BDRip 1920 x 1080 x264 FLAC] [A1CEE1EB]', 1080))
         self.assertEqual(nyaa.strip_season_from_title('Solo Leveling Season 2 -Arise from the Shadow-'), 'Solo Leveling')
         self.assertEqual(
             nyaa.strip_season_from_title('Kaguya-sama: Love is War -Ultra Romantic-'),
@@ -360,6 +363,24 @@ class SearchParsingTests(unittest.TestCase):
         self.assertEqual(
             torrent.parse_episode_info('[Erai-raws] 86 Part 2/[Erai-raws] 86 Part 2 - SP [1080p].mkv'),
             torrent.EpisodeInfo(season=None, episode=None, is_extra=True),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info(
+                'Ao haru ride/[GSK_kun] Ao Haru Ride 01 [BDRip 1920x1080 x264 FLAC] [A1CEE1EB].mkv'
+            ),
+            torrent.EpisodeInfo(season=None, episode=1, is_extra=False),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info(
+                'Ao haru ride/[GSK_kun] Ao Haru Ride 11 [BDRip 1920x1080 x264 FLAC] [4686B677].mkv'
+            ),
+            torrent.EpisodeInfo(season=None, episode=11, is_extra=False),
+        )
+        self.assertEqual(
+            torrent.parse_episode_info(
+                'Ao haru ride/[GSK_kun] Ao Haru Ride OVA 01 [BDRip 1920x1080 x264 FLAC] [1234ABCD].mkv'
+            ),
+            torrent.EpisodeInfo(season=None, episode=1, is_extra=True),
         )
 
 
