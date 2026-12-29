@@ -14,9 +14,9 @@ from typing import Any
 
 from ..storage import settings
 
-# TODO: Set the official Discord Application ID from the Discord Developer Portal.
-# Can also be overridden via ANIME_NYAA_DISCORD_CLIENT_ID or settings.json ("discord_client_id").
-DEFAULT_DISCORD_CLIENT_ID = ''
+# NOTE: Official Discord Application ID from the Discord Developer Portal.
+# Can be overridden via ANIME_NYAA_DISCORD_CLIENT_ID or settings.json ("discord_client_id").
+DEFAULT_DISCORD_CLIENT_ID = '1587525663991267424'
 
 OP_HANDSHAKE = 0
 OP_FRAME = 1
