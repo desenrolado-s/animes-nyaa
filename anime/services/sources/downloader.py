@@ -49,7 +49,7 @@ def extract_info_hash(magnet: str) -> str:
         if len(raw_hash) == 32:
             try:
                 return base64.b32decode(raw_hash.upper()).hex()
-            except Exception:
+            except ValueError:
                 pass
         return raw_hash.lower()
     # Fallback for non-btih magnets or identifiers
@@ -639,33 +639,22 @@ def download_torrent_file(
     cancel_event: threading.Event | None = None,
     process_callback: Callable[[subprocess.Popen[str]], None] | None = None,
 ) -> Path:
-    """Download a torrent file into dest_path via anime-stream or WebTorrent fallback."""
+    """Download a torrent file into dest_path via anime-stream."""
     dest = Path(dest_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = Path(f'{dest}.part')
 
     streamer = torrent.find_streamer_executable()
+    if not streamer:
+        raise RuntimeError('Componente de streaming (anime-stream) não foi encontrado. Reinstale o aplicativo.')
     env = dict(child_env) if child_env is not None else os.environ.copy()
-    if streamer:
-        webtorrent = None
-        node = None
-    else:
-        webtorrent = shutil.which('webtorrent')
-        node = shutil.which('node')
-        if not webtorrent or not node:
-            raise RuntimeError('Componente de streaming (anime-stream) não foi encontrado. Reinstale o aplicativo.')
 
     temporary_root = settings.temporary_directory()
     temporary_root.mkdir(parents=True, exist_ok=True)
     temp_dir = Path(tempfile.mkdtemp(prefix='anime-nyaa-dl-', dir=temporary_root))
 
     index_arg = str(file_index) if file_index is not None else '-1'
-    if streamer:
-        command = [streamer, 'download', magnet, index_arg, str(temp_dir), str(dest)]
-    else:
-        helper = Path(__file__).resolve().parent.parent / 'stream_episode.mjs'
-        env['ANIME_NYAA_DOWNLOAD_DEST'] = str(dest)
-        command = [str(node), str(helper), str(webtorrent), magnet, index_arg, str(temp_dir), 'mpv']
+    command = [streamer, 'download', magnet, index_arg, str(temp_dir), str(dest)]
 
     process = subprocess.Popen(
         command,

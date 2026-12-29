@@ -242,13 +242,9 @@ def list_video_files(
             if on_status is not None:
                 on_status('Arquivo .torrent indisponível; conectando à rede BitTorrent…')
     streamer = find_streamer_executable()
-    if streamer:
-        command = [streamer, 'list', magnet]
-    else:
-        executable = shutil.which('webtorrent')
-        if not executable:
-            raise RuntimeError('Instale anime-stream ou webtorrent-cli para ver os episódios deste batch.')
-        command = [executable, magnet, '--select', 'list', '--quiet', '--port', '0']
+    if not streamer:
+        raise RuntimeError('Componente de streaming (anime-stream) não foi encontrado. Reinstale o aplicativo.')
+    command = [streamer, 'list', magnet]
     if on_status is not None:
         on_status('Conectando aos peers do torrent para ler os arquivos…')
     with tempfile.TemporaryDirectory(prefix='anime-nyaa-list-') as temp_dir:
@@ -267,8 +263,6 @@ def list_video_files(
     files: list[BatchFile] = []
     video_exts = tuple(VIDEO_EXTENSIONS)
     for line in stdout.splitlines():
-        # webtorrent-cli may decorate its index/size with terminal color codes,
-        # depending on the version and how it detects the calling terminal.
         line = _ANSI_ESCAPE.sub('', line).strip()
         match = re.match(r'^(\d+)\s+(.+?)\s+\(([^()]*)\)\s*$', line)
         if not match:
@@ -532,17 +526,10 @@ def acquire_torrent_stream_url(
     temp_dir = Path(tempfile.mkdtemp(prefix='anime-nyaa-srv-', dir=temp_root))
     env = os.environ.copy()
 
-    if streamer and _streamer_supports_serve(streamer):
-        command = [streamer, 'serve', magnet_clean, index_arg, str(temp_dir)]
-    else:
-        webtorrent = shutil.which('webtorrent')
-        node = shutil.which('node')
-        if not webtorrent or not node:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-            raise RuntimeError('Instale anime-stream ou webtorrent-cli para inspecionar torrents sem baixar.')
-        helper = Path(__file__).resolve().parent.parent / 'stream_episode.mjs'
-        env['ANIME_NYAA_SERVE_ONLY'] = '1'
-        command = [str(node), str(helper), str(webtorrent), magnet_clean, index_arg, str(temp_dir), 'mpv']
+    if not streamer or not _streamer_supports_serve(streamer):
+        shutil.rmtree(temp_dir, ignore_errors=True)
+        raise RuntimeError('Componente de streaming (anime-stream) não foi encontrado. Reinstale o aplicativo.')
+    command = [streamer, 'serve', magnet_clean, index_arg, str(temp_dir)]
 
     if on_status is not None:
         on_status('Conectando aos peers do torrent…')

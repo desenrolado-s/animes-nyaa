@@ -4,7 +4,6 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[
-        ('anime/services/stream_episode.mjs', 'anime/services'),
         ('anime/ui/compiled/*.ui', 'anime/ui/compiled'),
         ('anime/ui/styles/*.css', 'anime/ui/styles'),
     ],

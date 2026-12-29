@@ -1,14 +1,28 @@
 """Persistent application preferences."""
+import copy
 import json
 import os
 from pathlib import Path
 import shutil
+import threading
 import time
 
 
 DEFAULT_TEMP_DIRECTORY = Path('/tmp')
 DEFAULT_WATCHED_THRESHOLD_PERCENT = 80
 DEFAULT_MCP_HTTP_PORT = 47832
+
+_CACHE_LOCK = threading.Lock()
+_CACHE_KEY: tuple[str, int, int] | None = None
+_CACHE_VALUE: dict | None = None
+
+
+def clear_cache():
+    """Clear the in-memory settings cache."""
+    global _CACHE_KEY, _CACHE_VALUE
+    with _CACHE_LOCK:
+        _CACHE_KEY = None
+        _CACHE_VALUE = None
 
 
 def settings_path():
@@ -17,13 +31,9 @@ def settings_path():
 
 def temporary_directory():
     """Return the selected temporary download directory, or /tmp by default."""
-    try:
-        value = json.loads(settings_path().read_text(encoding='utf-8'))
-        directory = value.get('temporary_directory') if isinstance(value, dict) else None
-        if directory:
-            return Path(directory).expanduser()
-    except (OSError, ValueError):
-        pass
+    directory = load().get('temporary_directory')
+    if directory:
+        return Path(directory).expanduser()
     return DEFAULT_TEMP_DIRECTORY
 
 
@@ -223,11 +233,25 @@ def set_discord_client_id(client_id):
 
 
 def load():
+    global _CACHE_KEY, _CACHE_VALUE
+    path = settings_path()
     try:
-        value = json.loads(settings_path().read_text(encoding='utf-8'))
+        st = path.stat()
+    except OSError:
+        return {}
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _CACHE_LOCK:
+        if _CACHE_KEY == key and _CACHE_VALUE is not None:
+            return copy.deepcopy(_CACHE_VALUE)
+    try:
+        value = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return {}
-    return value if isinstance(value, dict) else {}
+    parsed = value if isinstance(value, dict) else {}
+    with _CACHE_LOCK:
+        _CACHE_KEY = key
+        _CACHE_VALUE = copy.deepcopy(parsed)
+    return parsed
 
 
 def set_temporary_directory(directory):
@@ -335,9 +359,22 @@ def set_my_list_view(view):
 
 
 def _save(value):
+    global _CACHE_KEY, _CACHE_VALUE
     path = settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
     os.chmod(temporary, 0o600)
     os.replace(temporary, path)
+    try:
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    with _CACHE_LOCK:
+        if key is not None and isinstance(value, dict):
+            _CACHE_KEY = key
+            _CACHE_VALUE = copy.deepcopy(value)
+        else:
+            _CACHE_KEY = None
+            _CACHE_VALUE = None

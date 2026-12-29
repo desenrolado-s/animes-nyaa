@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import itertools
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,9 @@ from .ui.shortcuts import ShortcutsUI
 
 if TYPE_CHECKING:
     from .services.sources.models import BatchItem
+
+
+_SMOKE_APP_COUNTER = itertools.count(1)
 
 
 class AnimeApp(
@@ -100,11 +104,16 @@ class AnimeApp(
         results: list[BatchItem]
         current_anime: dict[str, Any] | None
         current_playback_session_id: int | None
+        _playback_banner_session_id: int | None
         cancelled_playback_sessions: set[int]
 
     # Startup, lifecycle & bundled icons
     def __init__(self, smoke=False):
-        Adw.Application.__init__(self, application_id='io.github.desenrolado_s.AnimeNyaa')
+        if smoke:
+            smoke_id = f'io.github.desenrolado_s.AnimeNyaa.Smoke{next(_SMOKE_APP_COUNTER)}'
+            Adw.Application.__init__(self, application_id=smoke_id, flags=Gio.ApplicationFlags.NON_UNIQUE)
+        else:
+            Adw.Application.__init__(self, application_id='io.github.desenrolado_s.AnimeNyaa')
         self.smoke = smoke
         self.smoke_error = None
         self.results = []
@@ -117,6 +126,7 @@ class AnimeApp(
         self.active_query = ''
         self.playback_session_counter = 0
         self.current_playback_session_id = None
+        self._playback_banner_session_id = None
         self._loading_direct_url = None
         self._active_mpv_ipc_socket = None
         self._active_playback_info = None
@@ -675,6 +685,7 @@ class AnimeApp(
     def show_playback_status(self, title, status_text, process=None, session_id=None):
         self.playback_process = process
         self.current_playback_session_id = session_id
+        self._playback_banner_session_id = session_id
         if getattr(self, 'playback_dismiss_timeout', 0):
             GLib.source_remove(self.playback_dismiss_timeout)
             self.playback_dismiss_timeout = 0
@@ -686,7 +697,8 @@ class AnimeApp(
         self.playback_revealer.set_reveal_child(True)
 
     def update_playback_status(self, status_text, is_playing=False, session_id=None):
-        if session_id is not None and session_id != self.current_playback_session_id:
+        banner_sid = getattr(self, '_playback_banner_session_id', None)
+        if session_id is not None and session_id != banner_sid:
             return False
         self.playback_status_label.set_text(status_text)
         if is_playing:
@@ -701,10 +713,15 @@ class AnimeApp(
         return False
 
     def dismiss_playback_status(self, session_id=None):
-        if session_id is not None and session_id != self.current_playback_session_id:
+        banner_sid = getattr(self, '_playback_banner_session_id', None)
+        if session_id is not None and session_id != banner_sid:
             return False
+        if getattr(self, 'playback_dismiss_timeout', 0):
+            GLib.source_remove(self.playback_dismiss_timeout)
+            self.playback_dismiss_timeout = 0
+        self._playback_banner_session_id = None
+        self.playback_spinner.stop()
         self.playback_revealer.set_reveal_child(False)
-        self.playback_dismiss_timeout = 0
         self._loading_direct_url = None
         return False
 
@@ -717,6 +734,8 @@ class AnimeApp(
             proc = self.playback_process
             cur_sid = self.current_playback_session_id
             if proc is None:
+                if session_id is None or session_id == getattr(self, '_playback_banner_session_id', None):
+                    self.dismiss_playback_status()
                 return {'stopped': False, 'reason': 'Nenhuma sessão de reprodução ativa.', 'remaining_players': 0}
             if cur_sid:
                 self.cancelled_playback_sessions.add(cur_sid)
@@ -735,7 +754,7 @@ class AnimeApp(
         removed = self._unregister_playback_session(target_sid)
         proc = (removed or sess).get('process')
         self._terminate_process_group(proc)
-        if not self._playback_sessions:
+        if not self._playback_sessions or target_sid == getattr(self, '_playback_banner_session_id', None):
             self.dismiss_playback_status()
         remaining = len(self._playback_sessions_snapshot())
         self.show_notice('Reprodução cancelada.')
@@ -766,7 +785,12 @@ class AnimeApp(
         return {'stopped': bool(closed_ids), 'closed_session_ids': closed_ids, 'remaining_players': 0}
 
     def cancel_current_playback(self):
-        return self.terminate_playback_session(self.current_playback_session_id)
+        target_sid = getattr(self, '_playback_banner_session_id', None)
+        if target_sid is None:
+            target_sid = self.current_playback_session_id
+        result = self.terminate_playback_session(target_sid)
+        self.dismiss_playback_status()
+        return result
 
     # Settings dialog, language reload & integrations
     def show_settings(self):

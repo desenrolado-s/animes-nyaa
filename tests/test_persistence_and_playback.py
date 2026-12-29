@@ -236,6 +236,101 @@ class PlaybackStatusTests(unittest.TestCase):
         tracker.dismiss_playback_status(session_id=2)
         tracker.playback_revealer.set_reveal_child.assert_called_with(False)
 
+    def test_settings_load_caches_by_mtime_and_returns_isolated_copies(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            settings.clear_cache()
+            settings.set_language('pt')
+            first = settings.load()
+            self.assertEqual(first.get('language'), 'pt')
+
+            # Mutating returned dict must not corrupt cached state.
+            first['language'] = 'mutated'
+            first['nested'] = {'a': 1}
+            with patch.object(Path, 'read_text', side_effect=AssertionError('unexpected disk read')):
+                second = settings.load()
+                self.assertEqual(second.get('language'), 'pt')
+                self.assertNotIn('nested', second)
+
+            # Updating through setter refreshes cache immediately.
+            settings.set_language('en')
+            self.assertEqual(settings.language(), 'en')
+            settings.clear_cache()
+
+    def test_playback_banner_dismiss_after_unregister_and_cancel_edge_cases(self):
+        from anime.application import AnimeApp
+        from anime.services.playback import playback_sessions
+
+        class _Harness:
+            show_playback_status = AnimeApp.show_playback_status
+            update_playback_status = AnimeApp.update_playback_status
+            dismiss_playback_status = AnimeApp.dismiss_playback_status
+            terminate_playback_session = AnimeApp.terminate_playback_session
+            cancel_current_playback = AnimeApp.cancel_current_playback
+            _apply_active_session_aliases = AnimeApp._apply_active_session_aliases
+            _register_playback_session = AnimeApp._register_playback_session
+            _unregister_playback_session = AnimeApp._unregister_playback_session
+            _playback_sessions_snapshot = AnimeApp._playback_sessions_snapshot
+            _get_playback_session_snapshot = AnimeApp._get_playback_session_snapshot
+            _terminate_process_group = AnimeApp._terminate_process_group
+
+            def __init__(self):
+                self._session_manager = playback_sessions.PlaybackSessionManager(
+                    killpg_fn=lambda _pgid, _sig: (_ for _ in ()).throw(OSError('no pgid')),
+                )
+                self._playback_sessions = self._session_manager.sessions
+                self.cancelled_playback_sessions = self._session_manager.cancelled
+                self.current_playback_session_id = None
+                self._playback_banner_session_id = None
+                self.playback_process = None
+                self.playback_dismiss_timeout = 0
+                self._loading_direct_url = None
+                self._active_mpv_ipc_socket = None
+                self._active_playback_info = None
+                self.playback_title_label = MagicMock()
+                self.playback_status_label = MagicMock()
+                self.playback_spinner = MagicMock()
+                self.playback_cancel_button = MagicMock()
+                self.playback_revealer = MagicMock()
+                self.notices = []
+
+            def show_notice(self, msg):
+                self.notices.append(msg)
+
+        app = _Harness()
+        proc1 = MagicMock(pid=1001)
+        proc2 = MagicMock(pid=1002)
+
+        # 1) Dismiss still closes the banner after the session was already unregistered.
+        app._register_playback_session(1, {'process': proc1})
+        app.show_playback_status('Ep 1', 'Conectando…', proc1, session_id=1)
+        app._unregister_playback_session(1)
+        self.assertIsNone(app.current_playback_session_id)
+        app.dismiss_playback_status(1)
+        app.playback_revealer.set_reveal_child.assert_called_with(False)
+        app.playback_spinner.stop.assert_called()
+
+        # 2) Clicking X on an orphaned banner with no active session still closes it.
+        app.playback_revealer.reset_mock()
+        app.show_playback_status('Ep 1', 'Conectando…', None, session_id=1)
+        app.current_playback_session_id = None
+        app.playback_process = None
+        res = app.cancel_current_playback()
+        self.assertFalse(res['stopped'])
+        app.playback_revealer.set_reveal_child.assert_called_with(False)
+
+        # 3) Cancelling the banner session while another session stays alive still hides the banner.
+        app.playback_revealer.reset_mock()
+        app._register_playback_session(1, {'process': proc1})
+        app._register_playback_session(2, {'process': proc2})
+        app.show_playback_status('Ep 2', 'Conectando…', proc2, session_id=2)
+        res = app.cancel_current_playback()
+        self.assertTrue(res['stopped'])
+        self.assertEqual(res['session_id'], 2)
+        self.assertEqual(res['remaining_players'], 1)
+        proc2.terminate.assert_called_once()
+        proc1.terminate.assert_not_called()
+        app.playback_revealer.set_reveal_child.assert_called_with(False)
+
 
 if __name__ == '__main__':
     unittest.main()

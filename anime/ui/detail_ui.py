@@ -622,7 +622,8 @@ class DetailUI:
         self.episode_rendered_count = 0
         self.episode_search.set_visible(bool(count))
         self.episode_content.set_visible_child_name('list' if count else 'empty')
-        self.episode_search.set_text('')
+        if self.episode_search.get_text():
+            self.episode_search.set_text('')
         self.load_more_episodes()
 
     def _connect_scroll_loader(self: AnimeAppProtocol, scroller, loader):
@@ -905,6 +906,8 @@ class DetailUI:
 
     def filter_episodes(self: AnimeAppProtocol, *_args):
         query = self.episode_search.get_text().strip().lower()
+        if not query and not getattr(self, 'episode_filter_query', '') and self.episode_rows:
+            return
         self.episode_filter_query = query
         count = getattr(self, 'episode_count', 0)
         titles = getattr(self, 'current_episode_titles', {})
