@@ -130,6 +130,18 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                 </child>
               </object>
             </child>
+            <child>
+              <object class="AdwActionRow" id="discord_rpc_episode_cover_row">
+                <property name="title" translatable="yes">Usar capa do episódio no Discord</property>
+                <property name="subtitle" translatable="yes">Exibe a miniatura do episódio no lugar da capa do anime quando disponível.</property>
+                <property name="activatable-widget">discord_rpc_episode_cover_switch</property>
+                <child type="suffix">
+                  <object class="GtkSwitch" id="discord_rpc_episode_cover_switch">
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+              </object>
+            </child>
           </object>
         </child>
         <child>

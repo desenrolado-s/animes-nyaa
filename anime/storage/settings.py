@@ -216,6 +216,19 @@ def set_discord_rpc_show_paused(show):
     _save(value)
 
 
+def discord_rpc_use_episode_cover():
+    """Return whether Discord Rich Presence should prefer the episode thumbnail over the anime cover."""
+    raw = load().get('discord_rpc_use_episode_cover')
+    return False if raw is None else bool(raw)
+
+
+def set_discord_rpc_use_episode_cover(use_episode_cover):
+    """Persist whether Discord Rich Presence should prefer the episode thumbnail over the anime cover."""
+    value = load()
+    value['discord_rpc_use_episode_cover'] = bool(use_episode_cover)
+    _save(value)
+
+
 def discord_client_id():
     """Return an optional user-configured Discord Application ID override."""
     return str(load().get('discord_client_id') or '').strip()

@@ -77,6 +77,12 @@ class DiscordRpcPayloadAndSettingsTests(unittest.TestCase):
             settings.set_discord_rpc_show_paused(False)
             self.assertFalse(settings.discord_rpc_show_paused())
 
+            self.assertFalse(settings.discord_rpc_use_episode_cover())
+            settings.set_discord_rpc_use_episode_cover(True)
+            self.assertTrue(settings.discord_rpc_use_episode_cover())
+            settings.set_discord_rpc_use_episode_cover(False)
+            self.assertFalse(settings.discord_rpc_use_episode_cover())
+
             self.assertEqual(settings.discord_client_id(), '')
             settings.set_discord_client_id('123456789012345678')
             self.assertEqual(settings.discord_client_id(), '123456789012345678')
@@ -111,11 +117,37 @@ class DiscordRpcPayloadAndSettingsTests(unittest.TestCase):
             now=1_700_000_000.0,
         )
         self.assertEqual(playing['type'], discord_rpc.ACTIVITY_TYPE_WATCHING)
+        self.assertEqual(playing['status_display_type'], discord_rpc.STATUS_DISPLAY_TYPE_DETAILS)
         self.assertEqual(playing['details'], "Frieren: Beyond Journey's End")
         self.assertEqual(playing['state'], 'Ep. 12/28 — A Real Hero')
         self.assertEqual(playing['timestamps'], {'start': 1_699_999_700, 'end': 1_700_001_140})
         self.assertEqual(playing['assets']['large_image'], 'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/frieren.jpg')
         self.assertEqual(playing['buttons'], [{'label': 'Ver no AniList', 'url': 'https://anilist.co/anime/154587'}])
+
+        with_ep_cover = discord_rpc.build_activity_payload(
+            anime_title='Frieren',
+            episode_number=12,
+            phase='playing',
+            cover_url='https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/frieren.jpg',
+            episode_cover_url='https://example.com/ep12.jpg',
+            use_episode_cover=True,
+            language='en',
+        )
+        self.assertEqual(with_ep_cover['assets']['large_image'], 'https://example.com/ep12.jpg')
+
+        fallback_ep_cover = discord_rpc.build_activity_payload(
+            anime_title='Frieren',
+            episode_number=12,
+            phase='playing',
+            cover_url='https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/frieren.jpg',
+            episode_cover_url='',
+            use_episode_cover=True,
+            language='en',
+        )
+        self.assertEqual(
+            fallback_ep_cover['assets']['large_image'],
+            'https://s4.anilist.co/file/anilistcdn/media/anime/cover/large/frieren.jpg',
+        )
 
         paused = discord_rpc.build_activity_payload(
             anime_title='Frieren',

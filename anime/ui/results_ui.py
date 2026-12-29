@@ -1709,6 +1709,7 @@ class ResultsUI:
         anime_title = None
         total_episodes = None
         cover_url = None
+        episode_cover_url = None
         site_url = None
         episode_title = None
         if isinstance(anime, dict):
@@ -1725,6 +1726,7 @@ class ResultsUI:
             site_url = anime.get('siteUrl')
         if use_current_anime and isinstance(episode_number, int):
             episode_title = getattr(self, 'current_episode_titles', {}).get(episode_number)
+            episode_cover_url = getattr(self, 'current_episode_covers', {}).get(episode_number)
         session_entry = {
             'session_id': session_id,
             'process': process,
@@ -1741,6 +1743,7 @@ class ResultsUI:
             'episode_title': episode_title,
             'anime_id': anime_id,
             'cover_url': cover_url,
+            'episode_cover_url': episode_cover_url,
             'site_url': site_url,
             'file_name': file_name,
             'stream_url': direct_url,

@@ -119,6 +119,17 @@ Adw.PreferencesWindow settings_window {
           valign: center;
         }
       }
+
+      Adw.ActionRow discord_rpc_episode_cover_row {
+        title: _("Usar capa do episódio no Discord");
+        subtitle: _("Exibe a miniatura do episódio no lugar da capa do anime quando disponível.");
+        activatable-widget: discord_rpc_episode_cover_switch;
+
+        [suffix]
+        Gtk.Switch discord_rpc_episode_cover_switch {
+          valign: center;
+        }
+      }
     }
 
     Adw.PreferencesGroup downloads_group {

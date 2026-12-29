@@ -76,6 +76,7 @@ class DiscordPresenceController:
         *,
         is_enabled: Callable[[], bool] | None = None,
         show_when_paused: Callable[[], bool] | None = None,
+        use_episode_cover: Callable[[], bool] | None = None,
         debounce_seconds: float = 0.5,
         drift_threshold_seconds: float = 1.5,
         drift_resync_cooldown_seconds: float = 5.0,
@@ -84,6 +85,7 @@ class DiscordPresenceController:
         self._client = client or discord_rpc.DiscordRpcClient()
         self._is_enabled = is_enabled or settings.discord_rpc_enabled
         self._show_when_paused = show_when_paused or settings.discord_rpc_show_paused
+        self._use_episode_cover = use_episode_cover or settings.discord_rpc_use_episode_cover
         self._debounce_seconds = max(0.0, float(debounce_seconds))
         self._drift_threshold = max(0.5, float(drift_threshold_seconds))
         self._drift_resync_cooldown = max(0.0, float(drift_resync_cooldown_seconds))
@@ -124,6 +126,7 @@ class DiscordPresenceController:
                 'total_episodes': entry.get('total_episodes'),
                 'episode_title': entry.get('episode_title'),
                 'cover_url': entry.get('cover_url'),
+                'episode_cover_url': entry.get('episode_cover_url'),
                 'site_url': entry.get('site_url'),
                 'ipc_socket': entry.get('ipc_socket'),
                 'phase': str(entry.get('phase') or 'loading'),
@@ -201,6 +204,16 @@ class DiscordPresenceController:
     def set_show_when_paused(self, show: bool) -> None:
         """React immediately when the user toggles showing paused status vs clearing on pause."""
         _ = show
+        with self._cond:
+            if self._shutdown:
+                return
+            self._dirty = True
+            self._force_push = True
+            self._cond.notify_all()
+
+    def set_use_episode_cover(self, use_episode_cover: bool) -> None:
+        """React immediately when the user toggles episode thumbnail vs anime cover."""
+        _ = use_episode_cover
         with self._cond:
             if self._shutdown:
                 return
@@ -317,6 +330,7 @@ class DiscordPresenceController:
             rec.get('total_episodes'),
             rec.get('episode_title'),
             rec.get('cover_url'),
+            rec.get('episode_cover_url'),
             rec.get('site_url'),
             int(float(rec.get('duration') or 0.0)),
         )
@@ -401,6 +415,7 @@ class DiscordPresenceController:
                 self._force_push = False
                 enabled = self._is_enabled()
                 show_paused = self._show_when_paused()
+                use_episode_cover = self._use_episode_cover()
                 cur_id = self._current_session_id
                 rec = dict(self._sessions[cur_id]) if (cur_id is not None and cur_id in self._sessions) else None
 
@@ -434,6 +449,8 @@ class DiscordPresenceController:
                 buffering=bool(rec.get('buffering')),
                 phase=str(rec.get('phase') or 'playing'),
                 cover_url=rec.get('cover_url'),
+                episode_cover_url=rec.get('episode_cover_url'),
+                use_episode_cover=use_episode_cover,
                 site_url=rec.get('site_url'),
             )
             ok = self._client.set_activity(payload)

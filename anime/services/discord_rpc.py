@@ -23,6 +23,7 @@ OP_PING = 3
 OP_PONG = 4
 
 ACTIVITY_TYPE_WATCHING = 3
+STATUS_DISPLAY_TYPE_DETAILS = 2
 MAX_IPC_FRAME_BYTES = 1_048_576
 _MIN_FIELD_LEN = 2
 _MAX_FIELD_LEN = 128
@@ -152,6 +153,8 @@ def build_activity_payload(
     buffering: bool = False,
     phase: str = 'playing',
     cover_url: str | None = None,
+    episode_cover_url: str | None = None,
+    use_episode_cover: bool = False,
     site_url: str | None = None,
     language: str | None = None,
     now: float | None = None,
@@ -210,6 +213,7 @@ def build_activity_payload(
 
     activity: dict[str, Any] = {
         'type': ACTIVITY_TYPE_WATCHING,
+        'status_display_type': STATUS_DISPLAY_TYPE_DETAILS,
         'details': details,
         'state': _clamp_discord_text(state_raw),
     }
@@ -225,7 +229,9 @@ def build_activity_payload(
         elif pos_val is not None:
             activity['timestamps'] = {'start': round(now_ts - pos_val)}
 
-    cover = str(cover_url or '').strip()
+    ep_cover = str(episode_cover_url or '').strip() if use_episode_cover else ''
+    anime_cover = str(cover_url or '').strip()
+    cover = ep_cover if ep_cover.startswith(('http://', 'https://')) else anime_cover
     if cover.startswith(('http://', 'https://')):
         activity['assets'] = {
             'large_image': cover,
