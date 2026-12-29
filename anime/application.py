@@ -1300,7 +1300,10 @@ def main(argv=None):
         return mcp_main([a for a in argv[1:] if a != '--mcp'])
     Adw.init()
     app = AnimeApp(smoke='--smoke-test' in argv)
-    status = app.run([argv[0]])
+    try:
+        status = app.run([argv[0]])
+    except KeyboardInterrupt:
+        return 130
     if app.smoke_error:
         print(f'Bundled GTK icon smoke test failed: {app.smoke_error}', file=sys.stderr)
         return 1
