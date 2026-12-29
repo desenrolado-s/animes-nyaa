@@ -1236,7 +1236,7 @@ class ResultsUI:
             )
             try:
                 history.update_position(item, file_index=file_index, stream_url=direct_url, position=None)
-            except Exception:
+            except (OSError, ValueError):
                 pass
         elif pos >= watch_progress.MIN_RESUME_SECONDS:
             progress_state['last_saved_at'] = now
@@ -1258,7 +1258,7 @@ class ResultsUI:
                     position=pos,
                     duration=dur,
                 )
-            except Exception:
+            except (OSError, ValueError):
                 pass
 
         if final:
@@ -1522,18 +1522,13 @@ class ResultsUI:
             self.show_notice('Instale o mpv para reproduzir torrents.')
             return
         streamer = None
-        webtorrent = None
-        node = None
         if not direct_target:
             if magnet:
                 torrent.release_torrent_stream(magnet, file_index)
             streamer = torrent.find_streamer_executable()
             if not streamer:
-                webtorrent = shutil.which('webtorrent')
-                node = shutil.which('node')
-                if not webtorrent or not node:
-                    self.show_notice('Componente de streaming (anime-stream) não foi encontrado. Reinstale o aplicativo.')
-                    return
+                self.show_notice('Componente de streaming (anime-stream) não foi encontrado. Reinstale o aplicativo.')
+                return
         if track_progress:
             if episode_number is None:
                 episode_number = item_get(item, 'episode_number')
@@ -1631,17 +1626,12 @@ class ResultsUI:
                 temporary_directory.mkdir(parents=True, exist_ok=True)
                 playback_directory = Path(tempfile.mkdtemp(prefix='anime-nyaa-', dir=temporary_directory))
                 ACTIVE_PLAYBACK_DIRECTORIES.add(playback_directory)
-                if streamer:
-                    command = [
-                        streamer, 'stream', magnet or '',
-                        str(file_index) if file_index is not None else '-1',
-                        str(playback_directory), mpv,
-                    ]
-                else:
-                    helper = Path(__file__).resolve().parents[1] / 'services' / 'stream_episode.mjs'
-                    command = [node, str(helper), webtorrent, magnet or '',
-                               str(file_index) if file_index is not None else '-1',
-                               str(playback_directory), mpv]
+                assert streamer is not None
+                command = [
+                    streamer, 'stream', magnet or '',
+                    str(file_index) if file_index is not None else '-1',
+                    str(playback_directory), mpv,
+                ]
             process = subprocess.Popen(
                 command, cwd=str(Path.home()), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,

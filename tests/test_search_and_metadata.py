@@ -185,7 +185,7 @@ class SearchParsingTests(unittest.TestCase):
                                       'stdout': '0 Show/Show - 01.mkv (1 GB)\n',
                                       'stderr': ''})()
         with patch.object(torrent, 'download_torrent_file', side_effect=OSError('offline')), \
-                patch.object(torrent.shutil, 'which', return_value='/usr/bin/webtorrent'), \
+                patch.object(torrent, 'find_streamer_executable', return_value='/usr/bin/anime-stream'), \
                 patch.object(torrent.subprocess, 'run', return_value=fallback):
             files = torrent.list_video_files('magnet:test', torrent_url='https://nyaa.si/download/1.torrent')
         self.assertEqual(files, [BatchFile(index=0, name='Show/Show - 01.mkv', size='1 GB')])
@@ -272,16 +272,9 @@ class SearchParsingTests(unittest.TestCase):
             ])
             self.assertEqual(run_mock.call_args[0][0], ['/usr/bin/anime-stream', 'list', 'magnet:test'])
 
-        with patch.object(torrent, 'find_streamer_executable', return_value=None), \
-                patch.object(torrent.shutil, 'which', return_value='/usr/bin/webtorrent'), \
-                patch.object(torrent.subprocess, 'run', return_value=result) as run_mock:
-            self.assertEqual(torrent.list_video_files('magnet:test'), [
-                BatchFile(index=0, name='Show/Show - 01.mkv', size='1 GB')
-            ])
-            self.assertEqual(
-                run_mock.call_args[0][0],
-                ['/usr/bin/webtorrent', 'magnet:test', '--select', 'list', '--quiet', '--port', '0'],
-            )
+        with patch.object(torrent, 'find_streamer_executable', return_value=None):
+            with self.assertRaises(RuntimeError):
+                torrent.list_video_files('magnet:test')
         self.assertEqual(torrent.episode_number('Show S02E03.mkv'), 3)
         self.assertEqual(
             torrent.episode_number(

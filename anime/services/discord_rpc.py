@@ -361,6 +361,6 @@ class DiscordRpcClient:
             if self._sock is not None:
                 try:
                     self.set_activity(None)
-                except Exception:
+                except OSError:
                     pass
                 self._close_locked(send_close=True)

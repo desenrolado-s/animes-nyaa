@@ -1,4 +1,4 @@
-"""Expose bundled streaming tools (anime-stream, optional Node/WebTorrent) to the packaged app."""
+"""Expose bundled streaming tools (anime-stream, ffmpeg) to the packaged app."""
 import os
 import sys
 
@@ -10,12 +10,7 @@ if bundle:
         data_dirs = os.environ.get('XDG_DATA_DIRS') or '/usr/local/share:/usr/share'
         os.environ['XDG_DATA_DIRS'] = os.pathsep.join((icon_data_dir, data_dirs))
 
-    bundled_paths = (
-        os.path.join(bundle, 'bin'),
-        os.path.join(bundle, 'node', 'bin'),
-        os.path.join(bundle, 'webtorrent-cli', 'node_modules', '.bin'),
-    )
-    paths = [path for path in bundled_paths if os.path.isdir(path)]
-    if paths:
+    bundled_bin = os.path.join(bundle, 'bin')
+    if os.path.isdir(bundled_bin):
         current_path = os.environ.get('PATH', '')
-        os.environ['PATH'] = os.pathsep.join(paths + ([current_path] if current_path else []))
+        os.environ['PATH'] = os.pathsep.join([bundled_bin] + ([current_path] if current_path else []))
