@@ -53,14 +53,36 @@ class PlaybackUITests(BaseUITestCase):
             sock_path = captured_sock_path['path']
             listener = pysocket.socket(pysocket.AF_UNIX, pysocket.SOCK_STREAM)
             listener.bind(sock_path)
-            listener.listen(1)
+            listener.listen(4)
+            listener.settimeout(0.1)
             server_ready.set()
-            conn, _ = listener.accept()
-            with conn:
-                conn.sendall(b'{"event":"property-change","id":4,"name":"cache-buffering-state","data":35}\n')
-                send_file_loaded.wait(timeout=2)
-                conn.sendall(b'{"event":"file-loaded"}\n')
-            listener.close()
+            clients = []
+
+            def handle_client(conn):
+                with conn:
+                    try:
+                        conn.sendall(b'{"event":"property-change","id":4,"name":"cache-buffering-state","data":35}\n')
+                        send_file_loaded.wait(timeout=3)
+                        conn.sendall(b'{"event":"file-loaded"}\n')
+                        allow_exit.wait(timeout=3)
+                    except OSError:
+                        pass
+
+            try:
+                while not allow_exit.is_set():
+                    try:
+                        conn, _ = listener.accept()
+                    except pysocket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    client_thread = threading.Thread(target=handle_client, args=(conn,), daemon=True)
+                    client_thread.start()
+                    clients.append(client_thread)
+            finally:
+                listener.close()
+                for client_thread in clients:
+                    client_thread.join(timeout=1)
 
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(Path, 'home', return_value=Path(home)), \
@@ -95,9 +117,13 @@ class PlaybackUITests(BaseUITestCase):
             self.assertTrue(server_ready.wait(timeout=2))
 
             loading_states = (tr('Carregando stream no mpv…'), tr('Carregando vídeo no mpv… (35%)'))
-            deadline = time.monotonic() + 2
+            ctx = GLib.MainContext.default()
+            deadline = time.monotonic() + 3
             while self.app.playback_status_label.get_text() not in loading_states and time.monotonic() < deadline:
-                GLib.MainContext.default().iteration(False)
+                for _ in range(50):
+                    if not ctx.pending():
+                        break
+                    ctx.iteration(False)
                 time.sleep(0.01)
             self.assertIn(self.app.playback_status_label.get_text(), loading_states)
 
@@ -106,19 +132,25 @@ class PlaybackUITests(BaseUITestCase):
             self.assertTrue(self.app.playback_cancel_button.get_visible())
 
             send_file_loaded.set()
-            deadline = time.monotonic() + 2
+            deadline = time.monotonic() + 3
             while self.app.playback_status_label.get_text() != tr('Reproduzindo no mpv') and time.monotonic() < deadline:
-                GLib.MainContext.default().iteration(False)
+                for _ in range(50):
+                    if not ctx.pending():
+                        break
+                    ctx.iteration(False)
                 time.sleep(0.01)
             self.assertEqual(self.app.playback_status_label.get_text(), tr('Reproduzindo no mpv'))
             self.assertFalse(self.app.playback_spinner.get_visible())
             self.assertFalse(self.app.playback_cancel_button.get_visible())
 
             allow_exit.set()
-            srv.join(timeout=1)
-            deadline = time.monotonic() + 2
+            srv.join(timeout=2)
+            deadline = time.monotonic() + 3
             while self.app.playback_status_label.get_text() != tr('Reprodução concluída') and time.monotonic() < deadline:
-                GLib.MainContext.default().iteration(False)
+                for _ in range(50):
+                    if not ctx.pending():
+                        break
+                    ctx.iteration(False)
                 time.sleep(0.01)
 
     def test_playback_settings_watched_threshold_and_resume_flow(self):

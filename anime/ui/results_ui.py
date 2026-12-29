@@ -813,7 +813,8 @@ class ResultsUI:
             vadj.set_value(0)
         self.load_more_batch_episodes()
         self.batch_episode_count.set_text(tr(f'{len(files)} episódios'))
-        self.batch_episode_search.set_text('')
+        if self.batch_episode_search.get_text():
+            self.batch_episode_search.set_text('')
         self.batch_view.set_visible_child_name('episodes')
         self.refresh_watched_episodes()
         self.show_notice(tr(f'{len(files)} episódios encontrados dentro do batch.'))
@@ -821,6 +822,8 @@ class ResultsUI:
 
     def filter_batch_episodes(self: AnimeAppProtocol, *_args):
         query = self.batch_episode_search.get_text().strip().lower()
+        if not query and not getattr(self, 'batch_episode_filter_query', '') and self.batch_episode_rows:
+            return
         self.batch_episode_filter_query = query
         source_files = getattr(self, 'batch_episode_files', [])
         self.batch_filtered_files = [record for record in source_files
