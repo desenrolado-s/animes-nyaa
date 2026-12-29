@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tests.ui_test_helpers import BaseUITestCase, Gdk, GLib
+from tests.ui_test_helpers import BaseUITestCase, Gdk, GLib, Gtk
 
 
 class PlaybackUITests(BaseUITestCase):

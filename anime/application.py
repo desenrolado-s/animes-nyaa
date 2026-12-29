@@ -104,10 +104,10 @@ class AnimeApp(
 
     # Startup, lifecycle & bundled icons
     def __init__(self, smoke=False):
-        app_kwargs: dict[str, Any] = {'application_id': 'io.github.desenrolado_s.AnimeNyaa'}
         if smoke:
-            app_kwargs['flags'] = Gio.ApplicationFlags.NON_UNIQUE
-        Adw.Application.__init__(self, **app_kwargs)
+            Adw.Application.__init__(self, application_id=None, flags=Gio.ApplicationFlags.NON_UNIQUE)
+        else:
+            Adw.Application.__init__(self, application_id='io.github.desenrolado_s.AnimeNyaa')
         self.smoke = smoke
         self.smoke_error = None
         self.results = []

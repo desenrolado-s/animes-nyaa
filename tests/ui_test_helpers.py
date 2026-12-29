@@ -50,12 +50,14 @@ def registered_app():
 @unittest.skipUnless(HAS_GTK, 'GTK display is not available in headless offline test environment')
 class BaseUITestCase(unittest.TestCase):
     def setUp(self):
+        airdates_patch = patch('anime.services.metadata.episode_titles.get_cached_airdates', return_value={})
+        airdates_patch.start()
+        self.addCleanup(airdates_patch.stop)
         self.app = AnimeApp(smoke=True)
         self.app.do_activate()
         self.sample_anime = make_sample_anime()
         with patch.object(self.app, 'fetch_episode_titles'), \
-                patch.object(self.app, 'load_anime_poster'), \
-                patch('anime.services.metadata.episode_titles.get_cached_airdates', return_value={}):
+                patch.object(self.app, 'load_anime_poster'):
             self.app.open_anime(self.sample_anime)
 
     def tearDown(self):
