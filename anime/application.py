@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import itertools
 import json
 import os
 from pathlib import Path
@@ -37,6 +38,9 @@ from .ui.shortcuts import ShortcutsUI
 
 if TYPE_CHECKING:
     from .services.sources.models import BatchItem
+
+
+_SMOKE_APP_COUNTER = itertools.count(1)
 
 
 class AnimeApp(
@@ -105,7 +109,8 @@ class AnimeApp(
     # Startup, lifecycle & bundled icons
     def __init__(self, smoke=False):
         if smoke:
-            Adw.Application.__init__(self, application_id=None, flags=Gio.ApplicationFlags.NON_UNIQUE)
+            smoke_id = f'io.github.desenrolado_s.AnimeNyaa.Smoke{next(_SMOKE_APP_COUNTER)}'
+            Adw.Application.__init__(self, application_id=smoke_id, flags=Gio.ApplicationFlags.NON_UNIQUE)
         else:
             Adw.Application.__init__(self, application_id='io.github.desenrolado_s.AnimeNyaa')
         self.smoke = smoke
