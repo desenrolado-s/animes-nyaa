@@ -236,6 +236,26 @@ class PlaybackStatusTests(unittest.TestCase):
         tracker.dismiss_playback_status(session_id=2)
         tracker.playback_revealer.set_reveal_child.assert_called_with(False)
 
+    def test_settings_load_caches_by_mtime_and_returns_isolated_copies(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            settings.clear_cache()
+            settings.set_language('pt')
+            first = settings.load()
+            self.assertEqual(first.get('language'), 'pt')
+
+            # Mutating returned dict must not corrupt cached state.
+            first['language'] = 'mutated'
+            first['nested'] = {'a': 1}
+            with patch.object(Path, 'read_text', side_effect=AssertionError('unexpected disk read')):
+                second = settings.load()
+                self.assertEqual(second.get('language'), 'pt')
+                self.assertNotIn('nested', second)
+
+            # Updating through setter refreshes cache immediately.
+            settings.set_language('en')
+            self.assertEqual(settings.language(), 'en')
+            settings.clear_cache()
+
 
 if __name__ == '__main__':
     unittest.main()
