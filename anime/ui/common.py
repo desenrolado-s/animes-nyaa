@@ -91,6 +91,17 @@ class CommonUI:
             GLib.source_remove(self.notification_timeout)
         self.notification_timeout = GLib.timeout_add_seconds(5, self.dismiss_notification)
 
+    def show_notice_once(self: AnimeAppProtocol, key: str, message) -> bool:
+        shown = getattr(self, '_shown_notices', None)
+        if shown is None:
+            shown = set()
+            self._shown_notices = shown
+        if key in shown:
+            return False
+        shown.add(key)
+        self.show_notice(message)
+        return True
+
     def dismiss_notification(self: AnimeAppProtocol):
         self.notification_revealer.set_reveal_child(False)
         self.notification_timeout = 0

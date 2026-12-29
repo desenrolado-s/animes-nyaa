@@ -224,8 +224,11 @@ class ResultsUI:
             tr(f'{count} batches favoritos salvos. Clique em “Buscar batches” para atualizar.')
             if count else tr('Seus batches favoritos aparecerão aqui, mesmo antes de pesquisar.')
         )
-        self.show_notice(tr(f'{count} batches favoritos salvos para este anime.') if count else
-                    tr('Você pode buscar batches ou favoritar um para encontrá-lo aqui depois.'))
+        self.show_notice_once(
+            'saved_batches',
+            tr(f'{count} batches favoritos salvos para este anime.') if count else
+            tr('Você pode buscar batches ou favoritar um para encontrá-lo aqui depois.'),
+        )
 
     def _selected_category_code(self: AnimeAppProtocol) -> str:
         """Return the Nyaa category code for the active dropdown item safely."""
@@ -443,11 +446,33 @@ class ResultsUI:
 
     def render_batch_rows(self: AnimeAppProtocol):
         self.clear_batch_rows()
+        if hasattr(self.batch_list, 'unselect_all'):
+            self.batch_list.unselect_all()
         vadj = self.batch_scroll.get_vadjustment()
         if vadj is not None:
             vadj.set_value(0)
         self.batch_rows_rendered = 0
         self.load_more_batch_rows()
+
+    def _apply_batch_favorite_button_state(self: AnimeAppProtocol, button, favorite: bool) -> None:
+        from gi.repository import Gtk
+
+        button.add_css_class('batch-favorite-button')
+        button.add_css_class('flat')
+        if favorite:
+            button.add_css_class('is-favorite')
+        else:
+            button.remove_css_class('is-favorite')
+        star_label = Gtk.Label()
+        star_label.add_css_class('batch-favorite-star')
+        if favorite:
+            star_label.set_markup('<span foreground="#f5c211">★</span>')
+        else:
+            star_label.set_text('☆')
+        button.set_child(star_label)
+        button.set_tooltip_text(
+            tr('Remover dos batches favoritos') if favorite else tr('Favoritar batch')
+        )
 
     def load_more_batch_rows(self: AnimeAppProtocol):
         start = getattr(self, 'batch_rows_rendered', 0)
@@ -485,14 +510,14 @@ class ResultsUI:
             cr_badge.set_visible('CR' in sources)
             source_badges.set_visible(bool(sources))
             favorite = library.is_favorite_batch(self.current_anime, item)
+            item.is_favorite = favorite
             favorite_button = builder.get_object('favorite_button')
-            favorite_button.set_icon_name('starred-symbolic' if favorite else 'non-starred-symbolic')
-            favorite_button.set_tooltip_text(tr('Remover dos batches favoritos') if favorite else tr('Favoritar batch'))
+            self._apply_batch_favorite_button_state(favorite_button, favorite)
             favorite_button.connect('clicked', lambda *_args, selected=item: self.toggle_batch_favorite(selected))
             episodes_button = builder.get_object('episodes_button')
             episodes_button.connect('clicked', lambda *_args, selected=item: self.load_batch_episodes(selected))
             row.connect('activated', lambda *_args, selected=item: self.load_batch_episodes(selected))
-            self.set_pointer_cursor(episodes_button)
+            self.set_pointer_cursor(favorite_button, episodes_button)
             self.batch_list.append(row)
         self.batch_rows_rendered = end
         return False
