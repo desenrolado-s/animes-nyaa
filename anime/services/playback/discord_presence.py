@@ -77,7 +77,8 @@ class DiscordPresenceController:
         is_enabled: Callable[[], bool] | None = None,
         show_when_paused: Callable[[], bool] | None = None,
         debounce_seconds: float = 0.5,
-        drift_threshold_seconds: float = 3.0,
+        drift_threshold_seconds: float = 1.5,
+        drift_resync_cooldown_seconds: float = 5.0,
         reconnect_backoff_seconds: float = 15.0,
     ) -> None:
         self._client = client or discord_rpc.DiscordRpcClient()
@@ -85,6 +86,7 @@ class DiscordPresenceController:
         self._show_when_paused = show_when_paused or settings.discord_rpc_show_paused
         self._debounce_seconds = max(0.0, float(debounce_seconds))
         self._drift_threshold = max(0.5, float(drift_threshold_seconds))
+        self._drift_resync_cooldown = max(0.0, float(drift_resync_cooldown_seconds))
         self._reconnect_backoff = max(1.0, float(reconnect_backoff_seconds))
 
         self._cond = threading.Condition()
@@ -126,9 +128,11 @@ class DiscordPresenceController:
                 'ipc_socket': entry.get('ipc_socket'),
                 'phase': str(entry.get('phase') or 'loading'),
                 'position': float(entry.get('position') or 0.0),
+                'position_at': time.monotonic(),
                 'duration': float(entry.get('duration') or 0.0),
                 'paused': bool(entry.get('paused', False)),
                 'buffering': bool(entry.get('buffering', False)),
+                'ipc_connected': False,
             }
             self._sessions[sid] = rec
             self._current_session_id = sid
@@ -149,8 +153,13 @@ class DiscordPresenceController:
             if rec is None:
                 return
             force = bool(fields.pop('force_sync', False))
+            from_ipc = bool(fields.pop('_from_ipc', False))
             if fields.pop('eof', False):
                 rec['phase'] = 'finished'
+            if not from_ipc and rec.get('ipc_connected'):
+                fields.pop('position', None)
+            if 'position' in fields and fields['position'] is not None:
+                rec['position_at'] = time.monotonic()
             for key, val in fields.items():
                 if val is not None:
                     rec[key] = val
@@ -259,6 +268,7 @@ class DiscordPresenceController:
 
             sock.settimeout(0.5)
             sock.sendall(_MPV_OBSERVE_CMDS)
+            self.on_session_updated(session_id, ipc_connected=True, _from_ipc=True)
             buf = ''
             while not stop_event.is_set():
                 try:
@@ -279,7 +289,7 @@ class DiscordPresenceController:
                             continue
                         updates = parse_mpv_presence_msg(msg)
                         if updates:
-                            self.on_session_updated(session_id, **updates)
+                            self.on_session_updated(session_id, _from_ipc=True, **updates)
                 except socket.timeout:
                     continue
                 except OSError:
@@ -287,6 +297,7 @@ class DiscordPresenceController:
         except OSError:
             pass
         finally:
+            self.on_session_updated(session_id, ipc_connected=False, _from_ipc=True)
             if sock is not None:
                 try:
                     sock.close()
@@ -320,20 +331,33 @@ class DiscordPresenceController:
             return True
         if force:
             return True
-        # Detect seeks or timestamp drift while actively playing.
         if not rec.get('paused') and not rec.get('buffering') and rec.get('phase') == 'playing':
-            cur_pos = float(rec.get('position') or 0.0)
+            cur_pos = self._effective_position(rec, now_mono)
             if self._last_sent_pos is not None:
-                expected_pos = self._last_sent_pos + max(0.0, now_mono - self._last_sent_mono)
-                if abs(cur_pos - expected_pos) >= self._drift_threshold:
-                    return True
+                elapsed_since_push = max(0.0, now_mono - self._last_sent_mono)
+                expected_pos = self._last_sent_pos + elapsed_since_push
+                drift = abs(cur_pos - expected_pos)
+                if drift >= self._drift_threshold:
+                    if drift >= 4.0 or elapsed_since_push >= self._drift_resync_cooldown:
+                        return True
         return False
+
+    @staticmethod
+    def _effective_position(rec: dict[str, Any], now_mono: float) -> float:
+        pos = float(rec.get('position') or 0.0)
+        if not rec.get('paused') and not rec.get('buffering') and rec.get('phase') == 'playing':
+            pos_at = float(rec.get('position_at') or now_mono)
+            lag = max(0.0, min(2.0, now_mono - pos_at))
+            pos += lag
+        dur = float(rec.get('duration') or 0.0)
+        if dur > 0.0:
+            pos = min(pos, dur)
+        return max(0.0, pos)
 
     def _worker_loop(self) -> None:
         while True:
             with self._cond:
                 while not self._shutdown and not self._dirty:
-                    # Periodically wake when a session is active but Discord wasn't connected yet.
                     wait_s: float | None = None
                     active_rec = (
                         self._sessions.get(self._current_session_id)
@@ -365,7 +389,6 @@ class DiscordPresenceController:
                 if self._shutdown:
                     return
 
-                # Brief coalesce window for bursts of property changes on startup or seek.
                 if self._debounce_seconds > 0.0 and self._current_session_id is not None and not self._force_push:
                     self._cond.wait(timeout=self._debounce_seconds)
                     if self._shutdown:
@@ -396,13 +419,14 @@ class DiscordPresenceController:
             if not self._needs_push(rec, force, now_mono):
                 continue
 
+            effective_pos = self._effective_position(rec, now_mono)
             payload = discord_rpc.build_activity_payload(
                 anime_title=rec.get('anime_title'),
                 fallback_title=rec.get('fallback_title'),
                 episode_number=rec.get('episode_number'),
                 total_episodes=rec.get('total_episodes'),
                 episode_title=rec.get('episode_title'),
-                position=rec.get('position'),
+                position=effective_pos,
                 duration=rec.get('duration'),
                 paused=bool(rec.get('paused')),
                 buffering=bool(rec.get('buffering')),
@@ -414,7 +438,7 @@ class DiscordPresenceController:
             if ok:
                 self._has_active_presence = True
                 self._last_sent_key = self._state_key(rec)
-                self._last_sent_pos = float(rec.get('position') or 0.0)
+                self._last_sent_pos = effective_pos
                 self._last_sent_mono = time.monotonic()
                 self._last_failed_mono = 0.0
             else:

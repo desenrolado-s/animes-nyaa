@@ -163,6 +163,17 @@ class DiscordRpcPayloadAndSettingsTests(unittest.TestCase):
         short_payload = discord_rpc.build_activity_payload(anime_title='X', language='en')
         self.assertGreaterEqual(len(short_payload['details']), 2)
 
+    def test_build_activity_payload_rounds_timestamps_to_nearest_second(self):
+        payload = discord_rpc.build_activity_payload(
+            anime_title='Frieren',
+            position=10.0,
+            duration=100.0,
+            phase='playing',
+            language='en',
+            now=1_700_000_000.9,
+        )
+        self.assertEqual(payload['timestamps'], {'start': 1_699_999_991, 'end': 1_700_000_091})
+
 
 class DiscordIpcTransportTests(unittest.TestCase):
     def test_encode_and_recv_frame_roundtrip_over_fake_ipc_server(self):
@@ -179,7 +190,6 @@ class DiscordIpcTransportTests(unittest.TestCase):
                 try:
                     op, body = discord_rpc.recv_frame(conn)
                     received.append((op, body))
-                    # Send a PING first to verify OP_PONG handling before READY.
                     conn.sendall(discord_rpc.encode_frame(discord_rpc.OP_PING, {'nonce': 'p1'}))
                     pong_op, pong_body = discord_rpc.recv_frame(conn)
                     received.append((pong_op, pong_body))
@@ -266,7 +276,6 @@ class DiscordPresenceControllerTests(unittest.TestCase):
                 conn.settimeout(0.2)
                 conn_ready.set()
                 try:
-                    # Drain initial observe_property commands.
                     try:
                         conn.recv(4096)
                     except socket.timeout:
@@ -313,28 +322,24 @@ class DiscordPresenceControllerTests(unittest.TestCase):
                 })
                 self.assertTrue(conn_ready.wait(timeout=2.0))
 
-                # Transition to playing with duration and position.
                 emit_mpv({'error': 'success', 'request_id': 4, 'data': 1440.0})
                 emit_mpv({'event': 'property-change', 'name': 'time-pos', 'data': 120.0})
                 self.assertTrue(fake_client.wait_for(
                     lambda acts: any(a and 'timestamps' in a for a in acts),
                 ))
 
-                # Pause in mpv -> timestamps must disappear.
                 emit_mpv({'event': 'property-change', 'name': 'pause', 'data': True})
                 self.assertTrue(fake_client.wait_for(
                     lambda acts: bool(acts) and acts[-1] is not None and 'timestamps' not in acts[-1]
                     and ('Pausado' in acts[-1]['state'] or 'Paused' in acts[-1]['state']),
                 ))
 
-                # Resume in mpv -> timestamps return.
                 emit_mpv({'event': 'property-change', 'name': 'pause', 'data': False})
                 self.assertTrue(fake_client.wait_for(
                     lambda acts: bool(acts) and acts[-1] is not None and 'timestamps' in acts[-1],
                 ))
                 before_seek_start = fake_client.activities[-1]['timestamps']['start']
 
-                # Seek forward by 5 minutes -> timestamps shift noticeably.
                 emit_mpv({'event': 'property-change', 'name': 'time-pos', 'data': 420.0})
                 self.assertTrue(fake_client.wait_for(
                     lambda acts: bool(acts) and acts[-1] is not None
@@ -342,17 +347,14 @@ class DiscordPresenceControllerTests(unittest.TestCase):
                     and abs(acts[-1]['timestamps']['start'] - before_seek_start) >= 200,
                 ))
 
-                # Disable toggle -> clears presence immediately.
                 enabled_flag[0] = False
                 controller.set_enabled(False)
                 self.assertTrue(fake_client.wait_for(lambda acts: bool(acts) and acts[-1] is None))
 
-                # Re-enable -> restores presence.
                 enabled_flag[0] = True
                 controller.set_enabled(True)
                 self.assertTrue(fake_client.wait_for(lambda acts: bool(acts) and acts[-1] is not None))
 
-                # End session -> clears presence.
                 controller.on_session_ended(1)
                 self.assertTrue(fake_client.wait_for(lambda acts: bool(acts) and acts[-1] is None))
             finally:
@@ -376,11 +378,9 @@ class DiscordPresenceControllerTests(unittest.TestCase):
             controller.on_session_started(2, {'anime_title': 'Anime Two', 'episode_number': 2, 'phase': 'playing', 'duration': 1400.0})
             self.assertTrue(fake_client.wait_for(lambda acts: bool(acts) and acts[-1] is not None and acts[-1]['details'] == 'Anime Two'))
 
-            # Closing session 2 falls back to session 1.
             controller.on_session_ended(2)
             self.assertTrue(fake_client.wait_for(lambda acts: bool(acts) and acts[-1] is not None and acts[-1]['details'] == 'Anime One'))
 
-            # Closing session 1 clears Discord presence.
             controller.on_session_ended(1)
             self.assertTrue(fake_client.wait_for(lambda acts: bool(acts) and acts[-1] is None))
         finally:
@@ -407,11 +407,9 @@ class DiscordPresenceControllerTests(unittest.TestCase):
                 lambda acts: bool(acts) and acts[-1] is not None and 'timestamps' in acts[-1],
             ))
 
-            # Pause with show_when_paused=False -> clears Discord presence.
             controller.on_session_updated(1, paused=True)
             self.assertTrue(fake_client.wait_for(lambda acts: bool(acts) and acts[-1] is None))
 
-            # Turning show_when_paused ON while paused immediately shows Paused status.
             show_paused_flag[0] = True
             controller.set_show_when_paused(True)
             self.assertTrue(fake_client.wait_for(
@@ -419,16 +417,44 @@ class DiscordPresenceControllerTests(unittest.TestCase):
                 and ('Pausado' in acts[-1]['state'] or 'Paused' in acts[-1]['state']),
             ))
 
-            # Turning show_when_paused OFF while paused clears again.
             show_paused_flag[0] = False
             controller.set_show_when_paused(False)
             self.assertTrue(fake_client.wait_for(lambda acts: bool(acts) and acts[-1] is None))
 
-            # Resuming playback restores live presence with timestamps.
             controller.on_session_updated(1, paused=False, position=105.0)
             self.assertTrue(fake_client.wait_for(
                 lambda acts: bool(acts) and acts[-1] is not None and 'timestamps' in acts[-1],
             ))
+        finally:
+            controller.shutdown()
+
+    def test_controller_ignores_stale_progress_when_ipc_connected_and_resyncs_small_drift(self):
+        fake_client = _FakeDiscordRpcClient()
+        controller = discord_presence.DiscordPresenceController(
+            client=fake_client,
+            is_enabled=lambda: True,
+            debounce_seconds=0.02,
+            drift_threshold_seconds=1.5,
+            drift_resync_cooldown_seconds=0.0,
+        )
+        try:
+            controller.on_session_started(1, {
+                'anime_title': 'Frieren',
+                'episode_number': 1,
+                'phase': 'playing',
+                'position': 100.0,
+                'duration': 1440.0,
+            })
+            self.assertTrue(fake_client.wait_for(lambda acts: len(acts) >= 1 and acts[-1] is not None))
+            initial_count = len(fake_client.activities)
+
+            controller.on_session_updated(1, ipc_connected=True, _from_ipc=True)
+            controller.on_session_updated(1, position=90.0)
+            time.sleep(0.08)
+            self.assertEqual(len(fake_client.activities), initial_count)
+
+            controller.on_session_updated(1, position=102.5, _from_ipc=True)
+            self.assertTrue(fake_client.wait_for(lambda acts: len(acts) > initial_count))
         finally:
             controller.shutdown()
 

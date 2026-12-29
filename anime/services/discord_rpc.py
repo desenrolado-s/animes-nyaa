@@ -14,8 +14,6 @@ from typing import Any
 
 from ..storage import settings
 
-# NOTE: Official Discord Application ID from the Discord Developer Portal.
-# Can be overridden via ANIME_NYAA_DISCORD_CLIENT_ID or settings.json ("discord_client_id").
 DEFAULT_DISCORD_CLIENT_ID = '1587525663991267424'
 
 OP_HANDSHAKE = 0
@@ -216,18 +214,16 @@ def build_activity_payload(
         'state': _clamp_discord_text(state_raw),
     }
 
-    # Only include live timestamps while actively playing so Discord's progress bar
-    # does not keep advancing while paused or buffering.
     if not paused and not is_loading and phase == 'playing':
         now_ts = float(now) if now is not None else time.time()
         if dur_val and dur_val > 0:
             clamped_pos = max(0.0, min(pos_val or 0.0, dur_val))
-            start_ts = int(now_ts - clamped_pos)
-            end_ts = int(now_ts + (dur_val - clamped_pos))
+            start_ts = round(now_ts - clamped_pos)
+            end_ts = round(now_ts + (dur_val - clamped_pos))
             if end_ts > start_ts:
                 activity['timestamps'] = {'start': start_ts, 'end': end_ts}
         elif pos_val is not None:
-            activity['timestamps'] = {'start': int(now_ts - pos_val)}
+            activity['timestamps'] = {'start': round(now_ts - pos_val)}
 
     cover = str(cover_url or '').strip()
     if cover.startswith(('http://', 'https://')):
