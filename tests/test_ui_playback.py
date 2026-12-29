@@ -518,6 +518,47 @@ class PlaybackUITests(BaseUITestCase):
                     self.assertEqual(stop_all['remaining_players'], 0)
                     self.assertEqual(procs[1].poll(), 0)
 
+    def test_playback_cancel_button_dismisses_orphaned_and_multi_session_banners(self):
+        class _FakeProc:
+            def __init__(self, pid):
+                self.pid = pid
+                self.terminated = False
+
+            def poll(self):
+                return 0 if self.terminated else None
+
+            def terminate(self):
+                self.terminated = True
+
+        proc1 = _FakeProc(61001)
+        proc2 = _FakeProc(61002)
+
+        with patch('anime.application.os.killpg', side_effect=OSError('no pgid in test')):
+            # Dismissing after unregistering the session still closes the banner.
+            self.app._register_playback_session(10, {'process': proc1})
+            self.app.show_playback_status('Ep 10', 'Conectando aos peers…', proc1, session_id=10)
+            self.assertTrue(self.app.playback_revealer.get_reveal_child())
+            self.app._unregister_playback_session(10)
+            self.app.dismiss_playback_status(10)
+            self.assertFalse(self.app.playback_revealer.get_reveal_child())
+
+            # Clicking X when no session is active still dismisses an orphaned banner.
+            self.app.show_playback_status('Ep 10', 'Conectando aos peers…', None, session_id=10)
+            self.app.current_playback_session_id = None
+            self.app.playback_process = None
+            self.app.playback_cancel_button.emit('clicked')
+            self.assertFalse(self.app.playback_revealer.get_reveal_child())
+
+            # Clicking X when another session is still running terminates the banner session and hides the banner.
+            self.app._register_playback_session(11, {'process': proc1})
+            self.app._register_playback_session(12, {'process': proc2})
+            self.app.show_playback_status('Ep 12', 'Conectando aos peers…', proc2, session_id=12)
+            self.app.playback_cancel_button.emit('clicked')
+            self.assertFalse(self.app.playback_revealer.get_reveal_child())
+            self.assertTrue(proc2.terminated)
+            self.assertFalse(proc1.terminated)
+            self.app._unregister_playback_session(11)
+
 
 if __name__ == '__main__':
     unittest.main()
