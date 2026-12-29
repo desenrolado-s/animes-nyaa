@@ -99,7 +99,7 @@ def _bundled_ffmpeg_dirs() -> list[Path]:
     appdir = os.environ.get('APPDIR')
     if appdir:
         dirs.append(Path(appdir) / 'usr' / 'anime-nyaa' / '_internal' / 'bin')
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = Path(__file__).resolve().parents[3]
     dirs.append(repo_root / 'build' / 'ffmpeg')
     dirs.append(repo_root / 'dist' / 'anime-nyaa' / '_internal' / 'bin')
     return dirs
