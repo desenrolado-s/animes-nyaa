@@ -193,6 +193,19 @@ def set_discord_rpc_enabled(enabled):
     _save(value)
 
 
+def discord_rpc_show_paused():
+    """Return whether Discord Rich Presence stays visible with a Paused status when mpv pauses."""
+    raw = load().get('discord_rpc_show_paused')
+    return False if raw is None else bool(raw)
+
+
+def set_discord_rpc_show_paused(show):
+    """Persist whether Discord Rich Presence should show Paused or clear while mpv is paused."""
+    value = load()
+    value['discord_rpc_show_paused'] = bool(show)
+    _save(value)
+
+
 def discord_client_id():
     """Return an optional user-configured Discord Application ID override."""
     return str(load().get('discord_client_id') or '').strip()

@@ -75,12 +75,14 @@ class DiscordPresenceController:
         client: discord_rpc.DiscordRpcClient | None = None,
         *,
         is_enabled: Callable[[], bool] | None = None,
+        show_when_paused: Callable[[], bool] | None = None,
         debounce_seconds: float = 0.5,
         drift_threshold_seconds: float = 3.0,
         reconnect_backoff_seconds: float = 15.0,
     ) -> None:
         self._client = client or discord_rpc.DiscordRpcClient()
         self._is_enabled = is_enabled or settings.discord_rpc_enabled
+        self._show_when_paused = show_when_paused or settings.discord_rpc_show_paused
         self._debounce_seconds = max(0.0, float(debounce_seconds))
         self._drift_threshold = max(0.5, float(drift_threshold_seconds))
         self._reconnect_backoff = max(1.0, float(reconnect_backoff_seconds))
@@ -185,6 +187,16 @@ class DiscordPresenceController:
                 self._stop_observer_locked()
             else:
                 self._sync_observer_locked()
+            self._cond.notify_all()
+
+    def set_show_when_paused(self, show: bool) -> None:
+        """React immediately when the user toggles showing paused status vs clearing on pause."""
+        _ = show
+        with self._cond:
+            if self._shutdown:
+                return
+            self._dirty = True
+            self._force_push = True
             self._cond.notify_all()
 
     def shutdown(self) -> None:
@@ -323,14 +335,30 @@ class DiscordPresenceController:
                 while not self._shutdown and not self._dirty:
                     # Periodically wake when a session is active but Discord wasn't connected yet.
                     wait_s: float | None = None
+                    active_rec = (
+                        self._sessions.get(self._current_session_id)
+                        if self._current_session_id is not None
+                        else None
+                    )
+                    hidden_by_pause = bool(
+                        active_rec is not None
+                        and active_rec.get('paused')
+                        and not self._show_when_paused()
+                    )
                     if (
-                        self._current_session_id is not None
+                        active_rec is not None
+                        and not hidden_by_pause
                         and not self._has_active_presence
                         and self._is_enabled()
                     ):
                         wait_s = self._reconnect_backoff
                     self._cond.wait(timeout=wait_s)
-                    if wait_s is not None and not self._shutdown and self._current_session_id is not None and not self._has_active_presence:
+                    if (
+                        wait_s is not None
+                        and not self._shutdown
+                        and self._current_session_id is not None
+                        and not self._has_active_presence
+                    ):
                         self._dirty = True
                         break
 
@@ -347,10 +375,16 @@ class DiscordPresenceController:
                 force = self._force_push
                 self._force_push = False
                 enabled = self._is_enabled()
+                show_paused = self._show_when_paused()
                 cur_id = self._current_session_id
                 rec = dict(self._sessions[cur_id]) if (cur_id is not None and cur_id in self._sessions) else None
 
-            if not enabled or rec is None or rec.get('phase') == 'finished':
+            if (
+                not enabled
+                or rec is None
+                or rec.get('phase') == 'finished'
+                or (bool(rec.get('paused')) and not show_paused)
+            ):
                 if self._has_active_presence or self._client.connected:
                     self._client.clear_activity()
                 self._has_active_presence = False

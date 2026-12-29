@@ -71,6 +71,12 @@ class DiscordRpcPayloadAndSettingsTests(unittest.TestCase):
             settings.set_discord_rpc_enabled(True)
             self.assertTrue(settings.discord_rpc_enabled())
 
+            self.assertFalse(settings.discord_rpc_show_paused())
+            settings.set_discord_rpc_show_paused(True)
+            self.assertTrue(settings.discord_rpc_show_paused())
+            settings.set_discord_rpc_show_paused(False)
+            self.assertFalse(settings.discord_rpc_show_paused())
+
             self.assertEqual(settings.discord_client_id(), '')
             settings.set_discord_client_id('123456789012345678')
             self.assertEqual(settings.discord_client_id(), '123456789012345678')
@@ -289,9 +295,11 @@ class DiscordPresenceControllerTests(unittest.TestCase):
 
             fake_client = _FakeDiscordRpcClient()
             enabled_flag = [True]
+            show_paused_flag = [True]
             controller = discord_presence.DiscordPresenceController(
                 client=fake_client,
                 is_enabled=lambda: enabled_flag[0],
+                show_when_paused=lambda: show_paused_flag[0],
                 debounce_seconds=0.02,
                 drift_threshold_seconds=3.0,
             )
@@ -375,6 +383,52 @@ class DiscordPresenceControllerTests(unittest.TestCase):
             # Closing session 1 clears Discord presence.
             controller.on_session_ended(1)
             self.assertTrue(fake_client.wait_for(lambda acts: bool(acts) and acts[-1] is None))
+        finally:
+            controller.shutdown()
+
+    def test_controller_clears_presence_on_pause_when_show_paused_disabled(self):
+        fake_client = _FakeDiscordRpcClient()
+        show_paused_flag = [False]
+        controller = discord_presence.DiscordPresenceController(
+            client=fake_client,
+            is_enabled=lambda: True,
+            show_when_paused=lambda: show_paused_flag[0],
+            debounce_seconds=0.02,
+        )
+        try:
+            controller.on_session_started(1, {
+                'anime_title': 'Vinland Saga',
+                'episode_number': 3,
+                'phase': 'playing',
+                'position': 100.0,
+                'duration': 1440.0,
+            })
+            self.assertTrue(fake_client.wait_for(
+                lambda acts: bool(acts) and acts[-1] is not None and 'timestamps' in acts[-1],
+            ))
+
+            # Pause with show_when_paused=False -> clears Discord presence.
+            controller.on_session_updated(1, paused=True)
+            self.assertTrue(fake_client.wait_for(lambda acts: bool(acts) and acts[-1] is None))
+
+            # Turning show_when_paused ON while paused immediately shows Paused status.
+            show_paused_flag[0] = True
+            controller.set_show_when_paused(True)
+            self.assertTrue(fake_client.wait_for(
+                lambda acts: bool(acts) and acts[-1] is not None and 'timestamps' not in acts[-1]
+                and ('Pausado' in acts[-1]['state'] or 'Paused' in acts[-1]['state']),
+            ))
+
+            # Turning show_when_paused OFF while paused clears again.
+            show_paused_flag[0] = False
+            controller.set_show_when_paused(False)
+            self.assertTrue(fake_client.wait_for(lambda acts: bool(acts) and acts[-1] is None))
+
+            # Resuming playback restores live presence with timestamps.
+            controller.on_session_updated(1, paused=False, position=105.0)
+            self.assertTrue(fake_client.wait_for(
+                lambda acts: bool(acts) and acts[-1] is not None and 'timestamps' in acts[-1],
+            ))
         finally:
             controller.shutdown()
 

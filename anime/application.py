@@ -802,9 +802,20 @@ class AnimeApp(
         self.watched_threshold_spin.connect('value-changed', self.watched_threshold_changed)
 
         discord_rpc_switch = builder.get_object('discord_rpc_switch')
+        discord_rpc_show_paused_row = builder.get_object('discord_rpc_show_paused_row')
+        discord_rpc_show_paused_switch = builder.get_object('discord_rpc_show_paused_switch')
         if discord_rpc_switch is not None:
-            discord_rpc_switch.set_active(settings.discord_rpc_enabled())
-            discord_rpc_switch.connect('notify::active', self.discord_rpc_changed)
+            rpc_enabled = settings.discord_rpc_enabled()
+            discord_rpc_switch.set_active(rpc_enabled)
+            discord_rpc_switch.connect(
+                'notify::active',
+                lambda sw, *_: self.discord_rpc_changed(sw, discord_rpc_show_paused_row),
+            )
+            if discord_rpc_show_paused_row is not None:
+                discord_rpc_show_paused_row.set_sensitive(rpc_enabled)
+        if discord_rpc_show_paused_switch is not None:
+            discord_rpc_show_paused_switch.set_active(settings.discord_rpc_show_paused())
+            discord_rpc_show_paused_switch.connect('notify::active', self.discord_rpc_show_paused_changed)
 
         downloads_row = builder.get_object('downloads_dir_row')
         if downloads_row is not None:
@@ -965,16 +976,29 @@ class AnimeApp(
         except (OSError, ValueError) as error:
             self.show_notice(tr(f'Não foi possível salvar a configuração de reprodução: {error}'))
 
-    def discord_rpc_changed(self, switch, *_args):
+    def discord_rpc_changed(self, switch, show_paused_row=None, *_args):
         enabled = bool(switch.get_active())
         try:
             settings.set_discord_rpc_enabled(enabled)
         except OSError as error:
             self.show_notice(tr(f'Não foi possível salvar a configuração do Discord Rich Presence: {error}'))
             return
+        if show_paused_row is not None:
+            show_paused_row.set_sensitive(enabled)
         controller = getattr(self, '_discord_presence', None)
         if controller is not None:
             controller.set_enabled(enabled)
+
+    def discord_rpc_show_paused_changed(self, switch, *_args):
+        show_paused = bool(switch.get_active())
+        try:
+            settings.set_discord_rpc_show_paused(show_paused)
+        except OSError as error:
+            self.show_notice(tr(f'Não foi possível salvar a configuração do Discord Rich Presence: {error}'))
+            return
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.set_show_when_paused(show_paused)
 
     @staticmethod
     def lastfm_status_text(credentials):

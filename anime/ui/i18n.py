@@ -11,6 +11,8 @@ _PT_TO_EN = {
     'Mantém o aplicativo ativo em segundo plano quando um ícone de bandeja estiver disponível.': 'Keep the app running in the background when a system tray is available.',
     'Discord Rich Presence': 'Discord Rich Presence',
     'Exibe no Discord o anime, episódio, duração e se a reprodução está pausada.': 'Show the anime, episode, duration, and pause state on Discord.',
+    'Mostrar status pausado no Discord': 'Show paused status on Discord',
+    'Quando desativado, remove a atividade do Discord enquanto o vídeo estiver pausado.': 'When disabled, clears your Discord activity while playback is paused.',
     'Não foi possível salvar a configuração do Discord Rich Presence: {error}': 'Could not save Discord Rich Presence setting: {error}',
     'Mostrar Anime Nyaa': 'Show Anime Nyaa',
     'Ocultar Anime Nyaa': 'Hide Anime Nyaa',

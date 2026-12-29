@@ -108,6 +108,17 @@ Adw.PreferencesWindow settings_window {
           valign: center;
         }
       }
+
+      Adw.ActionRow discord_rpc_show_paused_row {
+        title: _("Mostrar status pausado no Discord");
+        subtitle: _("Quando desativado, remove a atividade do Discord enquanto o vídeo estiver pausado.");
+        activatable-widget: discord_rpc_show_paused_switch;
+
+        [suffix]
+        Gtk.Switch discord_rpc_show_paused_switch {
+          valign: center;
+        }
+      }
     }
 
     Adw.PreferencesGroup downloads_group {
