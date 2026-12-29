@@ -349,6 +349,94 @@ class OverviewAndCatalogLayoutTests(BaseUITestCase):
         self.assertFalse(catalog_ui.CatalogUI.set_cover(orphan_pic, orphan_stack, late_future))
         late_future.result.assert_not_called()
 
+    def test_catalog_load_more_at_bottom_advances_and_smooth_scrolls(self):
+        from unittest.mock import MagicMock
+
+        from anime.ui import catalog_ui
+
+        def make_rows(start, count):
+            return [
+                {'id': idx, 'title': {'romaji': f'Anime {idx}'}, 'format': 'TV', 'seasonYear': 2025}
+                for idx in range(start, start + count)
+            ]
+
+        self.app.clear_list(self.app.catalog_grid)
+        self.app.catalog_has_next = True
+        self.app.catalog_page = 0
+        self.app.busy = False
+        self.app.stack.set_visible_child_name('catalog')
+
+        # Fill the mounted window to capacity (80 cards).
+        self.app.finish_catalog(make_rows(1, 80), {'hasNextPage': True}, None, '', 1, True)
+        while GLib.MainContext.default().iteration(False):
+            pass
+        self.assertEqual(
+            len(self.app._catalog_mounted_cards), catalog_ui._CATALOG_MAX_MOUNTED_CARDS
+        )
+        self.assertEqual(self.app._catalog_window_end, catalog_ui._CATALOG_MAX_MOUNTED_CARDS)
+
+        # Simulate being scrolled 100% to the bottom when pressing load_more.
+        bottom_adj = MagicMock()
+        bottom_adj.get_upper.return_value = 4000.0
+        bottom_adj.get_page_size.return_value = 600.0
+        bottom_adj.get_value.return_value = 3400.0
+        smooth_scroll_spy = MagicMock(return_value=True)
+        prev_scroller = getattr(self.app.catalog_scrolled, '_smooth_scroll_by', None)
+        self.app.catalog_scrolled._smooth_scroll_by = smooth_scroll_spy
+        try:
+            with (
+                patch.object(self.app.catalog_scrolled, 'get_vadjustment', return_value=bottom_adj),
+                patch.object(catalog_ui.threading, 'Thread'),
+            ):
+                self.app.load_more()
+                self.assertTrue(self.app._catalog_auto_advance_on_load)
+                self.app.finish_catalog(
+                    make_rows(81, 40), {'hasNextPage': True}, None, '', 2, False
+                )
+                while GLib.MainContext.default().iteration(False):
+                    pass
+
+            # Window advanced immediately and smooth scroll moved forward on idle.
+            self.assertGreater(self.app._catalog_window_start, 0)
+            self.assertGreater(self.app._catalog_window_end, catalog_ui._CATALOG_MAX_MOUNTED_CARDS)
+            smooth_scroll_spy.assert_called_once()
+            self.assertGreater(smooth_scroll_spy.call_args.args[0], 0.0)
+
+            # Attempting to scroll down at bottom via edge-overshot schedules window advance.
+            prev_end = self.app._catalog_window_end
+            with patch.object(
+                self.app.catalog_scrolled, 'get_vadjustment', return_value=bottom_adj
+            ):
+                self.app.catalog_scrolled.emit('edge-overshot', Gtk.PositionType.BOTTOM)
+                while GLib.MainContext.default().iteration(False):
+                    pass
+            self.assertGreater(self.app._catalog_window_end, prev_end)
+
+            # Calling load_more while scrolled to the top must buffer without advancing/scrolling.
+            top_adj = MagicMock()
+            top_adj.get_upper.return_value = 4000.0
+            top_adj.get_page_size.return_value = 600.0
+            top_adj.get_value.return_value = 0.0
+            smooth_scroll_spy.reset_mock()
+            end_before_top_load = self.app._catalog_window_end
+            self.app.busy = False
+            with (
+                patch.object(self.app.catalog_scrolled, 'get_vadjustment', return_value=top_adj),
+                patch.object(catalog_ui.threading, 'Thread'),
+            ):
+                self.app.load_more()
+                self.assertFalse(self.app._catalog_auto_advance_on_load)
+                self.app.finish_catalog(
+                    make_rows(121, 40), {'hasNextPage': True}, None, '', 3, False
+                )
+                while GLib.MainContext.default().iteration(False):
+                    pass
+            self.assertEqual(self.app._catalog_window_end, end_before_top_load)
+            smooth_scroll_spy.assert_not_called()
+        finally:
+            if prev_scroller is not None:
+                self.app.catalog_scrolled._smooth_scroll_by = prev_scroller
+
 
 if __name__ == '__main__':
     unittest.main()
