@@ -112,7 +112,7 @@ class CatalogUI:
         else:
             self._restoring_catalog_scroll = False
             self.stack.set_visible_child_name('catalog')
-        self.show_notice('Escolha um anime do catálogo para pesquisar releases no Nyaa.')
+        self.show_notice_once('catalog', 'Escolha um anime do catálogo para pesquisar releases no Nyaa.')
 
     def build_catalog_page(self: AnimeAppProtocol):
         builder = load_ui('catalog_page')

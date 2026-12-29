@@ -180,6 +180,48 @@ def set_close_to_tray(enabled):
     _save(value)
 
 
+def discord_rpc_enabled():
+    """Return whether Discord Rich Presence is enabled during mpv playback."""
+    raw = load().get('discord_rpc_enabled')
+    return True if raw is None else bool(raw)
+
+
+def set_discord_rpc_enabled(enabled):
+    """Persist whether Discord Rich Presence is enabled during mpv playback."""
+    value = load()
+    value['discord_rpc_enabled'] = bool(enabled)
+    _save(value)
+
+
+def discord_rpc_show_paused():
+    """Return whether Discord Rich Presence stays visible with a Paused status when mpv pauses."""
+    raw = load().get('discord_rpc_show_paused')
+    return False if raw is None else bool(raw)
+
+
+def set_discord_rpc_show_paused(show):
+    """Persist whether Discord Rich Presence should show Paused or clear while mpv is paused."""
+    value = load()
+    value['discord_rpc_show_paused'] = bool(show)
+    _save(value)
+
+
+def discord_client_id():
+    """Return an optional user-configured Discord Application ID override."""
+    return str(load().get('discord_client_id') or '').strip()
+
+
+def set_discord_client_id(client_id):
+    """Persist or clear an optional Discord Application ID override."""
+    value = load()
+    cleaned = str(client_id or '').strip()
+    if cleaned:
+        value['discord_client_id'] = cleaned
+    else:
+        value.pop('discord_client_id', None)
+    _save(value)
+
+
 def load():
     try:
         value = json.loads(settings_path().read_text(encoding='utf-8'))

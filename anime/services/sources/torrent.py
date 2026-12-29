@@ -124,7 +124,7 @@ def find_streamer_executable() -> str | None:
     on_path = shutil.which('anime-stream')
     if on_path:
         return on_path
-    repo_root = Path(__file__).resolve().parents[2]
+    repo_root = Path(__file__).resolve().parents[3]
     for profile in ('release', 'debug'):
         candidate = repo_root / 'rust' / 'anime-stream' / 'target' / profile / 'anime-stream'
         if candidate.is_file() and os.access(candidate, os.X_OK):

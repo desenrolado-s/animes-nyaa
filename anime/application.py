@@ -20,7 +20,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 from .services import lastfm, mcp_core, tray
 from .services.mcp import transport as mcp_transport
 from .services.metadata import anilist
-from .services.playback import app_control, playback_sessions
+from .services.playback import app_control, discord_presence, playback_sessions
 from .storage import settings
 from .ui.catalog_ui import CatalogUI
 from .ui.common import CommonUI
@@ -129,6 +129,7 @@ class AnimeApp(
         self.cancelled_playback_sessions = self._session_manager.cancelled
         self._control_socket_server: app_control.ControlSocketServer | None = None
         self._mcp_http_server: mcp_transport.McpHttpServer | None = None
+        self._discord_presence: discord_presence.DiscordPresenceController | None = None
         self._tray: tray.SystemTray | None = None
         self._quitting = False
         self._reloading_window = False
@@ -261,6 +262,7 @@ class AnimeApp(
         if not self.smoke:
             threading.Thread(target=settings.cleanup_temporary_directory, daemon=True).start()
             self._ensure_mcp_bridges()
+            self._ensure_discord_presence()
             self._ensure_tray()
         tray_obj = self._tray
         if tray_obj is not None:
@@ -271,9 +273,20 @@ class AnimeApp(
             self.load_catalog(reset=True)
 
     def do_shutdown(self):
+        self._stop_discord_presence()
         self._stop_tray()
         self._stop_mcp_bridges()
         Adw.Application.do_shutdown(self)
+
+    def _ensure_discord_presence(self) -> None:
+        if self._discord_presence is None:
+            self._discord_presence = discord_presence.DiscordPresenceController()
+
+    def _stop_discord_presence(self) -> None:
+        controller = self._discord_presence
+        self._discord_presence = None
+        if controller is not None:
+            controller.shutdown()
 
     # System tray & window visibility
     def _ensure_tray(self) -> None:
@@ -405,15 +418,24 @@ class AnimeApp(
     def _register_playback_session(self, session_id: int, entry: dict[str, Any]) -> None:
         cur = self._session_manager.register(session_id, entry)
         self._apply_active_session_aliases(cur)
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.on_session_started(session_id, entry)
 
     def _update_playback_session(self, session_id: int | None, **fields: Any) -> None:
         was_current, cur = self._session_manager.update(session_id, **fields)
         if was_current:
             self._apply_active_session_aliases(cur)
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.on_session_updated(session_id, **fields)
 
     def _unregister_playback_session(self, session_id: int | None) -> dict[str, Any] | None:
         removed, cur = self._session_manager.unregister(session_id)
         self._apply_active_session_aliases(cur)
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.on_session_ended(session_id)
         return removed
 
     def _playback_sessions_snapshot(self) -> list[dict[str, Any]]:
@@ -779,6 +801,22 @@ class AnimeApp(
         self.watched_threshold_spin.set_value(settings.watched_threshold_percent())
         self.watched_threshold_spin.connect('value-changed', self.watched_threshold_changed)
 
+        discord_rpc_switch = builder.get_object('discord_rpc_switch')
+        discord_rpc_show_paused_row = builder.get_object('discord_rpc_show_paused_row')
+        discord_rpc_show_paused_switch = builder.get_object('discord_rpc_show_paused_switch')
+        if discord_rpc_switch is not None:
+            rpc_enabled = settings.discord_rpc_enabled()
+            discord_rpc_switch.set_active(rpc_enabled)
+            discord_rpc_switch.connect(
+                'notify::active',
+                lambda sw, *_: self.discord_rpc_changed(sw, discord_rpc_show_paused_row),
+            )
+            if discord_rpc_show_paused_row is not None:
+                discord_rpc_show_paused_row.set_sensitive(rpc_enabled)
+        if discord_rpc_show_paused_switch is not None:
+            discord_rpc_show_paused_switch.set_active(settings.discord_rpc_show_paused())
+            discord_rpc_show_paused_switch.connect('notify::active', self.discord_rpc_show_paused_changed)
+
         downloads_row = builder.get_object('downloads_dir_row')
         if downloads_row is not None:
             downloads_row.set_subtitle(str(settings.downloads_directory()))
@@ -937,6 +975,30 @@ class AnimeApp(
             settings.set_watched_threshold_percent(int(spin.get_value()))
         except (OSError, ValueError) as error:
             self.show_notice(tr(f'Não foi possível salvar a configuração de reprodução: {error}'))
+
+    def discord_rpc_changed(self, switch, show_paused_row=None, *_args):
+        enabled = bool(switch.get_active())
+        try:
+            settings.set_discord_rpc_enabled(enabled)
+        except OSError as error:
+            self.show_notice(tr(f'Não foi possível salvar a configuração do Discord Rich Presence: {error}'))
+            return
+        if show_paused_row is not None:
+            show_paused_row.set_sensitive(enabled)
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.set_enabled(enabled)
+
+    def discord_rpc_show_paused_changed(self, switch, *_args):
+        show_paused = bool(switch.get_active())
+        try:
+            settings.set_discord_rpc_show_paused(show_paused)
+        except OSError as error:
+            self.show_notice(tr(f'Não foi possível salvar a configuração do Discord Rich Presence: {error}'))
+            return
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.set_show_when_paused(show_paused)
 
     @staticmethod
     def lastfm_status_text(credentials):
@@ -1238,7 +1300,10 @@ def main(argv=None):
         return mcp_main([a for a in argv[1:] if a != '--mcp'])
     Adw.init()
     app = AnimeApp(smoke='--smoke-test' in argv)
-    status = app.run([argv[0]])
+    try:
+        status = app.run([argv[0]])
+    except KeyboardInterrupt:
+        return 130
     if app.smoke_error:
         print(f'Bundled GTK icon smoke test failed: {app.smoke_error}', file=sys.stderr)
         return 1

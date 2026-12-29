@@ -60,7 +60,7 @@ class HistoryUI:
     def show_history(self: AnimeAppProtocol):
         self.refresh_history_page()
         self.stack.set_visible_child_name('history')
-        self.show_notice(tr(f'{len(history.load())} reproduções no histórico.'))
+        self.show_notice_once('history', tr(f'{len(history.load())} reproduções no histórico.'))
 
     def _on_history_scroll_changed(self: AnimeAppProtocol, adj: Gtk.Adjustment) -> None:
         if self._history_rendered_count >= len(self._history_filtered_rows):

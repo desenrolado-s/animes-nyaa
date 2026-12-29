@@ -324,10 +324,11 @@ class DetailUI:
         self.fetch_episode_titles(media)
         self.queue_mal_sync(self.current_anime)
         self.stack.set_visible_child_name('anime')
-        self.show_notice(
+        self.show_notice_once(
+            'anime_overview',
             tr(f'{count} episódios no catálogo.')
             if count
-            else tr('AniList não informa o total de episódios; você ainda pode buscar batches.')
+            else tr('AniList não informa o total de episódios; você ainda pode buscar batches.'),
         )
 
     def fetch_episode_titles(self: AnimeAppProtocol, media):
