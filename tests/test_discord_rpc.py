@@ -458,6 +458,36 @@ class DiscordPresenceControllerTests(unittest.TestCase):
         finally:
             controller.shutdown()
 
+    def test_controller_hides_presence_while_loading_until_playing(self):
+        fake_client = _FakeDiscordRpcClient()
+        controller = discord_presence.DiscordPresenceController(
+            client=fake_client,
+            is_enabled=lambda: True,
+            debounce_seconds=0.02,
+        )
+        try:
+            controller.on_session_started(1, {
+                'anime_title': 'Frieren',
+                'episode_number': 2,
+                'phase': 'loading',
+            })
+            time.sleep(0.08)
+            self.assertEqual(fake_client.activities, [])
+
+            controller.on_session_updated(1, phase='playing', position=1.0, duration=1440.0)
+            self.assertTrue(fake_client.wait_for(
+                lambda acts: bool(acts) and acts[-1] is not None and acts[-1]['details'] == 'Frieren',
+            ))
+
+            controller.on_session_started(2, {
+                'anime_title': 'Frieren',
+                'episode_number': 3,
+                'phase': 'loading',
+            })
+            self.assertTrue(fake_client.wait_for(lambda acts: bool(acts) and acts[-1] is None))
+        finally:
+            controller.shutdown()
+
 
 if __name__ == '__main__':
     unittest.main()

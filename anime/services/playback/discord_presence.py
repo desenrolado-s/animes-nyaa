@@ -364,14 +364,16 @@ class DiscordPresenceController:
                         if self._current_session_id is not None
                         else None
                     )
-                    hidden_by_pause = bool(
+                    hidden_by_state = bool(
                         active_rec is not None
-                        and active_rec.get('paused')
-                        and not self._show_when_paused()
+                        and (
+                            active_rec.get('phase') != 'playing'
+                            or (active_rec.get('paused') and not self._show_when_paused())
+                        )
                     )
                     if (
                         active_rec is not None
-                        and not hidden_by_pause
+                        and not hidden_by_state
                         and not self._has_active_presence
                         and self._is_enabled()
                     ):
@@ -405,7 +407,7 @@ class DiscordPresenceController:
             if (
                 not enabled
                 or rec is None
-                or rec.get('phase') == 'finished'
+                or rec.get('phase') != 'playing'
                 or (bool(rec.get('paused')) and not show_paused)
             ):
                 if self._has_active_presence or self._client.connected:
