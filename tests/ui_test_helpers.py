@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import unittest
+from unittest.mock import patch
 
 try:
     import gi
@@ -52,7 +53,10 @@ class BaseUITestCase(unittest.TestCase):
         self.app = AnimeApp(smoke=True)
         self.app.do_activate()
         self.sample_anime = make_sample_anime()
-        self.app.open_anime(self.sample_anime)
+        with patch.object(self.app, 'fetch_episode_titles'), \
+                patch.object(self.app, 'load_anime_poster'), \
+                patch('anime.services.metadata.episode_titles.get_cached_airdates', return_value={}):
+            self.app.open_anime(self.sample_anime)
 
     def tearDown(self):
         if getattr(self, 'app', None) is not None and getattr(self.app, 'window', None) is not None:

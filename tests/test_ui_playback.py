@@ -193,10 +193,20 @@ class PlaybackUITests(BaseUITestCase):
             self.assertAlmostEqual(resume_bar2.get_fraction(), 0.5, places=2)
             self.assertFalse(cbar2.get_visible())
 
-            # History row also shows resume button label
+            # History row also shows resume badge label
             self.app.refresh_history_page()
             hist_row = self.app.history_list.get_row_at_index(0)
-            self.assertIn('11:40', hist_row.get_subtitle())
+            row_labels = []
+            stack = [hist_row]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, Gtk.Label):
+                    row_labels.append(node.get_text())
+                child = node.get_first_child()
+                while child is not None:
+                    stack.append(child)
+                    child = child.get_next_sibling()
+            self.assertTrue(any('11:40' in text for text in row_labels), row_labels)
             self.assertEqual(history.load()[0]['position_seconds'], 700.0)
 
             # 3. Resuming direct URL passes --start=700.0 to mpv; reaching >=80% marks watched; EOF clears resume
