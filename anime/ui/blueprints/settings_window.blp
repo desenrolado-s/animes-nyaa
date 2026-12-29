@@ -97,6 +97,17 @@ Adw.PreferencesWindow settings_window {
           };
         }
       }
+
+      Adw.ActionRow {
+        title: _("Discord Rich Presence");
+        subtitle: _("Exibe no Discord o anime, episódio, duração e se a reprodução está pausada.");
+        activatable-widget: discord_rpc_switch;
+
+        [suffix]
+        Gtk.Switch discord_rpc_switch {
+          valign: center;
+        }
+      }
     }
 
     Adw.PreferencesGroup downloads_group {

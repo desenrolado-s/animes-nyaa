@@ -1688,6 +1688,25 @@ class ResultsUI:
             )
         else:
             initial_status = tr('Conectando ao WebTorrent…')
+        anime_title = None
+        total_episodes = None
+        cover_url = None
+        site_url = None
+        episode_title = None
+        if isinstance(anime, dict):
+            title_map = anime.get('title') if isinstance(anime.get('title'), dict) else {}
+            anime_title = (
+                anime.get('display_title')
+                or title_map.get('romaji')
+                or title_map.get('english')
+                or title_map.get('native')
+            )
+            total_episodes = anime.get('episodes')
+            cover_map = anime.get('coverImage') if isinstance(anime.get('coverImage'), dict) else {}
+            cover_url = cover_map.get('large') or cover_map.get('medium')
+            site_url = anime.get('siteUrl')
+        if use_current_anime and isinstance(episode_number, int):
+            episode_title = getattr(self, 'current_episode_titles', {}).get(episode_number)
         session_entry = {
             'session_id': session_id,
             'process': process,
@@ -1698,8 +1717,13 @@ class ResultsUI:
             'phase': 'loading',
             'status_text': initial_status,
             'title': display_title,
+            'anime_title': anime_title,
             'episode_number': episode_number,
+            'total_episodes': total_episodes,
+            'episode_title': episode_title,
             'anime_id': anime_id,
+            'cover_url': cover_url,
+            'site_url': site_url,
             'file_name': file_name,
             'stream_url': direct_url,
             'magnet': magnet,
