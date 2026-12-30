@@ -508,10 +508,10 @@ class ResultsUI:
                 source_icon.set_tooltip_text(tr('Fonte recomendada (grupo confiável)'))
             sources = nyaa.streaming_sources(title)
             source_badges = builder.get_object('source_badges')
-            nf_badge = builder.get_object('nf_badge')
-            cr_badge = builder.get_object('cr_badge')
-            nf_badge.set_visible('NF' in sources)
-            cr_badge.set_visible('CR' in sources)
+            for code in ('NF', 'CR', 'DSNP', 'AMZN', 'ATVP', 'MAX', 'PCOK', 'PMTP', 'HULU'):
+                badge = builder.get_object(f'{code.lower()}_badge')
+                if badge is not None:
+                    badge.set_visible(code in sources)
             source_badges.set_visible(bool(sources))
             favorite = library.is_favorite_batch(self.current_anime, item)
             item.is_favorite = favorite

@@ -65,6 +65,30 @@ class SearchParsingTests(unittest.TestCase):
             nyaa.streaming_sources('[Group] Show (NF + CR) [1080p]'),
             ['NF', 'CR'],
         )
+        self.assertEqual(
+            nyaa.streaming_sources('[Group] Show [1080p DSNP WEB-DL]'),
+            ['DSNP'],
+        )
+        self.assertEqual(
+            nyaa.streaming_sources('[Group] Show (Disney+ WEB-DL) [1080p]'),
+            ['DSNP'],
+        )
+        self.assertEqual(
+            nyaa.streaming_sources('[Group] Show [1080p CRUN WEB-DL]'),
+            ['CR'],
+        )
+        self.assertEqual(
+            nyaa.streaming_sources('[Group] Show [1080p AMZN ATVP HMAX PCOK PMTP HULU]'),
+            ['AMZN', 'ATVP', 'MAX', 'PCOK', 'PMTP', 'HULU'],
+        )
+        self.assertEqual(
+            nyaa.streaming_sources('[Group] Show [1080p MAX WEB-DL]'),
+            ['MAX'],
+        )
+        self.assertEqual(
+            nyaa.streaming_sources('[Group] Show [1080p HBO Max]'),
+            ['MAX'],
+        )
         self.assertEqual(nyaa.streaming_sources('[Judas] Show (BD 1080p) [CRC32]'), [])
 
     def test_movie_batch_query_sets_and_filtering(self):

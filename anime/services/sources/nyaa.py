@@ -247,20 +247,44 @@ def is_trusted_group(title: str) -> bool:
 
 _NF_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])NF(?=$|[^a-zA-Z0-9])')
 _NETFLIX_SOURCE_RE = re.compile(r'\bNetflix\b', re.IGNORECASE)
-_CR_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])CR(?=$|[^a-zA-Z0-9])')
+_CR_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])(?:CR|CRUN)(?=$|[^a-zA-Z0-9])')
 _CRUNCHYROLL_SOURCE_RE = re.compile(r'\bCrunchyroll\b', re.IGNORECASE)
+_DSNP_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])DSNP(?=$|[^a-zA-Z0-9])')
+_DISNEY_SOURCE_RE = re.compile(r'\bDisney(?:\+|\s+Plus\b)', re.IGNORECASE)
+_AMZN_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])AMZN(?=$|[^a-zA-Z0-9])')
+_AMAZON_SOURCE_RE = re.compile(r'\b(?:Amazon|Prime\s+Video)\b', re.IGNORECASE)
+_ATVP_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])ATVP(?=$|[^a-zA-Z0-9])')
+_APPLE_TV_SOURCE_RE = re.compile(r'\bApple\s*TV(?:\+|\s+Plus\b)', re.IGNORECASE)
+_MAX_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])(?:MAX|HMAX)(?=$|[^a-zA-Z0-9])')
+_HBOMAX_SOURCE_RE = re.compile(r'\bHBO\s*Max\b', re.IGNORECASE)
+_PCOK_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])PCOK(?=$|[^a-zA-Z0-9])')
+_PEACOCK_SOURCE_RE = re.compile(r'\bPeacock\b', re.IGNORECASE)
+_PMTP_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])PMTP(?=$|[^a-zA-Z0-9])')
+_PARAMOUNT_SOURCE_RE = re.compile(r'\bParamount(?:\+|\s+Plus\b)', re.IGNORECASE)
+_HULU_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])HULU(?=$|[^a-zA-Z0-9])', re.IGNORECASE)
+
+_STREAMING_SOURCE_PATTERNS: tuple[tuple[str, tuple[re.Pattern[str], ...]], ...] = (
+    ('NF', (_NF_SOURCE_RE, _NETFLIX_SOURCE_RE)),
+    ('CR', (_CR_SOURCE_RE, _CRUNCHYROLL_SOURCE_RE)),
+    ('DSNP', (_DSNP_SOURCE_RE, _DISNEY_SOURCE_RE)),
+    ('AMZN', (_AMZN_SOURCE_RE, _AMAZON_SOURCE_RE)),
+    ('ATVP', (_ATVP_SOURCE_RE, _APPLE_TV_SOURCE_RE)),
+    ('MAX', (_MAX_SOURCE_RE, _HBOMAX_SOURCE_RE)),
+    ('PCOK', (_PCOK_SOURCE_RE, _PEACOCK_SOURCE_RE)),
+    ('PMTP', (_PMTP_SOURCE_RE, _PARAMOUNT_SOURCE_RE)),
+    ('HULU', (_HULU_SOURCE_RE,)),
+)
 
 
 def streaming_sources(title: str) -> list[str]:
-    """Return streaming source tags ('NF', 'CR') detected in a release title."""
+    """Return streaming source tags detected in a release title."""
     if not title:
         return []
-    sources: list[str] = []
-    if _NF_SOURCE_RE.search(title) or _NETFLIX_SOURCE_RE.search(title):
-        sources.append('NF')
-    if _CR_SOURCE_RE.search(title) or _CRUNCHYROLL_SOURCE_RE.search(title):
-        sources.append('CR')
-    return sources
+    return [
+        code
+        for code, patterns in _STREAMING_SOURCE_PATTERNS
+        if any(pattern.search(title) for pattern in patterns)
+    ]
 
 
 def sort_releases_by_trusted(rows: Sequence[BatchItem]) -> list[BatchItem]:

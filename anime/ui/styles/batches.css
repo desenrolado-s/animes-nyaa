@@ -72,6 +72,48 @@ button.batch-favorite-button.is-favorite:hover {
   border: 1px solid alpha(#f47521, 0.45);
 }
 
+.batch-source-dsnp {
+  background-color: alpha(#113ccf, 0.22);
+  color: #63a4ff;
+  border: 1px solid alpha(#1f80e0, 0.5);
+}
+
+.batch-source-amzn {
+  background-color: alpha(#00a8e1, 0.18);
+  color: #4dc9ff;
+  border: 1px solid alpha(#00a8e1, 0.45);
+}
+
+.batch-source-atvp {
+  background-color: alpha(#a0a0a0, 0.18);
+  color: #e2e2e2;
+  border: 1px solid alpha(#c0c0c0, 0.45);
+}
+
+.batch-source-max {
+  background-color: alpha(#002be7, 0.22);
+  color: #829dff;
+  border: 1px solid alpha(#4a6cff, 0.5);
+}
+
+.batch-source-pcok {
+  background-color: alpha(#f5c211, 0.18);
+  color: #ffd952;
+  border: 1px solid alpha(#f5c211, 0.45);
+}
+
+.batch-source-pmtp {
+  background-color: alpha(#0064ff, 0.2);
+  color: #5ca0ff;
+  border: 1px solid alpha(#0064ff, 0.48);
+}
+
+.batch-source-hulu {
+  background-color: alpha(#1ce783, 0.18);
+  color: #4df0a0;
+  border: 1px solid alpha(#1ce783, 0.45);
+}
+
 .batch-loading-banner {
   background-color: alpha(@accent_bg_color, 0.1);
   border: 1px solid alpha(@accent_bg_color, 0.35);
