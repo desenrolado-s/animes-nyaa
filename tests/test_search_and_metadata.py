@@ -102,6 +102,39 @@ class SearchParsingTests(unittest.TestCase):
         curly_sets = nyaa.build_batch_query_sets(['Howl\u2018s Moving Castle'], is_movie=True)
         self.assertEqual(curly_sets, [["Howl's Moving Castle"]])
 
+        tv_sets = nyaa.build_batch_query_sets(['Welcome to the N-H-K', 'NHK ni Youkoso!'])
+        self.assertIn('NHK ni Youkoso! S01', tv_sets[1])
+        self.assertIn('NHK ni Youkoso! S1', tv_sets[1])
+
+        self.assertIsNone(nyaa.season_number_from_title(None))
+        self.assertEqual(nyaa.strip_season_from_title(None), '')
+
+    def test_search_batches_for_queries_runs_all_groups_with_delay_and_dedups(self):
+        english_item = BatchItem(
+            title='[DeadFish] NHK ni Youkoso! - Batch [DVD][480p]',
+            magnet='magnet:?xt=urn:btih:shared',
+            seeders='0',
+        )
+        romaji_item = BatchItem(
+            title='[Judas] NHK ni Youkoso! (Complete Series) [1080p]',
+            magnet='magnet:?xt=urn:btih:romaji',
+            seeders='20',
+        )
+        responses = {
+            'Welcome to the N-H-K batch': [english_item],
+            'NHK ni Youkoso! batch': [english_item, romaji_item],
+        }
+        with patch('anime.services.sources.nyaa.search', side_effect=lambda q, category='1_0', limit=50: responses.get(q, [])) as mock_search, \
+                patch('anime.services.sources.nyaa.time.sleep') as mock_sleep:
+            rows, searched = nyaa.search_batches_for_queries(
+                [['Welcome to the N-H-K batch'], ['NHK ni Youkoso! batch']],
+                delay=0.25,
+            )
+        self.assertEqual(searched, ['Welcome to the N-H-K batch', 'NHK ni Youkoso! batch'])
+        self.assertEqual(mock_search.call_count, 2)
+        mock_sleep.assert_called_once_with(0.25)
+        self.assertEqual([row.magnet for row in rows], ['magnet:?xt=urn:btih:shared', 'magnet:?xt=urn:btih:romaji'])
+
     def test_parse_view_url(self):
         self.assertEqual(nyaa.parse_view_url('https://nyaa.si/view/2126205'), 'https://nyaa.si/view/2126205')
         self.assertEqual(nyaa.parse_view_url('http://www.nyaa.si/view/2126205/#comments'), 'https://nyaa.si/view/2126205')

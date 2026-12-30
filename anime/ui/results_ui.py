@@ -249,7 +249,7 @@ class ResultsUI:
         else:
             extra_pattern = self.extra_pattern.get_text().strip() if self.extra_pattern_revealer.get_reveal_child() else ''
         anime_titles = (self.current_anime.get('title') or {}) if self.current_anime else {}
-        seasons = [nyaa.season_number_from_title(anime_titles.get(key, ''))
+        seasons = [nyaa.season_number_from_title(anime_titles.get(key) or '')
                    for key in ('english', 'romaji', 'native')]
         season = next((value for value in seasons if value is not None), None)
         view_url = nyaa.parse_view_url(query) if mode == 'batch' else None
@@ -302,9 +302,15 @@ class ResultsUI:
                     result.is_batch = True
                     rows.append(result)
                 else:
+                    seen: set[str] = set()
                     for queries in query_sets:
-                        seen: set[str] = set()
                         for search_query in queries:
+                            if request_id != getattr(self, 'release_search_request', request_id):
+                                return
+                            if searched and nyaa.SEARCH_DELAY_SECONDS > 0:
+                                time.sleep(nyaa.SEARCH_DELAY_SECONDS)
+                                if request_id != getattr(self, 'release_search_request', request_id):
+                                    return
                             searched.append(search_query)
                             for result in nyaa.search(search_query, category):
                                 batch = nyaa.is_batch_title(result.title)
@@ -317,8 +323,6 @@ class ResultsUI:
                                 if result.magnet not in seen:
                                     seen.add(result.magnet)
                                     rows.append(result)
-                        if rows:
-                            break
                 error = None
             except Exception as exc:
                 rows, error, searched = [], exc, []
@@ -429,18 +433,18 @@ class ResultsUI:
     def sort_batches_by_favorite(self: AnimeAppProtocol, rows: list[BatchItem]) -> list[BatchItem]:
         is_movie = nyaa.is_movie_media(self.current_anime)
 
-        def _sort_key(item: BatchItem) -> tuple[int, int, int]:
+        def _sort_key(item: BatchItem) -> tuple[int, ...]:
             title = item.title
             is_fav = library.is_favorite_batch(self.current_anime, item)
             is_batch = nyaa.is_batch_title(title)
             is_trusted = nyaa.is_trusted_group(title)
+            try:
+                seeders = int(item.seeders or 0)
+            except (TypeError, ValueError):
+                seeders = 0
             if is_movie:
-                try:
-                    seeders = int(item.seeders or 0)
-                except (TypeError, ValueError):
-                    seeders = 0
                 return (0 if is_fav else 1, 0 if is_trusted else 1, -seeders)
-            return (0 if is_fav else 1, 0 if is_batch else 1, 0 if is_trusted else 1)
+            return (0 if is_fav else 1, 0 if is_batch else 1, 0 if is_trusted else 1, -seeders)
 
         return sorted(rows, key=_sort_key)
 

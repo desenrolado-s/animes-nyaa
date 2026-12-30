@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from html.parser import HTMLParser
 import re
+import time
 from typing import Any
 from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
@@ -298,8 +299,10 @@ def is_batch_title(title: str) -> bool:
     return bool(_SEASON_PACK_RE.search(title) and not _SINGLE_EPISODE_RE.search(title))
 
 
-def season_number_from_title(title: str) -> int | None:
+def season_number_from_title(title: str | None) -> int | None:
     """Return an explicit season number from a catalogue title, if present."""
+    if not title:
+        return None
     match = re.search(r'\b0*(\d{1,2})(?:st|nd|rd|th)[ ._-]*season\b', title, re.IGNORECASE)
     if not match:
         match = re.search(r'\bseason(?:[ ._]+|-(?!\s))?0*(\d{1,2})\b', title, re.IGNORECASE)
@@ -308,17 +311,18 @@ def season_number_from_title(title: str) -> int | None:
     return int(match.group(1)) if match else None
 
 
-def strip_season_from_title(title: str) -> str:
+def strip_season_from_title(title: str | None) -> str:
     """Remove a season label (and any subtitle trailing a Season tag) for Nyaa search."""
+    text = str(title or '')
     cleaned = re.sub(
         r'\s*(?:[-:–—]\s*)?(?:'
         r'(?:season[ ._-]*0*\d{1,2}|\d{1,2}(?:st|nd|rd|th)[ ._-]*season|S0*\d{1,2})'
         r'(?:\s*[-:–—].*)?'
         r')\s*$',
-        '', title, flags=re.IGNORECASE,
+        '', text, flags=re.IGNORECASE,
     )
-    if cleaned == title:
-        return title.strip()
+    if cleaned == text:
+        return text.strip()
     return re.sub(r'\s*[-:–—]+\s*$', '', cleaned).strip()
 
 
@@ -372,13 +376,18 @@ def build_batch_query_sets(
         return query_groups
     seasons = [season_number_from_title(title) for title in unique_titles]
     season = next((value for value in seasons if value is not None), None)
-    season_tag = f'S{season:02d}' if season is not None else 'S01'
+    season_num = season if season is not None else 1
+    season_tags = list(dict.fromkeys([f'S{season_num:02d}', f'S{season_num}']))
     query_groups = []
     for title in unique_titles:
         base = strip_season_from_title(title) or title
-        terms = [f'{title} batch', f'{title} complete', f'{title} season', f'{base} {season_tag}']
+        terms = [f'{title} batch', f'{title} complete', f'{title} season']
+        terms.extend(f'{base} {tag}' for tag in season_tags)
         query_groups.append(list(dict.fromkeys(terms)))
     return query_groups
+
+
+SEARCH_DELAY_SECONDS = 0.25
 
 
 def search_batches_for_queries(
@@ -388,13 +397,16 @@ def search_batches_for_queries(
     edited: bool = False,
     is_movie: bool = False,
     limit: int = 50,
+    delay: float = SEARCH_DELAY_SECONDS,
 ) -> tuple[list[BatchItem], list[str]]:
-    """Run batch queries sequentially until non-empty matching rows are found."""
+    """Run all batch queries sequentially with a delay and deduplicate by magnet."""
     rows: list[BatchItem] = []
     searched: list[str] = []
+    seen: set[str] = set()
     for queries in query_sets:
-        seen: set[str] = set()
         for search_query in queries:
+            if searched and delay > 0:
+                time.sleep(delay)
             searched.append(search_query)
             for result in search(search_query, category=category, limit=limit):
                 batch = is_batch_title(result.title)
@@ -404,8 +416,6 @@ def search_batches_for_queries(
                 if result.magnet not in seen:
                     seen.add(result.magnet)
                     rows.append(result)
-        if rows:
-            break
     return sort_releases_by_trusted(rows), searched
 
 
