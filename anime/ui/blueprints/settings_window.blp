@@ -130,6 +130,17 @@ Adw.PreferencesWindow settings_window {
           valign: center;
         }
       }
+
+      Adw.ActionRow discord_rpc_anilist_button_row {
+        title: _("Mostrar botão do AniList no Discord");
+        subtitle: _("Exibe o link para a página do anime no AniList na atividade do Discord.");
+        activatable-widget: discord_rpc_anilist_button_switch;
+
+        [suffix]
+        Gtk.Switch discord_rpc_anilist_button_switch {
+          valign: center;
+        }
+      }
     }
 
     Adw.PreferencesGroup downloads_group {

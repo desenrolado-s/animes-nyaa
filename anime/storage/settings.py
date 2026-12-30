@@ -229,6 +229,19 @@ def set_discord_rpc_use_episode_cover(use_episode_cover):
     _save(value)
 
 
+def discord_rpc_show_anilist_button():
+    """Return whether Discord Rich Presence includes the AniList link button."""
+    raw = load().get('discord_rpc_show_anilist_button')
+    return True if raw is None else bool(raw)
+
+
+def set_discord_rpc_show_anilist_button(show):
+    """Persist whether Discord Rich Presence includes the AniList link button."""
+    value = load()
+    value['discord_rpc_show_anilist_button'] = bool(show)
+    _save(value)
+
+
 def discord_client_id():
     """Return an optional user-configured Discord Application ID override."""
     return str(load().get('discord_client_id') or '').strip()

@@ -156,6 +156,7 @@ def build_activity_payload(
     episode_cover_url: str | None = None,
     use_episode_cover: bool = False,
     site_url: str | None = None,
+    show_anilist_button: bool = True,
     language: str | None = None,
     now: float | None = None,
 ) -> dict[str, Any]:
@@ -238,7 +239,7 @@ def build_activity_payload(
             'large_text': details,
         }
 
-    url = str(site_url or '').strip()
+    url = str(site_url or '').strip() if show_anilist_button else ''
     if url.startswith(('http://', 'https://')):
         btn_label = 'Ver no AniList' if is_pt else 'View on AniList'
         activity['buttons'] = [{'label': btn_label, 'url': url}]

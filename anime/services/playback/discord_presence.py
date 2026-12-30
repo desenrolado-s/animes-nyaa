@@ -77,6 +77,7 @@ class DiscordPresenceController:
         is_enabled: Callable[[], bool] | None = None,
         show_when_paused: Callable[[], bool] | None = None,
         use_episode_cover: Callable[[], bool] | None = None,
+        show_anilist_button: Callable[[], bool] | None = None,
         debounce_seconds: float = 0.5,
         drift_threshold_seconds: float = 1.5,
         drift_resync_cooldown_seconds: float = 5.0,
@@ -86,6 +87,7 @@ class DiscordPresenceController:
         self._is_enabled = is_enabled or settings.discord_rpc_enabled
         self._show_when_paused = show_when_paused or settings.discord_rpc_show_paused
         self._use_episode_cover = use_episode_cover or settings.discord_rpc_use_episode_cover
+        self._show_anilist_button = show_anilist_button or settings.discord_rpc_show_anilist_button
         self._debounce_seconds = max(0.0, float(debounce_seconds))
         self._drift_threshold = max(0.5, float(drift_threshold_seconds))
         self._drift_resync_cooldown = max(0.0, float(drift_resync_cooldown_seconds))
@@ -214,6 +216,16 @@ class DiscordPresenceController:
     def set_use_episode_cover(self, use_episode_cover: bool) -> None:
         """React immediately when the user toggles episode thumbnail vs anime cover."""
         _ = use_episode_cover
+        with self._cond:
+            if self._shutdown:
+                return
+            self._dirty = True
+            self._force_push = True
+            self._cond.notify_all()
+
+    def set_show_anilist_button(self, show: bool) -> None:
+        """React immediately when the user toggles the AniList button in Settings."""
+        _ = show
         with self._cond:
             if self._shutdown:
                 return
@@ -416,6 +428,7 @@ class DiscordPresenceController:
                 enabled = self._is_enabled()
                 show_paused = self._show_when_paused()
                 use_episode_cover = self._use_episode_cover()
+                show_anilist_button = self._show_anilist_button()
                 cur_id = self._current_session_id
                 rec = dict(self._sessions[cur_id]) if (cur_id is not None and cur_id in self._sessions) else None
 
@@ -452,6 +465,7 @@ class DiscordPresenceController:
                 episode_cover_url=rec.get('episode_cover_url'),
                 use_episode_cover=use_episode_cover,
                 site_url=rec.get('site_url'),
+                show_anilist_button=show_anilist_button,
             )
             ok = self._client.set_activity(payload)
             if ok:

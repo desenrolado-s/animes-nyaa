@@ -520,6 +520,54 @@ class DiscordPresenceControllerTests(unittest.TestCase):
         finally:
             controller.shutdown()
 
+    def test_anilist_button_setting_and_controller_toggle(self):
+        with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            settings.clear_cache()
+            self.assertTrue(settings.discord_rpc_show_anilist_button())
+            settings.set_discord_rpc_show_anilist_button(False)
+            self.assertFalse(settings.discord_rpc_show_anilist_button())
+            settings.set_discord_rpc_show_anilist_button(True)
+            self.assertTrue(settings.discord_rpc_show_anilist_button())
+            settings.clear_cache()
+
+        hidden = discord_rpc.build_activity_payload(
+            anime_title='Frieren',
+            episode_number=1,
+            site_url='https://anilist.co/anime/154587',
+            show_anilist_button=False,
+            language='pt',
+        )
+        self.assertNotIn('buttons', hidden)
+
+        show_flag = [True]
+        fake_client = _FakeDiscordRpcClient()
+        controller = discord_presence.DiscordPresenceController(
+            client=fake_client,
+            is_enabled=lambda: True,
+            show_anilist_button=lambda: show_flag[0],
+            debounce_seconds=0.02,
+        )
+        try:
+            controller.on_session_started(1, {
+                'anime_title': 'Frieren',
+                'episode_number': 1,
+                'site_url': 'https://anilist.co/anime/154587',
+                'phase': 'playing',
+                'position': 10.0,
+                'duration': 1440.0,
+            })
+            self.assertTrue(fake_client.wait_for(
+                lambda acts: bool(acts) and acts[-1] is not None and 'buttons' in acts[-1],
+            ))
+
+            show_flag[0] = False
+            controller.set_show_anilist_button(False)
+            self.assertTrue(fake_client.wait_for(
+                lambda acts: bool(acts) and acts[-1] is not None and 'buttons' not in acts[-1],
+            ))
+        finally:
+            controller.shutdown()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -142,6 +142,18 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                 </child>
               </object>
             </child>
+            <child>
+              <object class="AdwActionRow" id="discord_rpc_anilist_button_row">
+                <property name="title" translatable="yes">Mostrar botão do AniList no Discord</property>
+                <property name="subtitle" translatable="yes">Exibe o link para a página do anime no AniList na atividade do Discord.</property>
+                <property name="activatable-widget">discord_rpc_anilist_button_switch</property>
+                <child type="suffix">
+                  <object class="GtkSwitch" id="discord_rpc_anilist_button_switch">
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+              </object>
+            </child>
           </object>
         </child>
         <child>

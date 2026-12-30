@@ -15,6 +15,8 @@ _PT_TO_EN = {
     'Quando desativado, remove a atividade do Discord enquanto o vídeo estiver pausado.': 'When disabled, clears your Discord activity while playback is paused.',
     'Usar capa do episódio no Discord': 'Use episode cover on Discord',
     'Exibe a miniatura do episódio no lugar da capa do anime quando disponível.': 'Show the episode thumbnail instead of the anime cover when available.',
+    'Mostrar botão do AniList no Discord': 'Show AniList button on Discord',
+    'Exibe o link para a página do anime no AniList na atividade do Discord.': 'Show the link to the anime page on AniList in your Discord activity.',
     'Não foi possível salvar a configuração do Discord Rich Presence: {error}': 'Could not save Discord Rich Presence setting: {error}',
     'Componente de streaming (anime-stream) não foi encontrado. Reinstale o aplicativo.': 'Streaming component (anime-stream) was not found. Reinstall the application.',
     'Mostrar Anime Nyaa': 'Show Anime Nyaa',

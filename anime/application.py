@@ -830,25 +830,35 @@ class AnimeApp(
         discord_rpc_show_paused_switch = builder.get_object('discord_rpc_show_paused_switch')
         discord_rpc_episode_cover_row = builder.get_object('discord_rpc_episode_cover_row')
         discord_rpc_episode_cover_switch = builder.get_object('discord_rpc_episode_cover_switch')
+        discord_rpc_anilist_button_row = builder.get_object('discord_rpc_anilist_button_row')
+        discord_rpc_anilist_button_switch = builder.get_object('discord_rpc_anilist_button_switch')
         if discord_rpc_switch is not None:
             rpc_enabled = settings.discord_rpc_enabled()
             discord_rpc_switch.set_active(rpc_enabled)
             discord_rpc_switch.connect(
                 'notify::active',
                 lambda sw, *_: self.discord_rpc_changed(
-                    sw, discord_rpc_show_paused_row, discord_rpc_episode_cover_row,
+                    sw,
+                    discord_rpc_show_paused_row,
+                    discord_rpc_episode_cover_row,
+                    discord_rpc_anilist_button_row,
                 ),
             )
             if discord_rpc_show_paused_row is not None:
                 discord_rpc_show_paused_row.set_sensitive(rpc_enabled)
             if discord_rpc_episode_cover_row is not None:
                 discord_rpc_episode_cover_row.set_sensitive(rpc_enabled)
+            if discord_rpc_anilist_button_row is not None:
+                discord_rpc_anilist_button_row.set_sensitive(rpc_enabled)
         if discord_rpc_show_paused_switch is not None:
             discord_rpc_show_paused_switch.set_active(settings.discord_rpc_show_paused())
             discord_rpc_show_paused_switch.connect('notify::active', self.discord_rpc_show_paused_changed)
         if discord_rpc_episode_cover_switch is not None:
             discord_rpc_episode_cover_switch.set_active(settings.discord_rpc_use_episode_cover())
             discord_rpc_episode_cover_switch.connect('notify::active', self.discord_rpc_episode_cover_changed)
+        if discord_rpc_anilist_button_switch is not None:
+            discord_rpc_anilist_button_switch.set_active(settings.discord_rpc_show_anilist_button())
+            discord_rpc_anilist_button_switch.connect('notify::active', self.discord_rpc_anilist_button_changed)
 
         downloads_row = builder.get_object('downloads_dir_row')
         if downloads_row is not None:
@@ -1009,7 +1019,14 @@ class AnimeApp(
         except (OSError, ValueError) as error:
             self.show_notice(tr(f'Não foi possível salvar a configuração de reprodução: {error}'))
 
-    def discord_rpc_changed(self, switch, show_paused_row=None, episode_cover_row=None, *_args):
+    def discord_rpc_changed(
+        self,
+        switch,
+        show_paused_row=None,
+        episode_cover_row=None,
+        anilist_button_row=None,
+        *_args,
+    ):
         enabled = bool(switch.get_active())
         try:
             settings.set_discord_rpc_enabled(enabled)
@@ -1020,6 +1037,8 @@ class AnimeApp(
             show_paused_row.set_sensitive(enabled)
         if episode_cover_row is not None:
             episode_cover_row.set_sensitive(enabled)
+        if anilist_button_row is not None:
+            anilist_button_row.set_sensitive(enabled)
         controller = getattr(self, '_discord_presence', None)
         if controller is not None:
             controller.set_enabled(enabled)
@@ -1045,6 +1064,17 @@ class AnimeApp(
         controller = getattr(self, '_discord_presence', None)
         if controller is not None:
             controller.set_use_episode_cover(use_episode_cover)
+
+    def discord_rpc_anilist_button_changed(self, switch, *_args):
+        show_button = bool(switch.get_active())
+        try:
+            settings.set_discord_rpc_show_anilist_button(show_button)
+        except OSError as error:
+            self.show_notice(tr(f'Não foi possível salvar a configuração do Discord Rich Presence: {error}'))
+            return
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.set_show_anilist_button(show_button)
 
     @staticmethod
     def lastfm_status_text(credentials):
