@@ -172,4 +172,29 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Bundled ffmpeg.exe failed ($LASTEXITCODE)" }
           & (Join-Path $internal 'ffprobe.exe') -version | Out-Null
           if ($LASTEXITCODE -ne 0) { throw "Bundled ffprobe.exe failed ($LASTEXITCODE)" }
-          Write-Host 'SUCCESS: Fresh Windows runner installed, opened GUI, passed smoke test, and ran all bundled tools.'
+
+          Write-Host '4. Verifying silent in-place upgrade while app is running...'
+          $dataDir = Join-Path $env:LOCALAPPDATA 'anime-nyaa'
+          New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+          $settingsFile = Join-Path $dataDir 'settings.json'
+          '{"language": "pt", "upgrade_sentinel": "keep-me"}' | Set-Content -Path $settingsFile -Encoding UTF8
+          $runningApp = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          Start-Sleep -Seconds 3
+          if ($runningApp.HasExited) { throw "Pre-upgrade app exited prematurely with code: $($runningApp.ExitCode)" }
+          $upgrade = Start-Process -FilePath $installer -ArgumentList @(
+            '/VERYSILENT',
+            '/SUPPRESSMSGBOXES',
+            '/NORESTART',
+            '/CLOSEAPPLICATIONS',
+            '/RESTARTAPPLICATIONS',
+            ('/DIR="' + $installDir + '"')
+          ) -Wait -PassThru
+          if ($upgrade.ExitCode -ne 0) { throw "In-place upgrade exit code: $($upgrade.ExitCode)" }
+          if (!(Test-Path $settingsFile)) { throw 'settings.json was deleted during upgrade!' }
+          $savedJson = Get-Content -Path $settingsFile -Raw
+          if ($savedJson -notmatch 'keep-me') { throw "settings.json lost data during upgrade: $savedJson" }
+          Get-Process -Name 'anime-nyaa' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          $postUpgradeSmoke = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $installDir -PassThru
+          if (!$postUpgradeSmoke.WaitForExit(60000)) { $postUpgradeSmoke.Kill(); throw 'Post-upgrade smoke test timed out' }
+          if ($postUpgradeSmoke.ExitCode -ne 0) { throw "Post-upgrade smoke test exit code: $($postUpgradeSmoke.ExitCode)" }
+          Write-Host 'SUCCESS: Fresh install, GUI launch, bundled tools, and silent in-place upgrade all passed.'
