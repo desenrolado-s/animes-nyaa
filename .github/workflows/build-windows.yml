@@ -24,6 +24,7 @@ jobs:
         with:
           msystem: UCRT64
           update: true
+          cache: true
           install: >-
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-python-pip
@@ -44,6 +45,13 @@ jobs:
             mingw-w64-ucrt-x86_64-gdb
             unzip
             zip
+
+      - name: Cache Rust dependencies and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/anime-stream
+          cache-on-failure: true
+          shared-key: windows-ucrt64-release
 
       - name: Run offline tests
         continue-on-error: true
@@ -89,12 +97,13 @@ jobs:
           EOF
 
       - name: Debug smoke test with gdb on failure
+        timeout-minutes: 2
         env:
           GSK_RENDERER: cairo
           GTK_A11Y: none
           ANIME_NYAA_SMOKE_TRACE: '1'
         run: |
-          if ! env -i \
+          if ! timeout 15 env -i \
             SYSTEMROOT="C:\\Windows" \
             WINDIR="C:\\Windows" \
             COMSPEC="C:\\Windows\\System32\\cmd.exe" \
@@ -109,7 +118,7 @@ jobs:
             ANIME_NYAA_SMOKE_TRACE=1 \
             dist/anime-nyaa/anime-nyaa.exe --smoke-test; then
             echo "--- Smoke test failed with clean env! Capturing backtrace with gdb under clean env ---"
-            env -i \
+            timeout 30 env -i \
               SYSTEMROOT="C:\\Windows" \
               WINDIR="C:\\Windows" \
               COMSPEC="C:\\Windows\\System32\\cmd.exe" \
@@ -128,12 +137,11 @@ jobs:
                 -ex "run --smoke-test" \
                 -ex "bt 60" \
                 dist/anime-nyaa/anime-nyaa.exe || true
-            echo "--- Bisecting which single MSYS2 env var fixes the crash ---"
-            while IFS='=' read -r k v; do
-              case "$k" in
-                _|SHLVL|PWD|OLDPWD|PATH|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|LOCALAPPDATA|APPDATA|USERPROFILE|GSK_RENDERER|GTK_A11Y|ANIME_NYAA_SMOKE_TRACE) continue ;;
-              esac
-              if env -i \
+            echo "--- Testing likely MSYS2 env vars ---"
+            for k in HOME LANG LC_ALL LC_CTYPE XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_RUNTIME_DIR MSYSTEM GSETTINGS_SCHEMA_DIR GDK_PIXBUF_MODULE_FILE FONTCONFIG_PATH TMPDIR; do
+              v="${!k:-}"
+              [[ -z "$v" ]] && continue
+              if timeout 15 env -i \
                 SYSTEMROOT="C:\\Windows" \
                 WINDIR="C:\\Windows" \
                 COMSPEC="C:\\Windows\\System32\\cmd.exe" \
@@ -149,7 +157,7 @@ jobs:
                 dist/anime-nyaa/anime-nyaa.exe --smoke-test >/dev/null 2>&1; then
                 echo "FIXED BY ENV VAR: $k=$v"
               fi
-            done < <(env)
+            done
           fi
 
       - name: Build Inno Setup installer and portable zip
