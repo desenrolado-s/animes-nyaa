@@ -107,6 +107,9 @@ def load_styles(display: 'Gdk.Display | None', *, force_reload: bool = False) ->
             loaded.append(css_path)
 
     if sys.platform == 'win32':
+        # Windows DWM does not composite GTK 4 CSD alpha drop-shadow margins properly,
+        # which renders as a thick opaque dark border around rounded Libadwaita windows.
+        # Pair this with DwmSetWindowAttribute in application.py for native Win11 corners.
         win_key = '__windows_csd_fix__'
         win_provider = providers.get(win_key)
         win_css = (

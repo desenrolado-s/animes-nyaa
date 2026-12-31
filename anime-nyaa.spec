@@ -46,6 +46,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
+    # Disable UPX on Windows to avoid corrupting the PyInstaller bootloader or GTK/UCRT64 DLLs.
     upx=(sys.platform != 'win32'),
     console=False,
     disable_windowed_traceback=False,

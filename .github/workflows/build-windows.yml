@@ -25,6 +25,7 @@ jobs:
           msystem: UCRT64
           update: true
           cache: true
+          # nasm and cmake are required to compile aws-lc-sys inside rust/anime-stream on Windows.
           install: >-
             mingw-w64-ucrt-x86_64-python
             mingw-w64-ucrt-x86_64-python-pip
@@ -53,6 +54,8 @@ jobs:
           shared-key: windows-ucrt64-release
 
       - name: Run offline tests
+        # Some legacy tests assume Linux (AF_UNIX, os.killpg, chmod 0600, Path.home vs LOCALAPPDATA).
+        # Keep running them for visibility without blocking the Windows installer build/smoke test.
         continue-on-error: true
         env:
           NO_AT_BRIDGE: '1'
@@ -63,6 +66,7 @@ jobs:
       - name: Build Windows executable bundle
         run: |
           /ucrt64/bin/pyinstaller.exe --noconfirm --clean anime-nyaa.spec
+          # Raise PE SizeOfStackReserve to 16 MB for GTK 4 / Libadwaita / librsvg headroom in runw.exe.
           /ucrt64/bin/python.exe - dist/anime-nyaa/anime-nyaa.exe <<'PY'
           import struct, sys
           path = sys.argv[1]
@@ -159,6 +163,7 @@ jobs:
           Write-Host '3. Verifying bundled tools...'
           $internal = Join-Path $installDir '_internal'
           $bin = Join-Path $internal 'bin'
+          # anime-stream prints Usage for --help and exits non-zero, so assert on its help text.
           $streamOut = (& (Join-Path $bin 'anime-stream.exe') --help 2>&1 | Out-String)
           if ($streamOut -notmatch 'anime-stream stream') { throw "Bundled anime-stream.exe failed: $streamOut" }
           & (Join-Path $internal 'mpv.exe') --version | Out-Null

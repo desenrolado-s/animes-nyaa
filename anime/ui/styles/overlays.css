@@ -1,4 +1,6 @@
 /* Floating toast and playback status overlays (main_window.blp). */
+/* Keep an explicit opaque surface: Libadwaita's .card is translucent and turns
+   unreadable when floating directly over anime cover art (especially on Windows). */
 
 .toast-card,
 .playback-card,

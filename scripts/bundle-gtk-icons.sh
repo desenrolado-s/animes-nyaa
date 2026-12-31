@@ -50,6 +50,8 @@ app_icon_directory="$destination/hicolor/256x256/apps"
 license_directory="$(dirname "$(dirname "$destination")")/licenses"
 mkdir -p "$icon_directory" "$app_icon_directory" "$license_directory"
 
+# Scan .py, .ui, and .blp (not only .py): missing symbolic icons cause GTK 4 on Windows
+# to fall back to Win32 ExtractIconExW, which triggers infinite recursion (0xC00000FD).
 mapfile -t icon_names < <(
   grep -REho --include='*.py' --include='*.ui' --include='*.blp' "['\">][[:alnum:]-]+-symbolic['\"<]" anime \
     | tr -d "'\"<>" \

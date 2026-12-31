@@ -17,7 +17,11 @@ def is_pipe_path(path: str | os.PathLike[str] | None) -> bool:
 
 
 def popen_no_window_kwargs() -> dict[str, Any]:
-    """Return subprocess kwargs that suppress console windows on Windows."""
+    """Return subprocess kwargs that suppress console windows on Windows.
+
+    Prevents black terminal windows from flashing when the GUI app spawns
+    console helpers such as anime-stream.exe, mpv.exe, ffmpeg.exe, or ffprobe.exe.
+    """
     if sys.platform == 'win32':
         return {'creationflags': getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)}
     return {}

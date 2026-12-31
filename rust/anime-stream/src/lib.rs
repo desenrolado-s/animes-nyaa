@@ -372,6 +372,8 @@ async fn stream_with_session(
     let mut mpv_cmd = TokioCommand::new(&args.mpv_path);
     #[cfg(windows)]
     {
+        // CREATE_NO_WINDOW: keep anime-stream as a console app for CLI help,
+        // while preventing mpv.exe from opening a terminal window when launched from the GUI.
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         mpv_cmd.creation_flags(CREATE_NO_WINDOW);
     }
