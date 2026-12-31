@@ -94,14 +94,32 @@ jobs:
           GTK_A11Y: none
           ANIME_NYAA_SMOKE_TRACE: '1'
         run: |
-          if ! PATH="/c/Windows/System32:/c/Windows" dist/anime-nyaa/anime-nyaa.exe --smoke-test; then
-            echo "--- Smoke test failed! Capturing backtrace with gdb ---"
-            PATH="/c/Windows/System32:/c/Windows:/ucrt64/bin" /ucrt64/bin/gdb.exe -batch \
+          if ! env -i \
+            SYSTEMROOT="C:\\Windows" \
+            WINDIR="C:\\Windows" \
+            COMSPEC="C:\\Windows\\System32\\cmd.exe" \
+            PATH="/c/Windows/System32:/c/Windows" \
+            TEMP="${TEMP:-/c/Windows/Temp}" \
+            TMP="${TMP:-/c/Windows/Temp}" \
+            LOCALAPPDATA="${LOCALAPPDATA:-}" \
+            APPDATA="${APPDATA:-}" \
+            USERPROFILE="${USERPROFILE:-}" \
+            GSK_RENDERER=cairo \
+            GTK_A11Y=none \
+            ANIME_NYAA_SMOKE_TRACE=1 \
+            dist/anime-nyaa/anime-nyaa.exe --smoke-test; then
+            echo "--- Smoke test failed with clean env! Capturing backtrace with gdb ---"
+            /ucrt64/bin/gdb.exe -batch \
               -ex "set pagination off" \
+              -ex "set environment PATH=C:\\Windows\\System32;C:\\Windows" \
+              -ex "set environment GSK_RENDERER=cairo" \
+              -ex "set environment GTK_A11Y=none" \
+              -ex "set environment ANIME_NYAA_SMOKE_TRACE=1" \
               -ex "run --smoke-test" \
               -ex "bt 40" \
               dist/anime-nyaa/anime-nyaa.exe || true
           fi
+          echo "--- Testing smoke test with MSYS2 path temporarily hidden? (in verify-clean-windows) ---"
 
       - name: Build Inno Setup installer and portable zip
         env:
@@ -164,11 +182,21 @@ jobs:
             if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
             Write-Host '--- smoke stderr ---'
             if (Test-Path $stderrLog) { Get-Content $stderrLog }
+            Write-Host '--- Retry with GSK_RENDERER unset (default renderer) ---'
+            $env:GSK_RENDERER = ''
+            $r1 = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $installDir -Wait -PassThru
+            Write-Host "Retry (default renderer) exit code: $($r1.ExitCode) (0x$($r1.ExitCode.ToString('X8')))"
+            $env:GSK_RENDERER = 'cairo'
+            Write-Host '--- Retry with copied no-space directory ---'
+            $noSpaceDir = Join-Path $env:RUNNER_TEMP 'animenyaa_nospace'
+            Copy-Item -Recurse -Force $installDir $noSpaceDir
+            $r2 = Start-Process -FilePath (Join-Path $noSpaceDir 'anime-nyaa.exe') -ArgumentList '--smoke-test' -WorkingDirectory $noSpaceDir -Wait -PassThru
+            Write-Host "Retry (no-space dir) exit code: $($r2.ExitCode) (0x$($r2.ExitCode.ToString('X8')))"
             Write-Host '--- Retry with GDK_PIXBUF_MODULE_FILE cleared ---'
             $origMod = $env:GDK_PIXBUF_MODULE_FILE
             $env:GDK_PIXBUF_MODULE_FILE = ''
-            $r2 = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $installDir -Wait -PassThru
-            Write-Host "Retry (no GDK_PIXBUF_MODULE_FILE) exit code: $($r2.ExitCode) (0x$($r2.ExitCode.ToString('X8')))"
+            $r3 = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $installDir -Wait -PassThru
+            Write-Host "Retry (no GDK_PIXBUF_MODULE_FILE) exit code: $($r3.ExitCode) (0x$($r3.ExitCode.ToString('X8')))"
             $env:GDK_PIXBUF_MODULE_FILE = $origMod
             Write-Host '--- Windows Application Error events ---'
             Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Id, Message
