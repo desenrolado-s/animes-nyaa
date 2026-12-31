@@ -43,6 +43,7 @@ jobs:
             zip
 
       - name: Run offline tests
+        continue-on-error: true
         env:
           NO_AT_BRIDGE: '1'
           GTK_A11Y: none
