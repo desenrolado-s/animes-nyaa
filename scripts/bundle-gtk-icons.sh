@@ -70,6 +70,12 @@ for icon_name in "${icon_names[@]}"; do
       emblem-ok-symbolic)
         source_icon=$(find "$icon_theme/symbolic" \( -type f -o -type l \) \( -name 'object-select-symbolic.svg' -o -name 'selection-mode-symbolic.svg' \) -print -quit)
         ;;
+      emblem-favorite-symbolic)
+        source_icon=$(find "$icon_theme/symbolic" \( -type f -o -type l \) \( -name 'starred-symbolic.svg' -o -name 'non-starred-symbolic.svg' -o -name 'bookmark-new-symbolic.svg' \) -print -quit)
+        ;;
+      starred-symbolic)
+        source_icon=$(find "$icon_theme/symbolic" \( -type f -o -type l \) \( -name 'emblem-favorite-symbolic.svg' -o -name 'non-starred-symbolic.svg' \) -print -quit)
+        ;;
     esac
   fi
   if [[ -z "$source_icon" ]]; then
