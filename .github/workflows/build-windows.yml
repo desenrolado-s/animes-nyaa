@@ -41,6 +41,7 @@ jobs:
             mingw-w64-ucrt-x86_64-rust
             mingw-w64-ucrt-x86_64-nasm
             mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-gdb
             unzip
             zip
 
@@ -86,6 +87,21 @@ jobs:
           GTK 4, Libadwaita, mpv, ffmpeg, ffprobe, and anime-stream.exe are included in the bundle.
           Adwaita icon copyright and license are in _internal/licenses.
           EOF
+
+      - name: Debug smoke test with gdb on failure
+        env:
+          GSK_RENDERER: cairo
+          GTK_A11Y: none
+          ANIME_NYAA_SMOKE_TRACE: '1'
+        run: |
+          if ! PATH="/c/Windows/System32:/c/Windows" dist/anime-nyaa/anime-nyaa.exe --smoke-test; then
+            echo "--- Smoke test failed! Capturing backtrace with gdb ---"
+            PATH="/c/Windows/System32:/c/Windows:/ucrt64/bin" /ucrt64/bin/gdb.exe -batch \
+              -ex "set pagination off" \
+              -ex "run --smoke-test" \
+              -ex "bt 40" \
+              dist/anime-nyaa/anime-nyaa.exe || true
+          fi
 
       - name: Build Inno Setup installer and portable zip
         env:
