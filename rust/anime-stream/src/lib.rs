@@ -381,8 +381,10 @@ async fn stream_with_session(
         .arg("--really-quiet")
         .arg("--no-ytdl")
         .arg("--loop=no")
-        .arg("--ontop")
         .arg(format!("--input-ipc-server={}", ipc_socket.display()));
+    // Omit --ontop on Windows: HWND_TOPMOST keeps mpv above other windows after Alt+Tab.
+    #[cfg(not(windows))]
+    mpv_cmd.arg("--ontop");
     if let Ok(raw) = std::env::var("ANIME_NYAA_START_SECONDS")
         && let Ok(start_secs) = raw.trim().parse::<f64>()
         && start_secs.is_finite()

@@ -7,6 +7,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -1566,7 +1567,8 @@ class ResultsUI:
                     '--msg-level=all=error',
                     '--no-ytdl',
                     '--loop=no',
-                    '--ontop',
+                    # Omit --ontop on Windows so Alt+Tab actually brings other windows in front of mpv.
+                    *(['--ontop'] if sys.platform != 'win32' else []),
                 ]
                 if local_path is None:
                     command.extend([
