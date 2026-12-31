@@ -95,4 +95,13 @@ if [[ -d "$mingw_prefix/etc/fonts" ]]; then
   cp -rf "$mingw_prefix/etc/fonts" "$bundle_root/etc/"
 fi
 
+# 6. Bundle Adwaita icon theme metadata + symbolic icons so GTK4 never falls back to Win32 ExtractIconExW recursion.
+if [[ -d "$mingw_prefix/share/icons/Adwaita" ]]; then
+  mkdir -p "$bundle_root/share/icons/Adwaita"
+  cp -f "$mingw_prefix/share/icons/Adwaita/index.theme" "$bundle_root/share/icons/Adwaita/" 2>/dev/null || true
+  if [[ -d "$mingw_prefix/share/icons/Adwaita/symbolic" ]]; then
+    cp -rf "$mingw_prefix/share/icons/Adwaita/symbolic" "$bundle_root/share/icons/Adwaita/"
+  fi
+fi
+
 echo "Bundled Windows GTK4, Libadwaita, GdkPixbuf, GSettings schemas, mpv, ffmpeg and ffprobe into $bundle_root."

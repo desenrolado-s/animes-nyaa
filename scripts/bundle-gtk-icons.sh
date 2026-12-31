@@ -51,8 +51,8 @@ license_directory="$(dirname "$(dirname "$destination")")/licenses"
 mkdir -p "$icon_directory" "$app_icon_directory" "$license_directory"
 
 mapfile -t icon_names < <(
-  grep -REho --include='*.py' "['\"][[:alnum:]-]+-symbolic['\"]" anime \
-    | tr -d "'\"" \
+  grep -REho --include='*.py' --include='*.ui' --include='*.blp' "['\">][[:alnum:]-]+-symbolic['\"<]" anime \
+    | tr -d "'\"<>" \
     | sort -u
 )
 if [[ ${#icon_names[@]} -eq 0 ]]; then
@@ -75,6 +75,9 @@ for icon_name in "${icon_names[@]}"; do
         ;;
       starred-symbolic)
         source_icon=$(find "$icon_theme/symbolic" \( -type f -o -type l \) \( -name 'emblem-favorite-symbolic.svg' -o -name 'non-starred-symbolic.svg' \) -print -quit)
+        ;;
+      emblem-system-symbolic)
+        source_icon=$(find "$icon_theme/symbolic" \( -type f -o -type l \) -name 'preferences-system-symbolic.svg' -print -quit)
         ;;
     esac
   fi
