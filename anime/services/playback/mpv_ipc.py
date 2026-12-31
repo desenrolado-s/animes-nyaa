@@ -16,10 +16,21 @@ def is_pipe_path(path: str | os.PathLike[str] | None) -> bool:
     return str(path or '').startswith('\\\\.\\pipe\\')
 
 
+def popen_no_window_kwargs() -> dict[str, Any]:
+    """Return subprocess kwargs that suppress console windows on Windows."""
+    if sys.platform == 'win32':
+        return {'creationflags': getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)}
+    return {}
+
+
 def popen_detached_kwargs() -> dict[str, Any]:
     """Return subprocess.Popen kwargs to detach a child process group cross-platform."""
     if sys.platform == 'win32':
-        return {'creationflags': getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)}
+        flags = (
+            getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+            | getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+        )
+        return {'creationflags': flags}
     return {'start_new_session': True}
 
 

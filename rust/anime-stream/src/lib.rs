@@ -370,6 +370,11 @@ async fn stream_with_session(
     emit_status("Abrindo o reprodutor mpv…");
 
     let mut mpv_cmd = TokioCommand::new(&args.mpv_path);
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        mpv_cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     mpv_cmd
         .arg("--really-quiet")
         .arg("--no-ytdl")

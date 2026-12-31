@@ -141,11 +141,14 @@ def _terminate_process(process):
 
 def _run_list_command(command, temp_dir, timeout, on_status=None, cancel_event=None, process_callback=None):
     if cancel_event is None and process_callback is None:
+        from ..playback.mpv_ipc import popen_no_window_kwargs
+
         try:
             result = subprocess.run(
                 command,
                 capture_output=True, text=True, timeout=timeout, check=False,
                 cwd=temp_dir,
+                **popen_no_window_kwargs(),
             )
             return result.returncode, result.stdout, result.stderr
         except subprocess.TimeoutExpired as error:
@@ -439,12 +442,15 @@ def _streamer_supports_serve(streamer_path):
     if streamer_path in _SERVE_CAP_CACHE:
         return _SERVE_CAP_CACHE[streamer_path]
     try:
+        from ..playback.mpv_ipc import popen_no_window_kwargs
+
         res = subprocess.run(
             [streamer_path, '--help'],
             capture_output=True,
             text=True,
             timeout=5,
             check=False,
+            **popen_no_window_kwargs(),
         )
         supported = 'anime-stream serve' in (res.stdout or '') or 'anime-stream serve' in (res.stderr or '')
     except Exception:
