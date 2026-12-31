@@ -42,7 +42,6 @@ jobs:
             mingw-w64-ucrt-x86_64-rust
             mingw-w64-ucrt-x86_64-nasm
             mingw-w64-ucrt-x86_64-cmake
-            mingw-w64-ucrt-x86_64-gdb
             unzip
             zip
 
@@ -96,70 +95,6 @@ jobs:
           Adwaita icon copyright and license are in _internal/licenses.
           EOF
 
-      - name: Debug smoke test with gdb on failure
-        timeout-minutes: 2
-        env:
-          GSK_RENDERER: cairo
-          GTK_A11Y: none
-          ANIME_NYAA_SMOKE_TRACE: '1'
-        run: |
-          if ! timeout 15 env -i \
-            SYSTEMROOT="C:\\Windows" \
-            WINDIR="C:\\Windows" \
-            COMSPEC="C:\\Windows\\System32\\cmd.exe" \
-            PATH="/c/Windows/System32:/c/Windows" \
-            TEMP="${TEMP:-/c/Windows/Temp}" \
-            TMP="${TMP:-/c/Windows/Temp}" \
-            LOCALAPPDATA="${LOCALAPPDATA:-}" \
-            APPDATA="${APPDATA:-}" \
-            USERPROFILE="${USERPROFILE:-}" \
-            GSK_RENDERER=cairo \
-            GTK_A11Y=none \
-            ANIME_NYAA_SMOKE_TRACE=1 \
-            dist/anime-nyaa/anime-nyaa.exe --smoke-test; then
-            echo "--- Smoke test failed with clean env! Capturing backtrace with gdb under clean env ---"
-            timeout 30 env -i \
-              SYSTEMROOT="C:\\Windows" \
-              WINDIR="C:\\Windows" \
-              COMSPEC="C:\\Windows\\System32\\cmd.exe" \
-              PATH="/ucrt64/bin:/c/Windows/System32:/c/Windows" \
-              TEMP="${TEMP:-/c/Windows/Temp}" \
-              TMP="${TMP:-/c/Windows/Temp}" \
-              LOCALAPPDATA="${LOCALAPPDATA:-}" \
-              APPDATA="${APPDATA:-}" \
-              USERPROFILE="${USERPROFILE:-}" \
-              GSK_RENDERER=cairo \
-              GTK_A11Y=none \
-              ANIME_NYAA_SMOKE_TRACE=1 \
-              /ucrt64/bin/gdb.exe -batch \
-                -ex "set pagination off" \
-                -ex "set environment PATH=C:\\Windows\\System32;C:\\Windows" \
-                -ex "run --smoke-test" \
-                -ex "bt 60" \
-                dist/anime-nyaa/anime-nyaa.exe || true
-            echo "--- Testing likely MSYS2 env vars ---"
-            for k in HOME LANG LC_ALL LC_CTYPE XDG_DATA_DIRS XDG_CONFIG_DIRS XDG_RUNTIME_DIR MSYSTEM GSETTINGS_SCHEMA_DIR GDK_PIXBUF_MODULE_FILE FONTCONFIG_PATH TMPDIR; do
-              v="${!k:-}"
-              [[ -z "$v" ]] && continue
-              if timeout 15 env -i \
-                SYSTEMROOT="C:\\Windows" \
-                WINDIR="C:\\Windows" \
-                COMSPEC="C:\\Windows\\System32\\cmd.exe" \
-                PATH="/c/Windows/System32:/c/Windows" \
-                TEMP="${TEMP:-/c/Windows/Temp}" \
-                TMP="${TMP:-/c/Windows/Temp}" \
-                LOCALAPPDATA="${LOCALAPPDATA:-}" \
-                APPDATA="${APPDATA:-}" \
-                USERPROFILE="${USERPROFILE:-}" \
-                GSK_RENDERER=cairo \
-                GTK_A11Y=none \
-                "$k=$v" \
-                dist/anime-nyaa/anime-nyaa.exe --smoke-test >/dev/null 2>&1; then
-                echo "FIXED BY ENV VAR: $k=$v"
-              fi
-            done
-          fi
-
       - name: Build Inno Setup installer and portable zip
         env:
           MSYS2_ARG_CONV_EXCL: '*'
@@ -210,37 +145,9 @@ jobs:
           if (!(Test-Path $exe)) { throw "Installed executable missing: $exe" }
 
           Write-Host '1. Running --smoke-test...'
-          $env:PYTHONFAULTHANDLER = '1'
-          $env:ANIME_NYAA_SMOKE_TRACE = '1'
-          $stdoutLog = Join-Path $env:RUNNER_TEMP 'smoke-stdout.log'
-          $stderrLog = Join-Path $env:RUNNER_TEMP 'smoke-stderr.log'
-          $app = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $installDir -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru
+          $app = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $installDir -PassThru
           if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Installed app smoke test timed out' }
-          if ($app.ExitCode -ne 0) {
-            Write-Host '--- smoke stdout ---'
-            if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
-            Write-Host '--- smoke stderr ---'
-            if (Test-Path $stderrLog) { Get-Content $stderrLog }
-            Write-Host '--- Retry with GSK_RENDERER unset (default renderer) ---'
-            $env:GSK_RENDERER = ''
-            $r1 = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $installDir -Wait -PassThru
-            Write-Host "Retry (default renderer) exit code: $($r1.ExitCode) (0x$($r1.ExitCode.ToString('X8')))"
-            $env:GSK_RENDERER = 'cairo'
-            Write-Host '--- Retry with copied no-space directory ---'
-            $noSpaceDir = Join-Path $env:RUNNER_TEMP 'animenyaa_nospace'
-            Copy-Item -Recurse -Force $installDir $noSpaceDir
-            $r2 = Start-Process -FilePath (Join-Path $noSpaceDir 'anime-nyaa.exe') -ArgumentList '--smoke-test' -WorkingDirectory $noSpaceDir -Wait -PassThru
-            Write-Host "Retry (no-space dir) exit code: $($r2.ExitCode) (0x$($r2.ExitCode.ToString('X8')))"
-            Write-Host '--- Retry with GDK_PIXBUF_MODULE_FILE cleared ---'
-            $origMod = $env:GDK_PIXBUF_MODULE_FILE
-            $env:GDK_PIXBUF_MODULE_FILE = ''
-            $r3 = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $installDir -Wait -PassThru
-            Write-Host "Retry (no GDK_PIXBUF_MODULE_FILE) exit code: $($r3.ExitCode) (0x$($r3.ExitCode.ToString('X8')))"
-            $env:GDK_PIXBUF_MODULE_FILE = $origMod
-            Write-Host '--- Windows Application Error events ---'
-            Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Id, Message
-            throw "Installed app smoke test exit code: $($app.ExitCode) (0x$($app.ExitCode.ToString('X8')))"
-          }
+          if ($app.ExitCode -ne 0) { throw "Installed app smoke test exit code: $($app.ExitCode) (0x$($app.ExitCode.ToString('X8')))" }
 
           Write-Host '2. Launching normal GUI and checking it stays alive for 5s...'
           $gui = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -PassThru
@@ -251,8 +158,8 @@ jobs:
 
           Write-Host '3. Verifying bundled tools...'
           $bin = Join-Path $installDir '_internal\bin'
-          & (Join-Path $bin 'anime-stream.exe') --help | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw 'Bundled anime-stream.exe failed' }
+          $streamOut = (& (Join-Path $bin 'anime-stream.exe') --help 2>&1 | Out-String)
+          if ($streamOut -notmatch 'anime-stream stream') { throw "Bundled anime-stream.exe failed: $streamOut" }
           & (Join-Path $bin 'mpv.exe') --version | Out-Null
           if ($LASTEXITCODE -ne 0) { throw 'Bundled mpv.exe failed' }
           & (Join-Path $bin 'ffmpeg.exe') -version | Out-Null
