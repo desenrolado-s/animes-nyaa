@@ -39,6 +39,8 @@ jobs:
             mingw-w64-ucrt-x86_64-pyinstaller
             mingw-w64-ucrt-x86_64-python-pillow
             mingw-w64-ucrt-x86_64-rust
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-cmake
             unzip
             zip
 
