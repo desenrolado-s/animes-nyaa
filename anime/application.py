@@ -275,6 +275,8 @@ class AnimeApp(
             self._ensure_mcp_bridges()
             self._ensure_discord_presence()
             self._ensure_tray()
+            if sys.platform == 'win32':
+                self._start_windows_update_check()
         tray_obj = self._tray
         if tray_obj is not None:
             tray_obj.set_window_visible(True)
@@ -322,6 +324,63 @@ class AnimeApp(
             dwmapi.DwmSetWindowAttribute(hwnd_ptr, 33, ctypes.byref(corner), ctypes.sizeof(corner))
         except Exception:
             pass
+
+    def _start_windows_update_check(self) -> None:
+        """Check GitHub Releases in the background on Windows and prompt to install updates."""
+        from .services import updater
+
+        def worker() -> None:
+            info = updater.check_for_update()
+            if info is not None:
+                GLib.idle_add(self._show_windows_update_dialog, info)
+
+        threading.Thread(target=worker, daemon=True, name='windows-update-check').start()
+
+    def _show_windows_update_dialog(self, update_info) -> bool:
+        if self._quitting or getattr(self, 'window', None) is None:
+            return False
+        dialog = Adw.AlertDialog(
+            heading=tr(f'Nova versão disponível: {update_info.tag}'),
+            body=tr(
+                'O Anime Nyaa pode baixar e instalar a atualização automaticamente '
+                'e reiniciar em seguida.'
+            ),
+        )
+        dialog.add_response('later', tr('Agora não'))
+        dialog.add_response('update', tr('Atualizar agora'))
+        dialog.set_response_appearance('update', Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('update')
+        dialog.set_close_response('later')
+        dialog.connect('response', self._on_windows_update_dialog_response, update_info)
+        dialog.present(self.window)
+        return False
+
+    def _on_windows_update_dialog_response(self, _dialog, response: str, update_info) -> None:
+        if response != 'update':
+            return
+        from .services import updater
+
+        self.show_notice(tr(f'Baixando atualização {update_info.tag}…'))
+
+        def worker() -> None:
+            try:
+                installer = updater.download_update(update_info)
+                GLib.idle_add(self._apply_windows_update, installer)
+            except Exception as exc:
+                GLib.idle_add(self.show_notice, tr(f'Falha ao baixar atualização: {exc}'))
+
+        threading.Thread(target=worker, daemon=True, name='windows-update-download').start()
+
+    def _apply_windows_update(self, installer_path) -> bool:
+        from .services import updater
+
+        try:
+            updater.launch_windows_installer(installer_path)
+        except Exception as exc:
+            self.show_notice(tr(f'Não foi possível iniciar o instalador: {exc}'))
+            return False
+        self.quit_from_tray()
+        return False
 
     def _ensure_discord_presence(self) -> None:
         if self._discord_presence is None:
