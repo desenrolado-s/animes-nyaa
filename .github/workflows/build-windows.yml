@@ -1,0 +1,141 @@
+name: Build and verify Windows app
+
+on:
+  push:
+    branches: [main, dev, feat/windows-port]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64 and GTK4/Libadwaita dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pip
+            mingw-w64-ucrt-x86_64-python-gobject
+            mingw-w64-ucrt-x86_64-python-cairo
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-libadwaita
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+            mingw-w64-ucrt-x86_64-gdk-pixbuf2
+            mingw-w64-ucrt-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-mpv
+            mingw-w64-ucrt-x86_64-ffmpeg
+            mingw-w64-ucrt-x86_64-pyinstaller
+            mingw-w64-ucrt-x86_64-python-pillow
+            mingw-w64-ucrt-x86_64-rust
+            unzip
+            zip
+
+      - name: Run offline tests
+        env:
+          NO_AT_BRIDGE: '1'
+          GTK_A11Y: none
+          GSK_RENDERER: cairo
+        run: /ucrt64/bin/python.exe -m unittest discover -s tests -v
+
+      - name: Build Windows executable bundle
+        run: |
+          /ucrt64/bin/pyinstaller.exe --noconfirm --clean anime-nyaa.spec
+          bash scripts/bundle-windows-runtime.sh dist/anime-nyaa/_internal
+          bash scripts/bundle-gtk-icons.sh dist/anime-nyaa/_internal/share/icons
+          bash scripts/bundle-ca-certificates.sh dist/anime-nyaa/_internal/certs
+          bash scripts/bundle-gtk-typelibs.sh dist/anime-nyaa/_internal/gi_typelibs
+          bash scripts/bundle-rust-streamer.sh dist/anime-nyaa/_internal
+          cp packaging/linux/anime-nyaa.png dist/anime-nyaa/
+          cp packaging/windows/anime-nyaa.ico dist/anime-nyaa/_internal/
+          cat > dist/anime-nyaa/README.txt <<'EOF'
+          Anime Nyaa Windows executable bundle
+
+          Run anime-nyaa.exe to start the application.
+          GTK 4, Libadwaita, mpv, ffmpeg, ffprobe, and anime-stream.exe are included in the bundle.
+          Adwaita icon copyright and license are in _internal/licenses.
+          EOF
+
+      - name: Build Inno Setup installer and portable zip
+        env:
+          MSYS2_ARG_CONV_EXCL: '*'
+        run: |
+          iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          "$iscc" \
+            "/DMyAppVersion=0.0.0" \
+            "/DMyOutputBaseFilename=anime-nyaa-windows-x86_64-setup" \
+            "packaging/windows/anime-nyaa.iss"
+          (cd dist && zip -qr "anime-nyaa-windows-x86_64.zip" anime-nyaa)
+          (cd dist && sha256sum "anime-nyaa-windows-x86_64-setup.exe" "anime-nyaa-windows-x86_64.zip" > SHA256SUMS-windows.txt)
+          ls -lh "dist/anime-nyaa-windows-x86_64-setup.exe" "dist/anime-nyaa-windows-x86_64.zip" dist/SHA256SUMS-windows.txt
+
+      - name: Upload Windows installer (.exe) artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anime-nyaa-windows-installer
+          path: dist/anime-nyaa-windows-x86_64-setup.exe
+          if-no-files-found: error
+
+      - name: Upload Windows portable bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anime-nyaa-windows-portable
+          path: dist/anime-nyaa/*
+          if-no-files-found: error
+
+  verify-clean-windows:
+    needs: [build-windows]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: anime-nyaa-windows-installer
+          path: installer
+      - name: Install and verify app opens on a fresh Windows runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          $env:GSK_RENDERER = 'cairo'
+          $env:GTK_A11Y = 'none'
+          $installDir = Join-Path $env:RUNNER_TEMP 'Anime Nyaa clean test'
+          $installer = (Get-ChildItem installer\*.exe | Select-Object -First 1).FullName
+          $install = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $installDir + '"')) -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exit code: $($install.ExitCode)" }
+          $exe = Join-Path $installDir 'anime-nyaa.exe'
+          if (!(Test-Path $exe)) { throw "Installed executable missing: $exe" }
+
+          Write-Host '1. Running --smoke-test...'
+          $app = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Installed app smoke test timed out' }
+          if ($app.ExitCode -ne 0) { throw "Installed app smoke test exit code: $($app.ExitCode)" }
+
+          Write-Host '2. Launching normal GUI and checking it stays alive for 5s...'
+          $gui = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          Start-Sleep -Seconds 5
+          if ($gui.HasExited) { throw "GUI exited prematurely with code: $($gui.ExitCode)" }
+          $gui.Kill()
+          $gui.WaitForExit(5000) | Out-Null
+
+          Write-Host '3. Verifying bundled tools...'
+          $bin = Join-Path $installDir '_internal\bin'
+          & (Join-Path $bin 'anime-stream.exe') --help | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled anime-stream.exe failed' }
+          & (Join-Path $bin 'mpv.exe') --version | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled mpv.exe failed' }
+          & (Join-Path $bin 'ffmpeg.exe') -version | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled ffmpeg.exe failed' }
+          & (Join-Path $bin 'ffprobe.exe') -version | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'Bundled ffprobe.exe failed' }
+          Write-Host 'SUCCESS: Fresh Windows runner installed, opened GUI, passed smoke test, and ran all bundled tools.'

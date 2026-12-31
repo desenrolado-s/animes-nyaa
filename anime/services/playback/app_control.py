@@ -1,26 +1,35 @@
-"""Local Unix-socket control bridge between MCP server and running GTK app / mpv IPC."""
+"""Local IPC control bridge between MCP server and running GTK app / mpv IPC."""
 from __future__ import annotations
 
 from collections.abc import Callable
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
 from typing import Any
 
+from . import mpv_ipc
+
 
 def control_socket_path() -> Path:
-    """Return a short Unix socket path under /tmp (or data dir fallback) safe for sun_path limits."""
+    """Return a short Unix socket path (POSIX) or loopback endpoint descriptor (Windows)."""
     uid = os.getuid() if hasattr(os, 'getuid') else 0
-    candidate = Path(tempfile.gettempdir()) / f'anime-nyaa-ctl-{uid}.sock'
-    if len(str(candidate).encode('utf-8')) >= 100:
-        candidate = Path('/tmp') / f'anime-nyaa-ctl-{uid}.sock'
+    suffix = '.json' if sys.platform == 'win32' else '.sock'
+    candidate = Path(tempfile.gettempdir()) / f'anime-nyaa-ctl-{uid}{suffix}'
+    if sys.platform != 'win32' and len(str(candidate).encode('utf-8')) >= 100:
+        candidate = Path('/tmp') / f'anime-nyaa-ctl-{uid}{suffix}'
     return candidate
+
+
+def _use_tcp_control(path: Path) -> bool:
+    return sys.platform == 'win32' or path.suffix == '.json'
 
 
 def send_control_command(
@@ -34,11 +43,27 @@ def send_control_command(
     path = Path(socket_path) if socket_path is not None else control_socket_path()
     if not path.exists():
         return None
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    token: str | None = None
+    if _use_tcp_control(path):
+        try:
+            meta = json.loads(path.read_text(encoding='utf-8'))
+            host = str(meta.get('host') or '127.0.0.1')
+            port = int(meta['port'])
+            token = str(meta.get('token') or '') or None
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        target: Any = (host, port)
+    else:
+        sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        target = str(path)
     sock.settimeout(timeout)
     try:
-        sock.connect(str(path))
-        payload = json.dumps({'action': action, 'params': params or {}}, ensure_ascii=False).encode('utf-8') + b'\n'
+        sock.connect(target)
+        body: dict[str, Any] = {'action': action, 'params': params or {}}
+        if token is not None:
+            body['token'] = token
+        payload = json.dumps(body, ensure_ascii=False).encode('utf-8') + b'\n'
         sock.sendall(payload)
         chunks: list[bytes] = []
         while True:
@@ -82,6 +107,7 @@ class ControlSocketServer:
         self._stop = threading.Event()
         self._sock: socket.socket | None = None
         self._thread: threading.Thread | None = None
+        self._token: str | None = None
 
     def start(self) -> None:
         if self._thread is not None and self._thread.is_alive():
@@ -91,9 +117,20 @@ class ControlSocketServer:
             self.socket_path.unlink(missing_ok=True)
         except OSError:
             pass
-        srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        srv.bind(str(self.socket_path))
-        os.chmod(self.socket_path, 0o600)
+        if _use_tcp_control(self.socket_path):
+            srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            srv.bind(('127.0.0.1', 0))
+            port = srv.getsockname()[1]
+            self._token = secrets.token_hex(16)
+            self.socket_path.write_text(
+                json.dumps({'host': '127.0.0.1', 'port': port, 'token': self._token}),
+                encoding='utf-8',
+            )
+        else:
+            self._token = None
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(str(self.socket_path))
+            os.chmod(self.socket_path, 0o600)
         srv.listen(8)
         srv.settimeout(0.5)
         self._sock = srv
@@ -130,6 +167,9 @@ class ControlSocketServer:
             if not raw:
                 return
             req = json.loads(raw.splitlines()[0])
+            if self._token is not None and str(req.get('token') or '') != self._token:
+                conn.sendall(json.dumps({'ok': False, 'error': 'unauthorized'}).encode('utf-8') + b'\n')
+                return
             action = str(req.get('action') or '').strip()
             raw_params = req.get('params')
             params: dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
@@ -176,13 +216,11 @@ def send_mpv_ipc_command(
 ) -> Any:
     """Execute one mpv JSON IPC command synchronously and return its 'data' field."""
     sock_path = str(ipc_socket_path or '').strip()
-    if not sock_path or not Path(sock_path).exists():
+    if not sock_path or (not mpv_ipc.is_pipe_path(sock_path) and not Path(sock_path).exists()):
         raise RuntimeError('Nenhum reprodutor mpv ativo conectado via IPC.')
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.settimeout(timeout)
+    sock = mpv_ipc.connect_ipc(sock_path, timeout=timeout)
     req_id = 777
     try:
-        sock.connect(sock_path)
         payload = json.dumps({'command': command, 'request_id': req_id}).encode('utf-8') + b'\n'
         sock.sendall(payload)
         buf = ''
@@ -297,7 +335,7 @@ def copy_file_to_clipboard(
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
+            **mpv_ipc.popen_detached_kwargs(),
         )
         assert proc.stdin is not None
         proc.stdin.write(uri_payload)
@@ -314,7 +352,7 @@ def copy_file_to_clipboard(
             stdin=subprocess.PIPE,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
-            start_new_session=True,
+            **mpv_ipc.popen_detached_kwargs(),
         )
         assert proc.stdin is not None
         proc.stdin.write(uri_payload)

@@ -8,10 +8,15 @@ manifest="$repo_root/rust/anime-stream/Cargo.toml"
 cargo build --release --locked --manifest-path "$manifest"
 
 binary="$repo_root/rust/anime-stream/target/release/anime-stream"
-test -x "$binary"
+dest_name="anime-stream"
+if [[ -f "${binary}.exe" ]]; then
+  binary="${binary}.exe"
+  dest_name="anime-stream.exe"
+fi
+test -f "$binary"
 
 mkdir -p "$bundle_root/bin"
-install -m 755 "$binary" "$bundle_root/bin/anime-stream"
+install -m 755 "$binary" "$bundle_root/bin/$dest_name"
 
 cat > "$bundle_root/ANIME-STREAM.txt" <<'EOF'
 Bundled streaming helper

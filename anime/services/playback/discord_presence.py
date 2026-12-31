@@ -10,6 +10,7 @@ from typing import Any
 
 from ...storage import settings
 from .. import discord_rpc
+from . import mpv_ipc
 
 _MPV_OBSERVE_CMDS = (
     '{"command":["observe_property",1,"pause"]}\n'
@@ -276,16 +277,10 @@ class DiscordPresenceController:
         sock: socket.socket | None = None
         try:
             while not stop_event.is_set():
-                candidate = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
                 try:
-                    candidate.connect(ipc_socket)
-                    sock = candidate
+                    sock = mpv_ipc.connect_ipc(ipc_socket)
                     break
                 except OSError:
-                    try:
-                        candidate.close()
-                    except OSError:
-                        pass
                     stop_event.wait(0.2)
 
             if sock is None or stop_event.is_set():

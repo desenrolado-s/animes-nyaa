@@ -4,11 +4,13 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
+import tempfile
 import threading
 import time
 
 
-DEFAULT_TEMP_DIRECTORY = Path('/tmp')
+DEFAULT_TEMP_DIRECTORY = Path(tempfile.gettempdir()) if sys.platform == 'win32' else Path('/tmp')
 DEFAULT_WATCHED_THRESHOLD_PERCENT = 80
 DEFAULT_MCP_HTTP_PORT = 47832
 
@@ -26,6 +28,10 @@ def clear_cache():
 
 
 def settings_path():
+    if sys.platform == 'win32':
+        base = os.environ.get('LOCALAPPDATA') or os.environ.get('APPDATA')
+        if base:
+            return Path(base) / 'anime-nyaa' / 'settings.json'
     return Path.home() / '.local' / 'share' / 'anime-nyaa' / 'settings.json'
 
 
@@ -40,6 +46,22 @@ def temporary_directory():
 def _is_process_alive(pid):
     if not isinstance(pid, int) or pid <= 0:
         return False
+    if sys.platform == 'win32':
+        import ctypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return False
+        try:
+            exit_code = ctypes.c_ulong(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return exit_code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
         return True
@@ -390,7 +412,8 @@ def _save(value):
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
-    os.chmod(temporary, 0o600)
+    if os.name != 'nt':
+        os.chmod(temporary, 0o600)
     os.replace(temporary, path)
     try:
         st = path.stat()

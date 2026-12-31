@@ -1328,15 +1328,9 @@ class ResultsUI:
             attempt = 0
             while not done_event.is_set() and not is_cancelled_or_stale():
                 try:
-                    candidate = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                    candidate.connect(ipc_socket_path)
-                    sock = candidate
+                    sock = mpv_ipc.connect_ipc(ipc_socket_path)
                     break
                 except OSError:
-                    try:
-                        candidate.close()
-                    except OSError:
-                        pass
                     elapsed = int(time.monotonic() - started_at)
                     if elapsed >= 2 and (time.monotonic() - last_status_at) >= 1.0:
                         last_status_at = time.monotonic()
@@ -1643,7 +1637,7 @@ class ResultsUI:
                 command, cwd=str(Path.home()), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 env=child_environment,
-                start_new_session=True,
+                **mpv_ipc.popen_detached_kwargs(),
             )
             if playback_directory is not None:
                 try:

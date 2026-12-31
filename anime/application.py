@@ -132,7 +132,7 @@ class AnimeApp(
         self._active_playback_info = None
         # Track multiple concurrent mpv players so MCP can inspect/control each session by id.
         self._session_manager = playback_sessions.PlaybackSessionManager(
-            killpg_fn=lambda pgid, sig: os.killpg(pgid, sig),
+            killpg_fn=(lambda pgid, sig: os.killpg(pgid, sig)) if hasattr(os, 'killpg') else None,
         )
         self._playback_sessions = self._session_manager.sessions
         self._playback_sessions_lock = self._session_manager.lock()

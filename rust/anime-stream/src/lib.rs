@@ -14,8 +14,26 @@ use anyhow::{Context, Result, bail};
 use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::process::Command as TokioCommand;
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::timeout;
+
+#[cfg(unix)]
+async fn wait_for_shutdown_signal() -> Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut sigint = signal(SignalKind::interrupt()).context("failed to bind SIGINT")?;
+    let mut sigterm = signal(SignalKind::terminate()).context("failed to bind SIGTERM")?;
+    let mut sighup = signal(SignalKind::hangup()).context("failed to bind SIGHUP")?;
+    tokio::select! {
+        _ = sigint.recv() => Ok(()),
+        _ = sigterm.recv() => Ok(()),
+        _ = sighup.recv() => Ok(()),
+    }
+}
+
+#[cfg(not(unix))]
+async fn wait_for_shutdown_signal() -> Result<()> {
+    let _ = tokio::signal::ctrl_c().await;
+    Ok(())
+}
 
 use crate::cli::{
     Command, DownloadArgs, ServeArgs, StreamArgs, format_size, is_safe_playback_dir,
@@ -310,9 +328,6 @@ async fn run_serve(args: ServeArgs) -> Result<i32> {
             let _ = writeln!(stdout, "STREAM_URL:{stream_url}");
             let _ = stdout.flush();
         }
-        let mut sigint = signal(SignalKind::interrupt()).context("failed to bind SIGINT")?;
-        let mut sigterm = signal(SignalKind::terminate()).context("failed to bind SIGTERM")?;
-        let mut sighup = signal(SignalKind::hangup()).context("failed to bind SIGHUP")?;
         let (stdin_tx, stdin_rx) = tokio::sync::oneshot::channel::<()>();
         std::thread::spawn(move || {
             let mut buf = [0u8; 64];
@@ -327,9 +342,7 @@ async fn run_serve(args: ServeArgs) -> Result<i32> {
         });
         tokio::select! {
             _ = stdin_rx => {}
-            _ = sigint.recv() => {}
-            _ = sigterm.recv() => {}
-            _ = sighup.recv() => {}
+            _ = wait_for_shutdown_signal() => {}
         }
         server.shutdown();
         Ok(0)
@@ -456,24 +469,12 @@ async fn stream_with_session(
         }
     });
 
-    let mut sigint = signal(SignalKind::interrupt()).context("failed to bind SIGINT")?;
-    let mut sigterm = signal(SignalKind::terminate()).context("failed to bind SIGTERM")?;
-    let mut sighup = signal(SignalKind::hangup()).context("failed to bind SIGHUP")?;
-
     let exit_code = tokio::select! {
         status = mpv_child.wait() => {
             let status = status.context("failed waiting for mpv process")?;
             status.code().unwrap_or(1)
         }
-        _ = sigint.recv() => {
-            terminate_mpv(&mut mpv_child).await;
-            1
-        }
-        _ = sigterm.recv() => {
-            terminate_mpv(&mut mpv_child).await;
-            1
-        }
-        _ = sighup.recv() => {
+        _ = wait_for_shutdown_signal() => {
             terminate_mpv(&mut mpv_child).await;
             1
         }
@@ -604,10 +605,6 @@ async fn download_with_session(
         .await
         .with_context(|| format!("failed to create partial download {}", part_path.display()))?;
 
-    let mut sigint = signal(SignalKind::interrupt()).context("failed to bind SIGINT")?;
-    let mut sigterm = signal(SignalKind::terminate()).context("failed to bind SIGTERM")?;
-    let mut sighup = signal(SignalKind::hangup()).context("failed to bind SIGHUP")?;
-
     let mut buf = vec![0u8; 64 * 1024];
     let mut copied: u64 = 0;
     let mut last_emit = Instant::now()
@@ -644,13 +641,7 @@ async fn download_with_session(
                     ));
                 }
             }
-            _ = sigint.recv() => {
-                return Ok(1);
-            }
-            _ = sigterm.recv() => {
-                return Ok(1);
-            }
-            _ = sighup.recv() => {
+            _ = wait_for_shutdown_signal() => {
                 return Ok(1);
             }
         }

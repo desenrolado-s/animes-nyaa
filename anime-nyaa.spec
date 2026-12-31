@@ -1,12 +1,18 @@
 # PyInstaller spec for the host GTK/Libadwaita runtime bundle.
+import sys
+
+_extra_datas = [
+    ('anime/ui/compiled/*.ui', 'anime/ui/compiled'),
+    ('anime/ui/styles/*.css', 'anime/ui/styles'),
+]
+if sys.platform == 'win32':
+    _extra_datas.append(('packaging/windows/anime-nyaa.ico', '.'))
+
 a = Analysis(
     ['anime_app.py'],
     pathex=[],
     binaries=[],
-    datas=[
-        ('anime/ui/compiled/*.ui', 'anime/ui/compiled'),
-        ('anime/ui/styles/*.css', 'anime/ui/styles'),
-    ],
+    datas=_extra_datas,
     hiddenimports=[
         'gi.repository.Gtk',
         'gi.repository.Adw',
@@ -36,6 +42,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name='anime-nyaa',
+    icon='packaging/windows/anime-nyaa.ico' if sys.platform == 'win32' else None,
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

@@ -138,12 +138,14 @@ def play_episode(bridge: LiveAppBridge, args: dict[str, Any]) -> dict[str, Any]:
     elif sid:
         cmd.append(f'--sid={int(sid)}')
     cmd.append(str(src))
+    from ..playback.mpv_ipc import popen_detached_kwargs
+
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        start_new_session=True,
+        **popen_detached_kwargs(),
     )
     return {'launched_in': 'headless_mpv', 'pid': proc.pid, 'source': str(src)}
 
