@@ -2,10 +2,23 @@ name: Build and verify Windows app
 
 on:
   push:
-    branches: [main, dev, feat/windows-port]
+    branches: [main, dev]
   pull_request:
     branches: [main, dev]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional release tag (e.g. v1.6.0) to stamp into the installer and app version
+        required: false
+        default: ''
+        type: string
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Release tag (e.g. v1.6.0) to stamp into the installer and app version
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: read
@@ -63,6 +76,31 @@ jobs:
           GSK_RENDERER: cairo
         run: /ucrt64/bin/python.exe -m unittest discover -s tests -v
 
+      - name: Stamp release version into app source
+        if: inputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          app_version="${RELEASE_TAG#v}"
+          /ucrt64/bin/python.exe - "$app_version" <<'PY'
+          import re, sys
+          from pathlib import Path
+          version = sys.argv[1].strip()
+          init_file = Path('anime/__init__.py')
+          text = init_file.read_text(encoding='utf-8')
+          updated, count = re.subn(
+              r"^__version__\s*=\s*['\"][^'\"]*['\"]",
+              f"__version__ = '{version}'",
+              text,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          if count == 0:
+              updated = text.rstrip() + f"\n\n__version__ = '{version}'\n"
+          init_file.write_text(updated, encoding='utf-8')
+          print(f'Stamped anime/__init__.py with __version__ = {version!r}')
+          PY
+
       - name: Build Windows executable bundle
         run: |
           /ucrt64/bin/pyinstaller.exe --noconfirm --clean anime-nyaa.spec
@@ -102,21 +140,31 @@ jobs:
       - name: Build Inno Setup installer and portable zip
         env:
           MSYS2_ARG_CONV_EXCL: '*'
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            app_version="${RELEASE_TAG#v}"
+            setup_base="anime-nyaa-windows-x86_64-setup-${RELEASE_TAG}"
+            zip_name="anime-nyaa-windows-x86_64-${RELEASE_TAG}.zip"
+          else
+            app_version="0.0.0"
+            setup_base="anime-nyaa-windows-x86_64-setup"
+            zip_name="anime-nyaa-windows-x86_64.zip"
+          fi
           iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
           "$iscc" \
-            "/DMyAppVersion=0.0.0" \
-            "/DMyOutputBaseFilename=anime-nyaa-windows-x86_64-setup" \
+            "/DMyAppVersion=${app_version}" \
+            "/DMyOutputBaseFilename=${setup_base}" \
             "packaging/windows/anime-nyaa.iss"
-          (cd dist && zip -qr "anime-nyaa-windows-x86_64.zip" anime-nyaa)
-          (cd dist && sha256sum "anime-nyaa-windows-x86_64-setup.exe" "anime-nyaa-windows-x86_64.zip" > SHA256SUMS-windows.txt)
-          ls -lh "dist/anime-nyaa-windows-x86_64-setup.exe" "dist/anime-nyaa-windows-x86_64.zip" dist/SHA256SUMS-windows.txt
+          (cd dist && zip -qr "$zip_name" anime-nyaa)
+          (cd dist && sha256sum "${setup_base}.exe" "$zip_name" > SHA256SUMS-windows.txt)
+          ls -lh "dist/${setup_base}.exe" "dist/$zip_name" dist/SHA256SUMS-windows.txt
 
       - name: Upload Windows installer (.exe) artifact
         uses: actions/upload-artifact@v4
         with:
           name: anime-nyaa-windows-installer
-          path: dist/anime-nyaa-windows-x86_64-setup.exe
+          path: dist/anime-nyaa-windows-x86_64-setup*.exe
           if-no-files-found: error
 
       - name: Upload Windows portable bundle artifact
@@ -124,6 +172,16 @@ jobs:
         with:
           name: anime-nyaa-windows-portable
           path: dist/anime-nyaa/*
+          if-no-files-found: error
+
+      - name: Upload Windows release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anime-nyaa-windows-release-assets
+          path: |
+            dist/anime-nyaa-windows-x86_64-setup*.exe
+            dist/anime-nyaa-windows-x86_64*.zip
+            dist/SHA256SUMS-windows.txt
           if-no-files-found: error
 
   verify-clean-windows:
