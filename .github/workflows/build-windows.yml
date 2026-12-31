@@ -121,6 +121,7 @@ jobs:
 
           Write-Host '1. Running --smoke-test...'
           $env:PYTHONFAULTHANDLER = '1'
+          $env:ANIME_NYAA_SMOKE_TRACE = '1'
           $stdoutLog = Join-Path $env:RUNNER_TEMP 'smoke-stdout.log'
           $stderrLog = Join-Path $env:RUNNER_TEMP 'smoke-stderr.log'
           $app = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru

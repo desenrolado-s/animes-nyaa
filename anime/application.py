@@ -192,20 +192,31 @@ class AnimeApp(
         return ', '.join(missing) if missing else None
 
     def do_activate(self):
+        trace = bool(self.smoke and os.environ.get('ANIME_NYAA_SMOKE_TRACE') == '1')
+        def _t(msg):
+            if trace:
+                print(f'[smoke] {msg}', flush=True)
+        _t('do_activate start')
         if getattr(self, 'window', None):
             self.window.present()
             return
         display = Gdk.Display.get_default()
+        _t(f'display={display is not None}')
         if display is not None:
             self._configure_bundled_icon_fallback(display)
+            _t('configured icon fallback')
             load_styles(display)
+            _t('loaded styles')
             if self.smoke:
                 self.smoke_error = self._bundled_icon_smoke_error()
+                _t(f'icon smoke error={self.smoke_error!r}')
                 if self.smoke_error:
                     GLib.idle_add(self.quit)
                     return
 
+        _t('loading main_window ui')
         builder = load_ui('main_window')
+        _t('loaded main_window ui')
         bind_widgets(
             self, builder,
             'window', 'query', 'sidebar_revealer', 'sidebar_toggle',
@@ -239,6 +250,7 @@ class AnimeApp(
         self._setup_category_dropdown()
         self.category.connect('notify::selected', self._on_category_selected)
 
+        _t('building pages')
         self.stack.add_named(self.build_catalog_page(), 'catalog')
         self.stack.add_named(self.build_popular_page(), 'popular')
         self.stack.add_named(self.build_anime_page(), 'anime')
@@ -246,6 +258,7 @@ class AnimeApp(
         self.stack.add_named(self.build_history_page(), 'history')
         self.stack.connect('notify::visible-child-name', lambda *_: self._sync_active_nav_button())
         self._sync_active_nav_button('catalog')
+        _t('pages built')
 
         self.sidebar_position = 250
         self.sidebar_animating = False
@@ -267,7 +280,9 @@ class AnimeApp(
         self.notification_timeout = 0
 
         self.setup_shortcuts()
+        _t('presenting window')
         self.window.present()
+        _t('window presented')
         # Smoke mode verifies bundled icons and exits without launching background services.
         if not self.smoke:
             threading.Thread(target=settings.cleanup_temporary_directory, daemon=True).start()
