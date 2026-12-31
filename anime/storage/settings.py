@@ -241,7 +241,7 @@ def set_discord_rpc_show_paused(show):
 def discord_rpc_use_episode_cover():
     """Return whether Discord Rich Presence should prefer the episode thumbnail over the anime cover."""
     raw = load().get('discord_rpc_use_episode_cover')
-    return False if raw is None else bool(raw)
+    return True if raw is None else bool(raw)
 
 
 def set_discord_rpc_use_episode_cover(use_episode_cover):
