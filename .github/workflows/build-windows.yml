@@ -120,9 +120,20 @@ jobs:
           if (!(Test-Path $exe)) { throw "Installed executable missing: $exe" }
 
           Write-Host '1. Running --smoke-test...'
-          $app = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          $env:PYTHONFAULTHANDLER = '1'
+          $stdoutLog = Join-Path $env:RUNNER_TEMP 'smoke-stdout.log'
+          $stderrLog = Join-Path $env:RUNNER_TEMP 'smoke-stderr.log'
+          $app = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru
           if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Installed app smoke test timed out' }
-          if ($app.ExitCode -ne 0) { throw "Installed app smoke test exit code: $($app.ExitCode)" }
+          if ($app.ExitCode -ne 0) {
+            Write-Host '--- smoke stdout ---'
+            if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
+            Write-Host '--- smoke stderr ---'
+            if (Test-Path $stderrLog) { Get-Content $stderrLog }
+            Write-Host '--- Windows Application Error events ---'
+            Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Id, Message
+            throw "Installed app smoke test exit code: $($app.ExitCode) (0x$($app.ExitCode.ToString('X8')))"
+          }
 
           Write-Host '2. Launching normal GUI and checking it stays alive for 5s...'
           $gui = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -PassThru

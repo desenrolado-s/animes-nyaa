@@ -46,7 +46,7 @@ exe = EXE(
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
-    upx=True,
+    upx=(sys.platform != 'win32'),
     console=False,
     disable_windowed_traceback=False,
 )
@@ -55,6 +55,6 @@ coll = COLLECT(
     a.binaries,
     a.datas,
     strip=False,
-    upx=True,
+    upx=(sys.platform != 'win32'),
     name='anime-nyaa',
 )
