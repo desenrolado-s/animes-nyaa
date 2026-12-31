@@ -105,6 +105,27 @@ def load_styles(display: 'Gdk.Display | None', *, force_reload: bool = False) ->
         elif force_reload:
             provider.load_from_path(str(css_path))
             loaded.append(css_path)
+
+    if sys.platform == 'win32':
+        win_key = '__windows_csd_fix__'
+        win_provider = providers.get(win_key)
+        win_css = (
+            'window.csd, window.csd.background, window.csd.solid-csd {\n'
+            '  box-shadow: none;\n'
+            '  margin: 0;\n'
+            '  border-radius: 0;\n'
+            '}\n'
+        )
+        if win_provider is None:
+            win_provider = Gtk.CssProvider()
+            win_provider.connect('parsing-error', _on_css_parsing_error)
+            win_provider.load_from_string(win_css)
+            Gtk.StyleContext.add_provider_for_display(
+                display, win_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            )
+            providers[win_key] = win_provider
+        elif force_reload:
+            win_provider.load_from_string(win_css)
     return loaded
 
 

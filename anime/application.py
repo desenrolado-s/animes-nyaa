@@ -268,6 +268,7 @@ class AnimeApp(
 
         self.setup_shortcuts()
         self.window.present()
+        self._apply_windows_window_style(self.window)
         # Smoke mode verifies bundled icons and exits without launching background services.
         if not self.smoke:
             threading.Thread(target=settings.cleanup_temporary_directory, daemon=True).start()
@@ -287,6 +288,40 @@ class AnimeApp(
         self._stop_tray()
         self._stop_mcp_bridges()
         Adw.Application.do_shutdown(self)
+
+    @staticmethod
+    def _apply_windows_window_style(window) -> None:
+        """Apply native Windows 11 rounded corners and dark mode via DWM."""
+        if sys.platform != 'win32' or window is None:
+            return
+        try:
+            import ctypes
+            surface = window.get_surface()
+            if surface is None:
+                return
+            hwnd = None
+            if hasattr(surface, 'get_handle'):
+                hwnd = surface.get_handle()
+            else:
+                try:
+                    gi.require_version('GdkWin32', '4.0')
+                    from gi.repository import GdkWin32
+                    if isinstance(surface, GdkWin32.Win32Surface):
+                        hwnd = surface.get_handle()
+                except Exception:
+                    hwnd = None
+            if not hwnd:
+                return
+            dwmapi = ctypes.windll.dwmapi
+            hwnd_ptr = ctypes.c_void_p(int(hwnd))
+            # DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+            dark = ctypes.c_int(1)
+            dwmapi.DwmSetWindowAttribute(hwnd_ptr, 20, ctypes.byref(dark), ctypes.sizeof(dark))
+            # DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2
+            corner = ctypes.c_int(2)
+            dwmapi.DwmSetWindowAttribute(hwnd_ptr, 33, ctypes.byref(corner), ctypes.sizeof(corner))
+        except Exception:
+            pass
 
     def _ensure_discord_presence(self) -> None:
         if self._discord_presence is None:
