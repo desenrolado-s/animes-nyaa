@@ -157,13 +157,19 @@ jobs:
           $env:ANIME_NYAA_SMOKE_TRACE = '1'
           $stdoutLog = Join-Path $env:RUNNER_TEMP 'smoke-stdout.log'
           $stderrLog = Join-Path $env:RUNNER_TEMP 'smoke-stderr.log'
-          $app = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $env:RUNNER_TEMP -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru
+          $app = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $installDir -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog -PassThru
           if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Installed app smoke test timed out' }
           if ($app.ExitCode -ne 0) {
             Write-Host '--- smoke stdout ---'
             if (Test-Path $stdoutLog) { Get-Content $stdoutLog }
             Write-Host '--- smoke stderr ---'
             if (Test-Path $stderrLog) { Get-Content $stderrLog }
+            Write-Host '--- Retry with GDK_PIXBUF_MODULE_FILE cleared ---'
+            $origMod = $env:GDK_PIXBUF_MODULE_FILE
+            $env:GDK_PIXBUF_MODULE_FILE = ''
+            $r2 = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $installDir -Wait -PassThru
+            Write-Host "Retry (no GDK_PIXBUF_MODULE_FILE) exit code: $($r2.ExitCode) (0x$($r2.ExitCode.ToString('X8')))"
+            $env:GDK_PIXBUF_MODULE_FILE = $origMod
             Write-Host '--- Windows Application Error events ---'
             Get-WinEvent -FilterHashtable @{LogName='Application'; Level=2} -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List TimeCreated, ProviderName, Id, Message
             throw "Installed app smoke test exit code: $($app.ExitCode) (0x$($app.ExitCode.ToString('X8')))"

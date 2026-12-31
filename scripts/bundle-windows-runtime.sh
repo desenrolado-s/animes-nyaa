@@ -89,4 +89,10 @@ else
   exit 1
 fi
 
+# 5. Bundle fontconfig configuration when present so Pango/Cairo work cleanly without MSYS2 installed.
+if [[ -d "$mingw_prefix/etc/fonts" ]]; then
+  mkdir -p "$bundle_root/etc"
+  cp -rf "$mingw_prefix/etc/fonts" "$bundle_root/etc/"
+fi
+
 echo "Bundled Windows GTK4, Libadwaita, GdkPixbuf, GSettings schemas, mpv, ffmpeg and ffprobe into $bundle_root."

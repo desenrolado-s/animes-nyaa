@@ -38,7 +38,30 @@ if bundle:
         if os.path.isdir(pixbuf_loaders_dir):
             os.environ.setdefault('GDK_PIXBUF_MODULEDIR', pixbuf_loaders_dir)
         if os.path.isfile(pixbuf_cache):
-            os.environ.setdefault('GDK_PIXBUF_MODULE_FILE', pixbuf_cache)
+            try:
+                import tempfile
+                raw_cache = open(pixbuf_cache, 'r', encoding='utf-8').read()
+                if '"lib/gdk-pixbuf-2.0/2.10.0/loaders/' in raw_cache:
+                    abs_loaders = pixbuf_loaders_dir.replace('\\', '/')
+                    resolved_cache = raw_cache.replace(
+                        '"lib/gdk-pixbuf-2.0/2.10.0/loaders/',
+                        f'"{abs_loaders}/',
+                    )
+                    runtime_cache = os.path.join(tempfile.gettempdir(), 'anime-nyaa-loaders.cache')
+                    with open(runtime_cache, 'w', encoding='utf-8', newline='\n') as fh:
+                        fh.write(resolved_cache)
+                    os.environ.setdefault('GDK_PIXBUF_MODULE_FILE', runtime_cache)
+                else:
+                    os.environ.setdefault('GDK_PIXBUF_MODULE_FILE', pixbuf_cache)
+            except OSError:
+                os.environ.setdefault('GDK_PIXBUF_MODULE_FILE', pixbuf_cache)
+
+        fontconfig_dir = os.path.join(bundle, 'etc', 'fonts')
+        if os.path.isdir(fontconfig_dir):
+            os.environ.setdefault('FONTCONFIG_PATH', fontconfig_dir)
+            fontconfig_file = os.path.join(fontconfig_dir, 'fonts.conf')
+            if os.path.isfile(fontconfig_file):
+                os.environ.setdefault('FONTCONFIG_FILE', fontconfig_file)
 
         if hasattr(os, 'add_dll_directory'):
             for dll_dir in (bundle, os.path.join(bundle, 'bin')):
