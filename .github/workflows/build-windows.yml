@@ -108,18 +108,49 @@ jobs:
             GTK_A11Y=none \
             ANIME_NYAA_SMOKE_TRACE=1 \
             dist/anime-nyaa/anime-nyaa.exe --smoke-test; then
-            echo "--- Smoke test failed with clean env! Capturing backtrace with gdb ---"
-            /ucrt64/bin/gdb.exe -batch \
-              -ex "set pagination off" \
-              -ex "set environment PATH=C:\\Windows\\System32;C:\\Windows" \
-              -ex "set environment GSK_RENDERER=cairo" \
-              -ex "set environment GTK_A11Y=none" \
-              -ex "set environment ANIME_NYAA_SMOKE_TRACE=1" \
-              -ex "run --smoke-test" \
-              -ex "bt 40" \
-              dist/anime-nyaa/anime-nyaa.exe || true
+            echo "--- Smoke test failed with clean env! Capturing backtrace with gdb under clean env ---"
+            env -i \
+              SYSTEMROOT="C:\\Windows" \
+              WINDIR="C:\\Windows" \
+              COMSPEC="C:\\Windows\\System32\\cmd.exe" \
+              PATH="/ucrt64/bin:/c/Windows/System32:/c/Windows" \
+              TEMP="${TEMP:-/c/Windows/Temp}" \
+              TMP="${TMP:-/c/Windows/Temp}" \
+              LOCALAPPDATA="${LOCALAPPDATA:-}" \
+              APPDATA="${APPDATA:-}" \
+              USERPROFILE="${USERPROFILE:-}" \
+              GSK_RENDERER=cairo \
+              GTK_A11Y=none \
+              ANIME_NYAA_SMOKE_TRACE=1 \
+              /ucrt64/bin/gdb.exe -batch \
+                -ex "set pagination off" \
+                -ex "set environment PATH=C:\\Windows\\System32;C:\\Windows" \
+                -ex "run --smoke-test" \
+                -ex "bt 60" \
+                dist/anime-nyaa/anime-nyaa.exe || true
+            echo "--- Bisecting which single MSYS2 env var fixes the crash ---"
+            while IFS='=' read -r k v; do
+              case "$k" in
+                _|SHLVL|PWD|OLDPWD|PATH|SYSTEMROOT|WINDIR|COMSPEC|TEMP|TMP|LOCALAPPDATA|APPDATA|USERPROFILE|GSK_RENDERER|GTK_A11Y|ANIME_NYAA_SMOKE_TRACE) continue ;;
+              esac
+              if env -i \
+                SYSTEMROOT="C:\\Windows" \
+                WINDIR="C:\\Windows" \
+                COMSPEC="C:\\Windows\\System32\\cmd.exe" \
+                PATH="/c/Windows/System32:/c/Windows" \
+                TEMP="${TEMP:-/c/Windows/Temp}" \
+                TMP="${TMP:-/c/Windows/Temp}" \
+                LOCALAPPDATA="${LOCALAPPDATA:-}" \
+                APPDATA="${APPDATA:-}" \
+                USERPROFILE="${USERPROFILE:-}" \
+                GSK_RENDERER=cairo \
+                GTK_A11Y=none \
+                "$k=$v" \
+                dist/anime-nyaa/anime-nyaa.exe --smoke-test >/dev/null 2>&1; then
+                echo "FIXED BY ENV VAR: $k=$v"
+              fi
+            done < <(env)
           fi
-          echo "--- Testing smoke test with MSYS2 path temporarily hidden? (in verify-clean-windows) ---"
 
       - name: Build Inno Setup installer and portable zip
         env:
