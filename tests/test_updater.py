@@ -1,8 +1,11 @@
 """Unit tests for the Windows GitHub Releases auto-updater."""
 from __future__ import annotations
 
+import hashlib
 import io
 import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from anime.services import updater
@@ -89,6 +92,51 @@ class UpdaterTests(unittest.TestCase):
                 opener=lambda _req, timeout=10.0: _FakeResponse(pre_payload),
             )
         )
+
+    def test_parse_sha256sums_and_download_verification(self) -> None:
+        content = b'fake-installer-payload'
+        good_hash = hashlib.sha256(content).hexdigest()
+        sums_text = (
+            f'{good_hash} *anime-nyaa-windows-x86_64-setup.exe\n'
+            f'{"0" * 64}  anime-nyaa-windows-x86_64.zip\n'
+        )
+        self.assertEqual(
+            updater.parse_sha256sums(sums_text, 'anime-nyaa-windows-x86_64-setup.exe'),
+            good_hash,
+        )
+        self.assertIsNone(updater.parse_sha256sums(sums_text, 'missing.exe'))
+
+        info = updater.UpdateInfo(
+            version='1.6.0',
+            tag='v1.6.0',
+            notes='',
+            download_url='https://example.com/setup.exe',
+            asset_name='anime-nyaa-windows-x86_64-setup.exe',
+            html_url='',
+            checksums_url='https://example.com/SHA256SUMS-windows.txt',
+        )
+
+        def fake_opener(req, timeout=10.0):
+            if req.full_url.endswith('.txt'):
+                return _FakeResponse(sums_text.encode('utf-8'))
+            return _FakeResponse(content, headers={'Content-Length': str(len(content))})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            dest = updater.download_update(info, dest_dir=tmp_path, opener=fake_opener)
+            self.assertTrue(dest.is_file())
+            self.assertEqual(updater.compute_sha256(dest), good_hash)
+
+            bad_tmp = tmp_path / 'bad'
+            with self.assertRaises(ValueError):
+                updater.download_update(
+                    info,
+                    dest_dir=bad_tmp,
+                    opener=lambda _req, timeout=10.0: _FakeResponse(b'corrupted'),
+                    expected_sha256=good_hash,
+                )
+            self.assertFalse((bad_tmp / info.asset_name).exists())
+            self.assertFalse((bad_tmp / f'{info.asset_name}.part').exists())
 
 
 if __name__ == '__main__':

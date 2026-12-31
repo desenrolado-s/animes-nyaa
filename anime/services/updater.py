@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -28,6 +29,7 @@ class UpdateInfo:
     download_url: str
     asset_name: str
     html_url: str
+    checksums_url: str = ''
 
 
 def parse_version(raw: str | None) -> tuple[int, int, int] | None:
@@ -77,6 +79,75 @@ def find_windows_installer_asset(release_data: dict[str, Any]) -> tuple[str, str
     return fallback
 
 
+def find_checksums_asset(release_data: dict[str, Any]) -> str:
+    """Return the browser_download_url for SHA256SUMS-windows.txt (or any sha256sum*.txt)."""
+    assets = release_data.get('assets')
+    if not isinstance(assets, list):
+        return ''
+    fallback = ''
+    for asset in assets:
+        if not isinstance(asset, dict):
+            continue
+        name = str(asset.get('name') or '').strip().lower()
+        url = str(asset.get('browser_download_url') or '').strip()
+        if not name or not url or 'sha256sum' not in name:
+            continue
+        if 'windows' in name:
+            return url
+        if not fallback:
+            fallback = url
+    return fallback
+
+
+def parse_sha256sums(text: str, target_name: str) -> str | None:
+    """Extract the expected lowercase SHA-256 hex digest for ``target_name`` from sha256sum output."""
+    target_base = os.path.basename(str(target_name or '').strip()).lower()
+    if not target_base:
+        return None
+    for raw_line in (text or '').splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith('#'):
+            continue
+        parts = line.split(None, 1)
+        if len(parts) != 2:
+            continue
+        digest, raw_name = parts[0].strip().lower(), parts[1].strip().lstrip('*')
+        if len(digest) != 64 or not all(ch in '0123456789abcdef' for ch in digest):
+            continue
+        if os.path.basename(raw_name).lower() == target_base:
+            return digest
+    return None
+
+
+def compute_sha256(file_path: str | Path) -> str:
+    """Compute the lowercase SHA-256 hex digest of a local file."""
+    hasher = hashlib.sha256()
+    with open(file_path, 'rb') as fh:
+        while True:
+            chunk = fh.read(65536)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def fetch_expected_sha256(
+    checksums_url: str,
+    asset_name: str,
+    *,
+    timeout: float = 10.0,
+    opener: Callable[..., Any] = urlopen,
+) -> str | None:
+    """Download a sha256sums file and return the expected digest for ``asset_name``."""
+    url = str(checksums_url or '').strip()
+    if not url:
+        return None
+    req = Request(url, headers={'User-Agent': f'anime-nyaa/{current_app_version()}'})
+    with opener(req, timeout=timeout) as resp:
+        raw = resp.read().decode('utf-8', errors='replace')
+    return parse_sha256sums(raw, asset_name)
+
+
 def current_app_version() -> str:
     """Return the running app version (overridable via ANIME_NYAA_VERSION env var)."""
     env_ver = os.environ.get('ANIME_NYAA_VERSION', '').strip()
@@ -121,6 +192,7 @@ def check_for_update(
         download_url=download_url,
         asset_name=asset_name,
         html_url=str(data.get('html_url') or '').strip(),
+        checksums_url=find_checksums_asset(data),
     )
 
 
@@ -131,19 +203,31 @@ def download_update(
     on_progress: Callable[[int, int], None] | None = None,
     timeout: float = 60.0,
     opener: Callable[..., Any] = urlopen,
+    expected_sha256: str | None = None,
+    verify_checksum: bool = True,
 ) -> Path:
-    """Download the Windows installer .exe atomically and return its local path."""
+    """Download the Windows installer .exe atomically, verify SHA-256 when available, and return its path."""
     target_dir = Path(dest_dir) if dest_dir is not None else Path(tempfile.gettempdir()) / 'anime-nyaa-update'
     target_dir.mkdir(parents=True, exist_ok=True)
     safe_name = os.path.basename(update.asset_name) or 'anime-nyaa-setup.exe'
     dest = target_dir / safe_name
     part = dest.with_suffix(dest.suffix + '.part')
 
+    expected = (expected_sha256 or '').strip().lower() or None
+    if verify_checksum and expected is None and update.checksums_url:
+        expected = fetch_expected_sha256(
+            update.checksums_url,
+            update.asset_name,
+            timeout=min(timeout, 15.0),
+            opener=opener,
+        )
+
     req = Request(
         update.download_url,
         headers={'User-Agent': f'anime-nyaa/{current_app_version()}'},
     )
     try:
+        hasher = hashlib.sha256()
         with opener(req, timeout=timeout) as resp:
             total = int(resp.headers.get('Content-Length') or 0) if getattr(resp, 'headers', None) else 0
             downloaded = 0
@@ -153,9 +237,16 @@ def download_update(
                     if not chunk:
                         break
                     fh.write(chunk)
+                    hasher.update(chunk)
                     downloaded += len(chunk)
                     if on_progress is not None:
                         on_progress(downloaded, total)
+        if verify_checksum and expected is not None:
+            actual = hasher.hexdigest()
+            if actual != expected:
+                raise ValueError(
+                    f'SHA-256 do instalador não confere (esperado {expected[:12]}…, recebido {actual[:12]}…).'
+                )
         os.replace(part, dest)
         return dest
     except Exception:
