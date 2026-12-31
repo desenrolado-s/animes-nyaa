@@ -157,13 +157,14 @@ jobs:
           $gui.WaitForExit(5000) | Out-Null
 
           Write-Host '3. Verifying bundled tools...'
-          $bin = Join-Path $installDir '_internal\bin'
+          $internal = Join-Path $installDir '_internal'
+          $bin = Join-Path $internal 'bin'
           $streamOut = (& (Join-Path $bin 'anime-stream.exe') --help 2>&1 | Out-String)
           if ($streamOut -notmatch 'anime-stream stream') { throw "Bundled anime-stream.exe failed: $streamOut" }
-          & (Join-Path $bin 'mpv.exe') --version | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw 'Bundled mpv.exe failed' }
-          & (Join-Path $bin 'ffmpeg.exe') -version | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw 'Bundled ffmpeg.exe failed' }
-          & (Join-Path $bin 'ffprobe.exe') -version | Out-Null
-          if ($LASTEXITCODE -ne 0) { throw 'Bundled ffprobe.exe failed' }
+          & (Join-Path $internal 'mpv.exe') --version | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Bundled mpv.exe failed ($LASTEXITCODE)" }
+          & (Join-Path $internal 'ffmpeg.exe') -version | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Bundled ffmpeg.exe failed ($LASTEXITCODE)" }
+          & (Join-Path $internal 'ffprobe.exe') -version | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Bundled ffprobe.exe failed ($LASTEXITCODE)" }
           Write-Host 'SUCCESS: Fresh Windows runner installed, opened GUI, passed smoke test, and ran all bundled tools.'

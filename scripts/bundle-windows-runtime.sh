@@ -11,10 +11,10 @@ fi
 
 mkdir -p "$bundle_root" "$bundle_root/bin"
 
-# 1. Bundle mpv, ffmpeg, and ffprobe into _internal/bin so they share the coherent UCRT64 DLL set.
+# 1. Bundle mpv, ffmpeg, and ffprobe directly into _internal so they sit next to the shared UCRT64 DLL set.
 for tool in mpv.exe ffmpeg.exe ffprobe.exe; do
   if [[ -f "$mingw_prefix/bin/$tool" ]]; then
-    install -m 755 "$mingw_prefix/bin/$tool" "$bundle_root/bin/$tool"
+    install -m 755 "$mingw_prefix/bin/$tool" "$bundle_root/$tool"
   else
     echo "Missing $mingw_prefix/bin/$tool" >&2
     exit 1
