@@ -12,6 +12,8 @@ import sys
 import tempfile
 from typing import Any
 
+from ..playback.mpv_ipc import popen_no_window_kwargs
+
 TEXT_SUBTITLE_CODECS = frozenset({'ass', 'ssa', 'subrip', 'srt', 'webvtt', 'mov_text', 'text'})
 
 _DURATION_RE = re.compile(r'Duration:\s*(\d+):(\d+):(\d+(?:\.\d+)?)')
@@ -205,6 +207,7 @@ def identify_song_with_songrec(audio_path: str | Path, *, timeout: int = 15) -> 
         res = subprocess.run(
             [songrec, 'audio-file-to-recognized-song', str(target)],
             capture_output=True, text=True, timeout=timeout, check=False,
+            **popen_no_window_kwargs(),
         )
     except Exception:
         return None
@@ -542,7 +545,7 @@ def probe_media(source: str | Path, timeout: int | None = None) -> dict[str, Any
                 cmd.extend(['-reconnect', '1', '-reconnect_streamed', '1', '-reconnect_delay_max', '3'])
         cmd.extend(['-show_format', '-show_streams', '-show_chapters', target])
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=effective_timeout, check=False, **popen_no_window_kwargs())
         except subprocess.TimeoutExpired as exc:
             if remote:
                 raise RuntimeError(
@@ -564,6 +567,7 @@ def probe_media(source: str | Path, timeout: int | None = None) -> dict[str, Any
         probe_res = subprocess.run(
             [ffmpeg, '-hide_banner', '-i', target],
             capture_output=True, text=True, timeout=effective_timeout, check=False,
+            **popen_no_window_kwargs(),
         )
         parsed = parse_ffmpeg_probe_output(probe_res.stderr)
         if parsed['subtitle_tracks'] or parsed['chapters'] or parsed['duration'] > 0:
@@ -573,6 +577,7 @@ def probe_media(source: str | Path, timeout: int | None = None) -> dict[str, Any
     probe_res = subprocess.run(
         [ffmpeg, '-hide_banner', '-i', target],
         capture_output=True, text=True, timeout=effective_timeout, check=False,
+        **popen_no_window_kwargs(),
     )
     parsed = parse_ffmpeg_probe_output(probe_res.stderr)
     if not (parsed['subtitle_tracks'] or parsed['chapters'] or parsed['duration'] > 0):
@@ -921,7 +926,7 @@ def extract_subtitle_cues(
         cmd.extend(['-t', '180'])
     cmd.extend(['-i', target, '-map', f'0:s:{int(subtitle_index)}', '-f', 'srt', '-'])
 
-    result = subprocess.run(cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+    result = subprocess.run(cmd, capture_output=True, text=True, timeout=effective_timeout, check=False, **popen_no_window_kwargs())
     if result.returncode != 0:
         msg = (result.stderr or '').strip() or 'Falha ao extrair a faixa de legenda.'
         raise RuntimeError(msg[-400:])
@@ -1013,7 +1018,7 @@ def detect_audio_segments(
         '-f', 'null', '-',
     ])
     try:
-        res = subprocess.run(cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=effective_timeout, check=False, **popen_no_window_kwargs())
     except Exception:
         return []
     if res.returncode != 0:
@@ -1031,7 +1036,7 @@ def detect_audio_segments(
         vol_cmd.extend(['-ss', f'{float(start):.3f}', '-t', f'{total_dur:.3f}'])
     vol_cmd.extend(['-i', target, '-map', f'0:a:{int(audio_index)}', '-af', 'volumedetect', '-f', 'null', '-'])
     try:
-        vol_res = subprocess.run(vol_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+        vol_res = subprocess.run(vol_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False, **popen_no_window_kwargs())
     except Exception:
         return segments
     m_mean = re.search(r'mean_volume:\s*([-0-9.]+)\s*dB', vol_res.stderr or '')
@@ -1049,7 +1054,7 @@ def detect_audio_segments(
         '-f', 'null', '-',
     ])
     try:
-        adapt_res = subprocess.run(adapt_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+        adapt_res = subprocess.run(adapt_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False, **popen_no_window_kwargs())
     except Exception:
         return segments
     if adapt_res.returncode != 0:
@@ -1103,7 +1108,7 @@ def extract_audio_segment(
         str(part_wav),
     ]
     try:
-        res = subprocess.run(wav_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+        res = subprocess.run(wav_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False, **popen_no_window_kwargs())
     except subprocess.TimeoutExpired as exc:
         part_wav.unlink(missing_ok=True)
         raise RuntimeError(
@@ -1132,7 +1137,7 @@ def extract_audio_segment(
         str(part_mka),
     ]
     try:
-        fallback = subprocess.run(mka_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False)
+        fallback = subprocess.run(mka_cmd, capture_output=True, text=True, timeout=effective_timeout, check=False, **popen_no_window_kwargs())
     except subprocess.TimeoutExpired as exc:
         part_mka.unlink(missing_ok=True)
         raise RuntimeError(
@@ -1197,7 +1202,7 @@ def encode_audio_for_mcp(
             ext, mime_type, ff_args = presets[preset_name]
             out_path = tmp_root / f'audio_{preset_name}{ext}'
             cmd = [ffmpeg, '-y', '-v', 'error', '-hide_banner', '-i', str(src_path), '-vn', '-sn', '-dn', *ff_args, str(out_path)]
-            res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, **popen_no_window_kwargs())
             if res.returncode == 0 and out_path.is_file():
                 out_size = out_path.stat().st_size
                 if 0 < out_size <= max_bytes:
