@@ -1,13 +1,13 @@
 /* Floating toast and playback status overlays (main_window.blp). */
-/* Keep an explicit opaque surface: Libadwaita's .card is translucent and turns
-   unreadable when floating directly over anime cover art (especially on Windows). */
+/* Keep an explicit opaque surface matching the window background: Libadwaita's
+   .card is translucent and turns unreadable when floating over cover art. */
 
 .toast-card,
 .playback-card,
 .download-card {
-  background-color: @popover_bg_color;
-  color: @popover_fg_color;
-  border: 1px solid alpha(@window_fg_color, 0.14);
+  background-color: @window_bg_color;
+  color: @window_fg_color;
+  border: 1px solid alpha(currentColor, 0.14);
   border-radius: 12px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }

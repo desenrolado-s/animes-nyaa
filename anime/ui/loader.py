@@ -106,6 +106,31 @@ def load_styles(display: 'Gdk.Display | None', *, force_reload: bool = False) ->
             provider.load_from_path(str(css_path))
             loaded.append(css_path)
 
+    if (Gtk.get_major_version(), Gtk.get_minor_version()) >= (4, 16):
+        # Libadwaita 1.6+ / GTK 4.16+ themes override CSS custom properties
+        # (--window-bg-color) instead of deprecated @window_bg_color named colors.
+        # Keep var() out of the .css files so GTK 4.14 (Ubuntu 24.04) parses cleanly.
+        var_key = '__css_vars_overlay_bg__'
+        var_provider = providers.get(var_key)
+        var_css = (
+            '.toast-card,\n'
+            '.playback-card,\n'
+            '.download-card {\n'
+            '  background-color: var(--window-bg-color, @window_bg_color);\n'
+            '  color: var(--window-fg-color, @window_fg_color);\n'
+            '}\n'
+        )
+        if var_provider is None:
+            var_provider = Gtk.CssProvider()
+            var_provider.connect('parsing-error', _on_css_parsing_error)
+            var_provider.load_from_string(var_css)
+            Gtk.StyleContext.add_provider_for_display(
+                display, var_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            )
+            providers[var_key] = var_provider
+        elif force_reload:
+            var_provider.load_from_string(var_css)
+
     if sys.platform == 'win32':
         # Windows DWM does not composite GTK 4 CSD alpha drop-shadow margins properly,
         # which renders as a thick opaque dark border around rounded Libadwaita windows.

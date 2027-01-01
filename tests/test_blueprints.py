@@ -166,6 +166,69 @@ class BlueprintRuntimeTests(unittest.TestCase):
         self.assertEqual(second_load, [])
         self.assertEqual(len(reloaded), len(EXPECTED_STYLE_FILES))
 
+    def test_overlay_cards_match_theme_window_background_and_foreground(self):
+        display = Gdk.Display.get_default()
+        self.assertIsNotNone(display)
+        loader.load_styles(display)
+
+        has_css_vars = (Gtk.get_major_version(), Gtk.get_minor_version()) >= (4, 16)
+        if has_css_vars:
+            theme_css = ':root { --window-bg-color: #112233; --window-fg-color: #E0E8F0; }'
+        else:
+            theme_css = '@define-color window_bg_color #112233; @define-color window_fg_color #E0E8F0;'
+
+        theme_provider = Gtk.CssProvider()
+        theme_provider.load_from_string(theme_css)
+        Gtk.StyleContext.add_provider_for_display(
+            display, theme_provider, Gtk.STYLE_PROVIDER_PRIORITY_USER,
+        )
+        window = Adw.Window()
+        try:
+            window.set_default_size(120, 120)
+            overlay = Gtk.Overlay()
+            window.set_content(overlay)
+            window.present()
+
+            def flush():
+                for _ in range(5):
+                    while GLib.MainContext.default().iteration(False):
+                        pass
+
+            def center_pixel(widget):
+                import cairo
+                paintable = Gtk.WidgetPaintable.new(widget)
+                snap = Gtk.Snapshot.new()
+                paintable.snapshot(snap, 64, 64)
+                node = snap.to_node()
+                self.assertIsNotNone(node)
+                surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 64, 64)
+                node.draw(cairo.Context(surface))
+                data = surface.get_data()
+                idx = (32 * 64 + 32) * 4
+                return (data[idx + 2], data[idx + 1], data[idx], data[idx + 3])
+
+            flush()
+            window_bg = center_pixel(window)
+            self.assertEqual(window_bg, (0x11, 0x22, 0x33, 0xFF))
+            window_fg = window.get_color().to_string()
+
+            card = Gtk.Box()
+            card.set_size_request(64, 64)
+            card.set_halign(Gtk.Align.CENTER)
+            card.set_valign(Gtk.Align.CENTER)
+            card.add_css_class('card')
+            overlay.add_overlay(card)
+
+            for cls in ('toast-card', 'playback-card', 'download-card'):
+                card.add_css_class(cls)
+                flush()
+                self.assertEqual(center_pixel(card), window_bg, cls)
+                self.assertEqual(card.get_color().to_string(), window_fg, cls)
+                card.remove_css_class(cls)
+        finally:
+            window.close()
+            Gtk.StyleContext.remove_provider_for_display(display, theme_provider)
+
     def test_language_switch_rebuilds_main_window_from_blueprints(self):
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
             loader.clear_template_cache()
