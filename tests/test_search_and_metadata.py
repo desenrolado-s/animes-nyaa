@@ -931,6 +931,23 @@ class BatchParsingMatrixTests(unittest.TestCase):
                 item = BatchItem(title=title, magnet='magnet:?xt=urn:btih:test', size=size)
                 self.assertEqual(nyaa.is_likely_batch_release(item), expected)
 
+    def test_is_br_fansub_matches_only_known_br_fansub_tags(self):
+        cases = [
+            ('[Seicher] Houseki no Kuni - v2 [BD 1080p FLAC][Multi-Subs]', True),
+            ('[Proxy Fansub] NHK ni Youkoso! [BD][1080p][H.265][OPUS][Pt-Br SoftSub]', True),
+            ('[MDAN] Monster - 01 [1080p]', True),
+            ('[PUNCH!] Naruto Shippuden - 500 [1080p]', True),
+            ('[Proxy Fansub & Seicher] Show - Batch', True),
+            ('(Hacchi Fansubs) Show - 01 [720p]', True),
+            ('[Erai-raws] Houseki no Kuni (TV) - 01~12 [1080p][PT-BR]', False),
+            ('[OtherGroup] Show - 01 [1080p][PT-BR]', False),
+            ('[Group] One Punch Man - 01 [1080p]', False),
+            ('[Judas] Frieren S01 (BD 1080p) [Batch]', False),
+        ]
+        for title, expected in cases:
+            with self.subTest(title=title):
+                self.assertEqual(nyaa.is_br_fansub(title), expected)
+
 
 if __name__ == '__main__':
     unittest.main()

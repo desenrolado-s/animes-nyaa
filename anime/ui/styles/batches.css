@@ -114,6 +114,18 @@ button.batch-favorite-button.is-favorite:hover {
   border: 1px solid alpha(#1ce783, 0.45);
 }
 
+.batch-source-br {
+  background-color: alpha(#009c3b, 0.2);
+  color: #4ade80;
+  border: 1px solid alpha(#009c3b, 0.5);
+}
+
+.batch-source-rip {
+  background-color: alpha(#e01b24, 0.2);
+  color: #ff6b6b;
+  border: 1px solid alpha(#e01b24, 0.5);
+}
+
 .batch-loading-banner {
   background-color: alpha(@accent_bg_color, 0.1);
   border: 1px solid alpha(@accent_bg_color, 0.35);

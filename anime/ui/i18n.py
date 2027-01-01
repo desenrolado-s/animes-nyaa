@@ -188,6 +188,7 @@ _PT_TO_EN = {
     'CATEGORIA DOS TORRENTS': 'TORRENT CATEGORY',
     'Todas as categorias': 'All categories', 'Legendados em inglês': 'English-translated',
     'Legendados em outros idiomas': 'Translated to other languages', 'Sem legendas': 'No subtitles', 'Fechar aviso': 'Dismiss notification',
+    'Fansub brasileiro': 'Brazilian fansub', 'Sem seeders': 'No seeders',
     'Geral': 'General', 'Downloads temporários': 'Temporary downloads',
     'Idioma': 'Language', 'Idioma do aplicativo': 'Application language',
     'A interface é atualizada imediatamente.': 'The interface updates immediately.',

@@ -23,6 +23,28 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <property name="valign">3</property>
         <property name="visible">false</property>
         <child>
+          <object class="GtkLabel" id="br_badge">
+            <property name="label">BR</property>
+            <property name="tooltip-text" translatable="yes">Fansub brasileiro</property>
+            <property name="visible">false</property>
+            <style>
+              <class name="batch-source-badge"/>
+              <class name="batch-source-br"/>
+            </style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="rip_badge">
+            <property name="label">RIP</property>
+            <property name="tooltip-text" translatable="yes">Sem seeders</property>
+            <property name="visible">false</property>
+            <style>
+              <class name="batch-source-badge"/>
+              <class name="batch-source-rip"/>
+            </style>
+          </object>
+        </child>
+        <child>
           <object class="GtkLabel" id="nf_badge">
             <property name="label">NF</property>
             <property name="tooltip-text">Netflix</property>

@@ -492,7 +492,9 @@ class ResultsUI:
             row = builder.get_object('row')
             row.set_title(item.title or tr('Batch sem título'))
             size = item.size or '—'
-            if item.source_type == 'archive' or archive.parse_url(item.magnet):
+            is_archive = item.source_type == 'archive' or bool(archive.parse_url(item.magnet))
+            seeders_count = 0
+            if is_archive:
                 file_count = item.file_count
                 subtitle_parts = [size]
                 if file_count:
@@ -501,6 +503,10 @@ class ResultsUI:
                 row.set_subtitle('   ·   '.join(subtitle_parts))
             else:
                 seeders = item.seeders or '0'
+                try:
+                    seeders_count = int(seeders)
+                except (TypeError, ValueError):
+                    seeders_count = 0
                 leechers = item.leechers or '0'
                 downloads = item.downloads or '0'
                 row.set_subtitle(
@@ -511,13 +517,21 @@ class ResultsUI:
             if nyaa.is_trusted_group(title):
                 source_icon.set_from_icon_name('emblem-default-symbolic')
                 source_icon.set_tooltip_text(tr('Fonte recomendada (grupo confiável)'))
+            is_br = nyaa.is_br_fansub(title)
+            is_dead = (not is_archive) and seeders_count <= 0
             sources = nyaa.streaming_sources(title)
             source_badges = builder.get_object('source_badges')
+            br_badge = builder.get_object('br_badge')
+            if br_badge is not None:
+                br_badge.set_visible(is_br)
+            rip_badge = builder.get_object('rip_badge')
+            if rip_badge is not None:
+                rip_badge.set_visible(is_dead)
             for code in ('NF', 'CR', 'DSNP', 'AMZN', 'ATVP', 'MAX', 'PCOK', 'PMTP', 'HULU'):
                 badge = builder.get_object(f'{code.lower()}_badge')
                 if badge is not None:
                     badge.set_visible(code in sources)
-            source_badges.set_visible(bool(sources))
+            source_badges.set_visible(bool(sources) or is_br or is_dead)
             favorite = library.is_favorite_batch(self.current_anime, item)
             item.is_favorite = favorite
             favorite_button = builder.get_object('favorite_button')
@@ -561,6 +575,21 @@ class ResultsUI:
             if nyaa.is_trusted_group(title):
                 source_icon.set_from_icon_name('emblem-default-symbolic')
                 source_icon.set_tooltip_text(tr('Fonte recomendada (grupo confiável)'))
+            try:
+                rel_seeders = int(item.seeders or 0)
+            except (TypeError, ValueError):
+                rel_seeders = 0
+            is_br = nyaa.is_br_fansub(title)
+            is_dead = rel_seeders <= 0
+            release_badges = builder.get_object('release_badges')
+            if release_badges is not None:
+                br_badge = builder.get_object('br_badge')
+                if br_badge is not None:
+                    br_badge.set_visible(is_br)
+                rip_badge = builder.get_object('rip_badge')
+                if rip_badge is not None:
+                    rip_badge.set_visible(is_dead)
+                release_badges.set_visible(is_br or is_dead)
             seeders_label = builder.get_object('seeders_label')
             if seeders_label is not None:
                 seeders_label.set_label(f"↑ {item.seeders}")

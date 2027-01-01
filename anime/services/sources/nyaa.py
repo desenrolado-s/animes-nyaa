@@ -245,6 +245,50 @@ def is_trusted_group(title: str) -> bool:
     return bool(_TRUSTED_GROUP_PATTERN.search(title))
 
 
+BR_FANSUBS = (
+    'seicher',
+    'proxy fansub',
+    'mdan',
+    'punch',
+    'punchsub',
+    'animestc',
+    'hacchi',
+    'hacchi fansubs',
+    'omoshiroi',
+    'moshi moshi',
+    'shakaw',
+    'kyuubi',
+    'anbient',
+    'fenixfansub',
+    'fênixfansub',
+)
+_BR_TAG_CONTENT_RE = re.compile(r'[\[\(]([^\[\]\(\)]+)[\]\)]')
+_BR_GROUP_TOKEN_RE = re.compile(
+    r'(?:^|[&+/])\s*(?:'
+    r'seicher(?:[ ._-]*fansub)?'
+    r'|proxy[ ._-]*fansub'
+    r'|mdan(?:[ ._-]*fansub)?'
+    r'|punch!?[ ._-]*(?:fansub|sub)?'
+    r'|animes?tc'
+    r'|hacchi(?:[ ._-]*fansubs?)?'
+    r'|omoshiroi(?:[ ._-]*fansub)?'
+    r'|moshi[ ._-]*moshi(?:[ ._-]*subs?)?'
+    r'|shakaw'
+    r'|kyuubi(?:[ ._-]*fansub)?'
+    r'|anbient'
+    r'|f[eê]nix[ ._-]*fansub'
+    r')\s*(?=$|[&+/])',
+    re.IGNORECASE,
+)
+
+
+def is_br_fansub(title: str) -> bool:
+    """Return True if the release carries a bracketed/parenthesized BR fansub tag."""
+    if not title:
+        return False
+    return any(_BR_GROUP_TOKEN_RE.search(tag) for tag in _BR_TAG_CONTENT_RE.findall(title))
+
+
 _NF_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])NF(?=$|[^a-zA-Z0-9])')
 _NETFLIX_SOURCE_RE = re.compile(r'\bNetflix\b', re.IGNORECASE)
 _CR_SOURCE_RE = re.compile(r'(?:^|[^a-zA-Z0-9])(?:CR|CRUN)(?=$|[^a-zA-Z0-9])')

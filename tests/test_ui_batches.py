@@ -442,6 +442,33 @@ class BatchViewUITests(BaseUITestCase):
         self.assertEqual(badge_states(self.app.batch_list.get_row_at_index(1)), {'NF': False, 'CR': True})
         self.assertEqual(badge_states(self.app.batch_list.get_row_at_index(2)), {'NF': False, 'CR': False})
 
+    def test_batch_rows_show_br_and_rip_badges(self):
+        self.app.batch_results = [
+            BatchItem(title='[Seicher] Houseki no Kuni - v2 [BD 1080p FLAC][Multi-Subs]', magnet='magnet:?xt=urn:btih:br1', size='26.3 GiB', seeders='12'),
+            BatchItem(title='[Proxy Fansub] NHK ni Youkoso! [BD 1080p]', magnet='magnet:?xt=urn:btih:br2', size='7.1 GiB', seeders='0'),
+            BatchItem(title='[OtherGroup] Show [1080p][PT-BR][Batch]', magnet='magnet:?xt=urn:btih:ptbr', size='5 GiB', seeders='5'),
+            BatchItem(title='Archive Item', magnet='https://archive.org/download/example', size='5 GiB', seeders='0', source_type='archive'),
+        ]
+        self.app.render_batch_rows()
+
+        def badge_states(row):
+            labels = {}
+
+            def walk(widget):
+                if isinstance(widget, Gtk.Label) and widget.get_label() in ('BR', 'RIP'):
+                    labels[widget.get_label()] = widget.get_visible()
+                child = widget.get_first_child()
+                while child is not None:
+                    walk(child)
+                    child = child.get_next_sibling()
+            walk(row)
+            return labels
+
+        self.assertEqual(badge_states(self.app.batch_list.get_row_at_index(0)), {'BR': True, 'RIP': False})
+        self.assertEqual(badge_states(self.app.batch_list.get_row_at_index(1)), {'BR': True, 'RIP': True})
+        self.assertEqual(badge_states(self.app.batch_list.get_row_at_index(2)), {'BR': False, 'RIP': False})
+        self.assertEqual(badge_states(self.app.batch_list.get_row_at_index(3)), {'BR': False, 'RIP': False})
+
     def test_batch_search_and_episode_loading_indicators_and_cancellation(self):
         from anime.services.sources import archive, torrent
         from anime.ui import results_ui

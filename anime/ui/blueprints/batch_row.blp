@@ -20,6 +20,28 @@ Adw.ActionRow row {
     valign: center;
     visible: false;
 
+    Gtk.Label br_badge {
+      label: "BR";
+      tooltip-text: _("Fansub brasileiro");
+      visible: false;
+
+      styles [
+        "batch-source-badge",
+        "batch-source-br",
+      ]
+    }
+
+    Gtk.Label rip_badge {
+      label: "RIP";
+      tooltip-text: _("Sem seeders");
+      visible: false;
+
+      styles [
+        "batch-source-badge",
+        "batch-source-rip",
+      ]
+    }
+
     Gtk.Label nf_badge {
       label: "NF";
       tooltip-text: "Netflix";
