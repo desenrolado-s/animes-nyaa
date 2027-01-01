@@ -532,6 +532,16 @@ class ResultsUI:
                 if badge is not None:
                     badge.set_visible(code in sources)
             source_badges.set_visible(bool(sources) or is_br or is_dead)
+            info_button = builder.get_object('info_button')
+            has_nyaa_view = bool(nyaa.parse_view_url(item.torrent_url))
+            if info_button is not None:
+                info_button.set_visible(has_nyaa_view)
+                if has_nyaa_view:
+                    info_button.connect(
+                        'clicked',
+                        lambda *_args, selected=item: self.open_torrent_description(selected),
+                    )
+                    self.set_pointer_cursor(info_button)
             favorite = library.is_favorite_batch(self.current_anime, item)
             item.is_favorite = favorite
             favorite_button = builder.get_object('favorite_button')
@@ -598,6 +608,16 @@ class ResultsUI:
                 leechers_label.set_label(f"↓ {item.leechers}")
             options_button = builder.get_object('options_button')
             options_button.connect('clicked', lambda *_args, selected=item: self.open_episode_options(selected))
+            info_button = builder.get_object('info_button')
+            has_nyaa_view = bool(nyaa.parse_view_url(item.torrent_url))
+            if info_button is not None:
+                info_button.set_visible(has_nyaa_view)
+                if has_nyaa_view:
+                    info_button.connect(
+                        'clicked',
+                        lambda *_args, selected=item: self.open_torrent_description(selected),
+                    )
+                    self.set_pointer_cursor(info_button)
             download_button = builder.get_object('download_button')
             download_button.connect('clicked', lambda *_args, selected=item: self.trigger_row_download(selected))
             self._sync_download_button_widget(
@@ -711,6 +731,13 @@ class ResultsUI:
         if batch is not None:
             self.load_batch_episodes(batch)
 
+    def open_torrent_description(self: AnimeAppProtocol, item):
+        if item is None:
+            return None
+        from .description_dialog import open_torrent_description_window
+
+        return open_torrent_description_window(getattr(self, 'window', None), item)
+
     def load_batch_episodes(self: AnimeAppProtocol, item: BatchItem):
         self.selected_batch = item
         self.batch_load_request = getattr(self, 'batch_load_request', 0) + 1
@@ -786,6 +813,9 @@ class ResultsUI:
             return False
         self.selected_batch = item
         self.batch_episode_heading.set_text(item.title or tr('Episódios do batch'))
+        batch_desc_btn = getattr(self, 'batch_description_button', None)
+        if batch_desc_btn is not None:
+            batch_desc_btn.set_visible(bool(nyaa.parse_view_url(item.torrent_url)))
         self.clear_list(self.batch_episode_list)
         self.batch_episode_rows = []
         self.batch_watched_badges = {}

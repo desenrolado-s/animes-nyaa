@@ -167,12 +167,21 @@ class DetailUI:
             'batch_loading_cancel_button',
             'batch_episode_heading',
             'batch_episode_count',
+            'batch_description_button',
             'batch_episode_search',
             'batch_episode_list',
             'batch_episode_scroll',
         )
 
         self.episode_tab_stack.add_named(self.build_results_page(), 'results')
+
+        batch_desc_btn = getattr(self, 'batch_description_button', None)
+        if batch_desc_btn is not None:
+            batch_desc_btn.connect(
+                'clicked',
+                lambda *_: self.open_torrent_description(getattr(self, 'selected_batch', None)),
+            )
+            self.set_pointer_cursor(batch_desc_btn)
 
         back_to_catalog = builder.get_object('back_to_catalog_button')
         back_to_catalog.connect('clicked', lambda *_: self.navigate_back())

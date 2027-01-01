@@ -99,7 +99,7 @@ class _ViewParser(HTMLParser):
         super().__init__()
         self.row: dict[str, str] = {
             'title': '', 'magnet': '', 'seeders': '', 'leechers': '',
-            'downloads': '', 'size': '', 'date': '',
+            'downloads': '', 'size': '', 'date': '', 'description': '',
         }
         self._in_title = False
         self._title_depth = 0
@@ -111,11 +111,21 @@ class _ViewParser(HTMLParser):
         self._in_value = False
         self._value_depth = 0
         self._value_parts: list[str] = []
+        self._in_description = False
+        self._description_depth = 0
+        self._description_parts: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         attrs_dict = dict(attrs)
         classes = set((attrs_dict.get('class') or '').split())
         is_void = tag in _VOID_HTML_TAGS
+
+        if self._in_description and not is_void:
+            self._description_depth += 1
+        elif tag == 'div' and attrs_dict.get('id') == 'torrent-description' and not self.row['description']:
+            self._in_description = True
+            self._description_depth = 1
+            self._description_parts = []
 
         if self._in_title and not is_void:
             self._title_depth += 1
@@ -146,6 +156,8 @@ class _ViewParser(HTMLParser):
                 self.row['torrent_url'] = f'https://nyaa.si{href}'
 
     def handle_data(self, data: str) -> None:
+        if self._in_description:
+            self._description_parts.append(data)
         if self._in_title:
             self._title_parts.append(data)
         if self._in_label:
@@ -156,6 +168,11 @@ class _ViewParser(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag in _VOID_HTML_TAGS:
             return
+        if self._in_description:
+            self._description_depth -= 1
+            if self._description_depth == 0:
+                self._in_description = False
+                self.row['description'] = ''.join(self._description_parts).strip()
         if self._in_title:
             self._title_depth -= 1
             if self._title_depth == 0:
@@ -205,6 +222,9 @@ def parse_view_url(query: str | None) -> str | None:
     return f'https://nyaa.si/view/{torrent_id}'
 
 
+_DESCRIPTION_CACHE: dict[str, str] = {}
+
+
 def fetch_view(url: str) -> BatchItem:
     """Fetch a single torrent entry from a Nyaa /view/<id> page."""
     canonical = parse_view_url(url)
@@ -217,7 +237,24 @@ def fetch_view(url: str) -> BatchItem:
         raise ValueError('Não foi possível obter o torrent deste link do Nyaa.')
     torrent_id = canonical.rsplit('/', 1)[-1]
     parser.row.setdefault('torrent_url', f'https://nyaa.si/download/{torrent_id}.torrent')
+    if parser.row.get('description'):
+        _DESCRIPTION_CACHE[canonical] = parser.row['description']
     return BatchItem.from_mapping(parser.row)
+
+
+def fetch_description(url: str) -> str:
+    """Fetch and cache the raw Markdown description from a Nyaa /view/<id> page."""
+    canonical = parse_view_url(url)
+    if not canonical:
+        raise ValueError('Link do Nyaa inválido.')
+    if canonical in _DESCRIPTION_CACHE:
+        return _DESCRIPTION_CACHE[canonical]
+    content = _fetch_html(canonical)
+    parser = _ViewParser()
+    parser.feed(content)
+    desc = parser.row.get('description', '')
+    _DESCRIPTION_CACHE[canonical] = desc
+    return desc
 
 
 def search(query: str, category: str = '1_0', limit: int = 50) -> list[BatchItem]:

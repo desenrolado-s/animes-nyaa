@@ -146,6 +146,16 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
       </object>
     </child>
     <child type="suffix">
+      <object class="GtkButton" id="info_button">
+        <property name="icon-name">dialog-information-symbolic</property>
+        <property name="tooltip-text" translatable="yes">Descrição no Nyaa</property>
+        <property name="visible">false</property>
+        <style>
+          <class name="flat"/>
+        </style>
+      </object>
+    </child>
+    <child type="suffix">
       <object class="GtkButton" id="favorite_button">
         <property name="icon-name">non-starred-symbolic</property>
         <style>

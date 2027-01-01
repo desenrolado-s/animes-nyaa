@@ -96,6 +96,7 @@ class BatchItem:
     downloads: str = ''
     date: str = ''
     torrent_url: str | None = None
+    description: str = ''
     is_batch: bool = False
     is_favorite: bool = False
     file_count: int | None = None
@@ -120,6 +121,8 @@ class BatchItem:
         }
         if self.torrent_url is not None:
             payload['torrent_url'] = self.torrent_url
+        if self.description:
+            payload['description'] = self.description
         if self.file_count is not None:
             payload['file_count'] = self.file_count
         if include_archive_files and self.archive_files:
@@ -165,6 +168,7 @@ class BatchItem:
             downloads=_str_or_empty(data.get('downloads')),
             date=_str_or_empty(data.get('date')),
             torrent_url=_opt_str(data.get('torrent_url')),
+            description=_str_or_empty(data.get('description')),
             is_batch=bool(data.get('is_batch', False)),
             is_favorite=bool(data.get('is_favorite', False)),
             file_count=file_count,

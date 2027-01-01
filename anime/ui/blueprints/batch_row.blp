@@ -143,6 +143,17 @@ Adw.ActionRow row {
   }
 
   [suffix]
+  Gtk.Button info_button {
+    icon-name: "dialog-information-symbolic";
+    tooltip-text: _("Descrição no Nyaa");
+    visible: false;
+
+    styles [
+      "flat",
+    ]
+  }
+
+  [suffix]
   Gtk.Button favorite_button {
     icon-name: "non-starred-symbolic";
 
