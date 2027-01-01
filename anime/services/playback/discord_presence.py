@@ -29,10 +29,9 @@ def parse_mpv_presence_msg(msg: dict[str, Any]) -> dict[str, Any]:
     """Extract presence-relevant fields from a single mpv JSON IPC message."""
     updates: dict[str, Any] = {}
     event = msg.get('event')
-    if event in ('file-loaded', 'playback-restart'):
+    if event == 'playback-restart':
         updates['phase'] = 'playing'
-        if event == 'playback-restart':
-            updates['force_sync'] = True
+        updates['force_sync'] = True
         return updates
     if event == 'seek':
         updates['force_sync'] = True

@@ -133,9 +133,13 @@ def connect_ipc(path: str | os.PathLike[str], timeout: float | None = None) -> A
 
 
 def is_playback_started_msg(msg: dict[str, Any]) -> bool:
-    """Return True when an mpv JSON IPC message indicates active playback."""
+    """Return True when an mpv JSON IPC message indicates active playback.
+
+    Intentionally ignores ``file-loaded`` because mpv emits it right after parsing
+    headers, before an initial ``--start`` seek buffers or opens the window.
+    """
     event = msg.get('event')
-    if event in ('playback-restart', 'file-loaded'):
+    if event == 'playback-restart':
         return True
     if event == 'property-change' and msg.get('name') in ('time-pos', 'playback-time'):
         data = msg.get('data')

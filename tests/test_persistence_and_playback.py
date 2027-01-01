@@ -144,7 +144,8 @@ class PlaybackStatusTests(unittest.TestCase):
 
         self.assertFalse(mpv_ipc.is_playback_started_msg({'error': 'success', 'request_id': 4, 'data': 0}))
         self.assertTrue(mpv_ipc.is_playback_started_msg({'error': 'success', 'request_id': 1, 'data': 0.5}))
-        self.assertTrue(mpv_ipc.is_playback_started_msg({'event': 'file-loaded'}))
+        self.assertFalse(mpv_ipc.is_playback_started_msg({'event': 'file-loaded'}))
+        self.assertTrue(mpv_ipc.is_playback_started_msg({'event': 'playback-restart'}))
         self.assertEqual(
             mpv_ipc.extract_buffering_pct({'event': 'property-change', 'name': 'cache-buffering-state', 'data': 67}),
             67,

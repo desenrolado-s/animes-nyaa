@@ -63,7 +63,7 @@ class PlaybackUITests(BaseUITestCase):
                     try:
                         conn.sendall(b'{"event":"property-change","id":4,"name":"cache-buffering-state","data":35}\n')
                         send_file_loaded.wait(timeout=3)
-                        conn.sendall(b'{"event":"file-loaded"}\n')
+                        conn.sendall(b'{"event":"playback-restart"}\n')
                         allow_exit.wait(timeout=3)
                     except OSError:
                         pass

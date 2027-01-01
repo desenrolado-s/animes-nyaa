@@ -42,7 +42,7 @@ pub fn is_playback_started_line(line: &str) -> bool {
 
     if let Ok(msg) = serde_json::from_str::<Value>(trimmed) {
         if let Some(event) = msg.get("event").and_then(Value::as_str) {
-            if event == "playback-restart" || event == "file-loaded" {
+            if event == "playback-restart" {
                 return true;
             }
             if event == "property-change"
@@ -65,7 +65,9 @@ pub fn is_playback_started_line(line: &str) -> bool {
         }
     }
 
-    trimmed.contains("\"playback-restart\"") || trimmed.contains("\"file-loaded\"")
+    // Only treat playback-restart (not file-loaded) as started: file-loaded fires
+    // right after header parsing, before an initial --start seek buffers or maps the window.
+    trimmed.contains("\"playback-restart\"")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -298,7 +300,7 @@ mod tests {
     #[test]
     fn detects_mpv_playback_events() {
         assert!(is_playback_started_line(r#"{"event":"playback-restart"}"#));
-        assert!(is_playback_started_line(r#"{"event":"file-loaded"}"#));
+        assert!(!is_playback_started_line(r#"{"event":"file-loaded"}"#));
         assert!(is_playback_started_line(
             r#"{"event":"property-change","id":1,"name":"time-pos","data":0.42}"#
         ));
@@ -323,6 +325,9 @@ mod tests {
         let server = tokio::spawn(async move {
             let (mut conn, _) = listener.accept().await.expect("accept");
             conn.write_all(b"{\"event\":\"file-loaded\"}\n")
+                .await
+                .expect("write early event");
+            conn.write_all(b"{\"event\":\"playback-restart\"}\n")
                 .await
                 .expect("write event");
         });

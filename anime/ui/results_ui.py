@@ -1420,7 +1420,7 @@ class ResultsUI:
                         try:
                             msg = json.loads(line)
                         except ValueError:
-                            if not playing_emitted and ('"playback-restart"' in line or '"file-loaded"' in line):
+                            if not playing_emitted and '"playback-restart"' in line:
                                 mark_playing()
                                 sock.settimeout(1.0)
                             continue
