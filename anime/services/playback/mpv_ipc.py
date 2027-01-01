@@ -3,14 +3,64 @@
 import os
 from pathlib import Path
 import secrets
+import socket
+import subprocess
+import sys
 import tempfile
+import time
 from typing import Any
 
 
+def is_pipe_path(path: str | os.PathLike[str] | None) -> bool:
+    """Return True when path refers to a Windows named pipe."""
+    return str(path or '').startswith('\\\\.\\pipe\\')
+
+
+def popen_no_window_kwargs() -> dict[str, Any]:
+    """Return subprocess kwargs that suppress console windows on Windows.
+
+    Prevents black terminal windows from flashing when the GUI app spawns
+    console helpers such as anime-stream.exe, mpv.exe, ffmpeg.exe, or ffprobe.exe.
+    """
+    if sys.platform == 'win32':
+        return {'creationflags': getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)}
+    return {}
+
+
+def popen_detached_kwargs() -> dict[str, Any]:
+    """Return subprocess.Popen kwargs to detach a child process group cross-platform."""
+    if sys.platform == 'win32':
+        flags = (
+            getattr(subprocess, 'CREATE_NEW_PROCESS_GROUP', 0)
+            | getattr(subprocess, 'CREATE_NO_WINDOW', 0x08000000)
+        )
+        return {'creationflags': flags}
+    return {'start_new_session': True}
+
+
+def terminate_process_group(process: Any) -> None:
+    """Terminate a child process and its group (POSIX) or process tree (Windows)."""
+    if process is None:
+        return
+    if hasattr(os, 'killpg') and hasattr(os, 'getpgid'):
+        import signal
+        try:
+            os.killpg(os.getpgid(process.pid), signal.SIGTERM)
+            return
+        except OSError:
+            pass
+    try:
+        process.terminate()
+    except OSError:
+        pass
+
+
 def make_ipc_socket_path() -> str:
-    """Return a compact Unix socket path safe for Linux's 108-byte sun_path limit."""
-    base_dir = tempfile.gettempdir()
+    """Return a compact Unix socket path (Linux/macOS) or named pipe path (Windows) for mpv IPC."""
     token = secrets.token_hex(4)
+    if sys.platform == 'win32':
+        return rf'\\.\pipe\nyaa-mpv-{os.getpid()}-{token}'
+    base_dir = tempfile.gettempdir()
     candidate = os.path.join(base_dir, f'nyaa-mpv-{os.getpid()}-{token}.sock')
     if len(candidate.encode('utf-8')) >= 100:
         candidate = os.path.join('/tmp', f'nyaa-mpv-{os.getpid()}-{token}.sock')
@@ -19,6 +69,67 @@ def make_ipc_socket_path() -> str:
     except OSError:
         pass
     return candidate
+
+
+class WindowsNamedPipeConnection:
+    """Socket-like adapter over a Windows named pipe opened in binary mode."""
+
+    def __init__(self, path: str, timeout: float | None = None) -> None:
+        self._path = path
+        self._timeout = timeout
+        self._handle: Any = open(path, 'r+b', buffering=0)
+
+    def settimeout(self, timeout: float | None) -> None:
+        self._timeout = timeout
+
+    def sendall(self, data: bytes) -> None:
+        self._handle.write(data)
+        self._handle.flush()
+
+    def recv(self, size: int) -> bytes:
+        if self._timeout is not None and sys.platform == 'win32':
+            import ctypes
+            import msvcrt
+
+            kernel32 = ctypes.windll.kernel32
+            raw_handle = msvcrt.get_osfhandle(self._handle.fileno())
+            deadline = time.monotonic() + self._timeout
+            avail = ctypes.c_ulong(0)
+            while True:
+                ok = kernel32.PeekNamedPipe(raw_handle, None, 0, None, ctypes.byref(avail), None)
+                if not ok:
+                    return b''
+                if avail.value > 0:
+                    break
+                if time.monotonic() >= deadline:
+                    raise TimeoutError('Timed out waiting for named pipe data')
+                time.sleep(0.01)
+        return self._handle.read(size)
+
+    def close(self) -> None:
+        try:
+            self._handle.close()
+        except OSError:
+            pass
+
+
+def connect_ipc(path: str | os.PathLike[str], timeout: float | None = None) -> Any:
+    """Connect to an mpv JSON IPC endpoint (Unix domain socket or Windows named pipe)."""
+    path_str = str(path)
+    if sys.platform == 'win32' or is_pipe_path(path_str):
+        return WindowsNamedPipeConnection(path_str, timeout=timeout)
+    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    if timeout is not None:
+        sock.settimeout(timeout)
+    try:
+        sock.connect(path_str)
+    except OSError:
+        try:
+            sock.close()
+        except OSError:
+            pass
+        raise
+    return sock
 
 
 def is_playback_started_msg(msg: dict[str, Any]) -> bool:

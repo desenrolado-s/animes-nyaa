@@ -13,6 +13,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from ..playback.mpv_ipc import popen_no_window_kwargs
+
 LRCLIB_SEARCH_URL = 'https://lrclib.net/api/search'
 LRCLIB_GET_URL = 'https://lrclib.net/api/get'
 
@@ -326,7 +328,7 @@ def transcribe_audio_optional(
             if language:
                 cmd.extend(['--language', language])
             try:
-                res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False, **popen_no_window_kwargs())
                 json_file = Path(tmp_dir) / f'{target.stem}.json'
                 if res.returncode == 0 and json_file.is_file():
                     payload = json.loads(json_file.read_text(encoding='utf-8'))

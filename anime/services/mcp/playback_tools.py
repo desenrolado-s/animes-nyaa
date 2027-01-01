@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from typing import Any
 
 from ...storage import settings
@@ -104,7 +105,10 @@ def play_episode(bridge: LiveAppBridge, args: dict[str, Any]) -> dict[str, Any]:
     mpv = shutil.which('mpv')
     if not mpv:
         raise RuntimeError('mpv não encontrado no sistema.')
-    cmd = [mpv, '--quiet', '--loop=no', '--ontop']
+    cmd = [mpv, '--quiet', '--loop=no']
+    # Omit --ontop on Windows so Alt+Tab actually brings other windows in front of mpv.
+    if sys.platform != 'win32':
+        cmd.append('--ontop')
     sub = downloader.find_custom_subtitle(
         magnet=args.get('magnet'),
         file_index=args.get('file_index'),
@@ -138,12 +142,14 @@ def play_episode(bridge: LiveAppBridge, args: dict[str, Any]) -> dict[str, Any]:
     elif sid:
         cmd.append(f'--sid={int(sid)}')
     cmd.append(str(src))
+    from ..playback.mpv_ipc import popen_detached_kwargs
+
     proc = subprocess.Popen(
         cmd,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
-        start_new_session=True,
+        **popen_detached_kwargs(),
     )
     return {'launched_in': 'headless_mpv', 'pid': proc.pid, 'source': str(src)}
 

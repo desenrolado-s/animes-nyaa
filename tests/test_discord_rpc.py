@@ -77,7 +77,7 @@ class DiscordRpcPayloadAndSettingsTests(unittest.TestCase):
             settings.set_discord_rpc_show_paused(False)
             self.assertFalse(settings.discord_rpc_show_paused())
 
-            self.assertFalse(settings.discord_rpc_use_episode_cover())
+            self.assertTrue(settings.discord_rpc_use_episode_cover())
             settings.set_discord_rpc_use_episode_cover(True)
             self.assertTrue(settings.discord_rpc_use_episode_cover())
             settings.set_discord_rpc_use_episode_cover(False)

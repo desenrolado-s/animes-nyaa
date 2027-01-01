@@ -132,7 +132,7 @@ class AnimeApp(
         self._active_playback_info = None
         # Track multiple concurrent mpv players so MCP can inspect/control each session by id.
         self._session_manager = playback_sessions.PlaybackSessionManager(
-            killpg_fn=lambda pgid, sig: os.killpg(pgid, sig),
+            killpg_fn=(lambda pgid, sig: os.killpg(pgid, sig)) if hasattr(os, 'killpg') else None,
         )
         self._playback_sessions = self._session_manager.sessions
         self._playback_sessions_lock = self._session_manager.lock()
@@ -268,12 +268,15 @@ class AnimeApp(
 
         self.setup_shortcuts()
         self.window.present()
+        self._apply_windows_window_style(self.window)
         # Smoke mode verifies bundled icons and exits without launching background services.
         if not self.smoke:
             threading.Thread(target=settings.cleanup_temporary_directory, daemon=True).start()
             self._ensure_mcp_bridges()
             self._ensure_discord_presence()
             self._ensure_tray()
+            if sys.platform == 'win32':
+                self._start_windows_update_check()
         tray_obj = self._tray
         if tray_obj is not None:
             tray_obj.set_window_visible(True)
@@ -287,6 +290,97 @@ class AnimeApp(
         self._stop_tray()
         self._stop_mcp_bridges()
         Adw.Application.do_shutdown(self)
+
+    @staticmethod
+    def _apply_windows_window_style(window) -> None:
+        """Apply native Windows 11 rounded corners and dark mode via DWM."""
+        if sys.platform != 'win32' or window is None:
+            return
+        try:
+            import ctypes
+            surface = window.get_surface()
+            if surface is None:
+                return
+            hwnd = None
+            if hasattr(surface, 'get_handle'):
+                hwnd = surface.get_handle()
+            else:
+                try:
+                    gi.require_version('GdkWin32', '4.0')
+                    from gi.repository import GdkWin32
+                    if isinstance(surface, GdkWin32.Win32Surface):
+                        hwnd = surface.get_handle()
+                except Exception:
+                    hwnd = None
+            if not hwnd:
+                return
+            dwmapi = ctypes.windll.dwmapi
+            hwnd_ptr = ctypes.c_void_p(int(hwnd))
+            # DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+            dark = ctypes.c_int(1)
+            dwmapi.DwmSetWindowAttribute(hwnd_ptr, 20, ctypes.byref(dark), ctypes.sizeof(dark))
+            # DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2
+            corner = ctypes.c_int(2)
+            dwmapi.DwmSetWindowAttribute(hwnd_ptr, 33, ctypes.byref(corner), ctypes.sizeof(corner))
+        except Exception:
+            pass
+
+    def _start_windows_update_check(self) -> None:
+        """Check GitHub Releases in the background on Windows and prompt to install updates."""
+        from .services import updater
+
+        def worker() -> None:
+            info = updater.check_for_update()
+            if info is not None:
+                GLib.idle_add(self._show_windows_update_dialog, info)
+
+        threading.Thread(target=worker, daemon=True, name='windows-update-check').start()
+
+    def _show_windows_update_dialog(self, update_info) -> bool:
+        if self._quitting or getattr(self, 'window', None) is None:
+            return False
+        dialog = Adw.AlertDialog(
+            heading=tr(f'Nova versão disponível: {update_info.tag}'),
+            body=tr(
+                'O Anime Nyaa pode baixar e instalar a atualização automaticamente '
+                'e reiniciar em seguida.'
+            ),
+        )
+        dialog.add_response('later', tr('Agora não'))
+        dialog.add_response('update', tr('Atualizar agora'))
+        dialog.set_response_appearance('update', Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('update')
+        dialog.set_close_response('later')
+        dialog.connect('response', self._on_windows_update_dialog_response, update_info)
+        dialog.present(self.window)
+        return False
+
+    def _on_windows_update_dialog_response(self, _dialog, response: str, update_info) -> None:
+        if response != 'update':
+            return
+        from .services import updater
+
+        self.show_notice(tr(f'Baixando atualização {update_info.tag}…'))
+
+        def worker() -> None:
+            try:
+                installer = updater.download_update(update_info)
+                GLib.idle_add(self._apply_windows_update, installer)
+            except Exception as exc:
+                GLib.idle_add(self.show_notice, tr(f'Falha ao baixar atualização: {exc}'))
+
+        threading.Thread(target=worker, daemon=True, name='windows-update-download').start()
+
+    def _apply_windows_update(self, installer_path) -> bool:
+        from .services import updater
+
+        try:
+            updater.launch_windows_installer(installer_path)
+        except Exception as exc:
+            self.show_notice(tr(f'Não foi possível iniciar o instalador: {exc}'))
+            return False
+        self.quit_from_tray()
+        return False
 
     def _ensure_discord_presence(self) -> None:
         if self._discord_presence is None:

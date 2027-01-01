@@ -669,18 +669,141 @@ class SystemTray:
         return False
 
 
+class _NoopWindowsSystemTray:
+    """Safe no-op tray fallback when pystray/Pillow are not bundled on Windows."""
+
+    def __init__(self, **_kwargs: Any) -> None:
+        self._window_visible = True
+
+    @property
+    def is_registered(self) -> bool:
+        return False
+
+    def start(self) -> bool:
+        return False
+
+    def set_window_visible(self, visible: bool) -> None:
+        self._window_visible = bool(visible)
+
+    def stop(self) -> None:
+        pass
+
+
+class _PystrayWindowsSystemTray:
+    """Windows tray icon backed by pystray (Shell_NotifyIconW)."""
+
+    def __init__(
+        self,
+        *,
+        title: str,
+        icon_path: str | Path,
+        on_toggle_window: Callable[[], Any],
+        on_quit: Callable[[], Any],
+    ) -> None:
+        self._title = title
+        self._icon_path = Path(icon_path)
+        self._on_toggle_window = on_toggle_window
+        self._on_quit = on_quit
+        self._window_visible = True
+        self._icon: Any = None
+
+    @property
+    def is_registered(self) -> bool:
+        return self._icon is not None
+
+    def _toggle_label(self, _item: Any = None) -> str:
+        return tr('Ocultar Anime Nyaa') if self._window_visible else tr('Mostrar Anime Nyaa')
+
+    def start(self) -> bool:
+        if self._icon is not None:
+            return True
+        if not self._icon_path.is_file():
+            return False
+        try:
+            import pystray
+            from PIL import Image
+        except Exception:
+            return False
+        try:
+            image = Image.open(self._icon_path)
+            menu = pystray.Menu(
+                pystray.MenuItem(
+                    self._toggle_label,
+                    lambda *_: GLib.idle_add(self._invoke_toggle),
+                    default=True,
+                ),
+                pystray.Menu.SEPARATOR,
+                pystray.MenuItem(
+                    tr('Sair'),
+                    lambda *_: GLib.idle_add(self._invoke_quit),
+                ),
+            )
+            icon = pystray.Icon('anime-nyaa', image, self._title, menu)
+            icon.run_detached()
+            self._icon = icon
+            return True
+        except Exception:
+            self._icon = None
+            return False
+
+    def set_window_visible(self, visible: bool) -> None:
+        self._window_visible = bool(visible)
+        if self._icon is not None:
+            try:
+                self._icon.update_menu()
+            except Exception:
+                pass
+
+    def stop(self) -> None:
+        icon = self._icon
+        self._icon = None
+        if icon is not None:
+            try:
+                icon.stop()
+            except Exception:
+                pass
+
+    def _invoke_toggle(self) -> bool:
+        self._on_toggle_window()
+        return False
+
+    def _invoke_quit(self) -> bool:
+        self._on_quit()
+        return False
+
+
 def create_system_tray(
     *,
     title: str = 'Anime Nyaa',
     icon_name: str = 'io.github.desenrolado_s.AnimeNyaa',
     on_toggle_window: Callable[[], Any],
     on_quit: Callable[[], Any],
-) -> SystemTray:
-    """Create the appropriate system tray instance for the current platform.
-
-    On Windows (`sys.platform == 'win32'`), return a `WindowsSystemTray` here
-    (see the `pystray` and `Shell_NotifyIconW` examples in the module docstring).
-    """
+) -> Any:
+    """Create the appropriate system tray instance for the current platform."""
+    if sys.platform == 'win32':
+        repo_root = Path(__file__).resolve().parents[2]
+        icon_candidates = [
+            repo_root / 'packaging' / 'windows' / 'anime-nyaa.ico',
+            repo_root / 'packaging' / 'linux' / 'anime-nyaa.png',
+        ]
+        meipass = getattr(sys, '_MEIPASS', None)
+        if meipass:
+            icon_candidates.insert(0, Path(meipass) / 'anime-nyaa.ico')
+            icon_candidates.insert(1, Path(meipass).parent / 'anime-nyaa.png')
+        icon_path = next((p for p in icon_candidates if p.is_file()), None)
+        if icon_path is None:
+            return _NoopWindowsSystemTray()
+        try:
+            import pystray  # noqa: F401
+            from PIL import Image  # noqa: F401
+        except Exception:
+            return _NoopWindowsSystemTray()
+        return _PystrayWindowsSystemTray(
+            title=title,
+            icon_path=icon_path,
+            on_toggle_window=on_toggle_window,
+            on_quit=on_quit,
+        )
     return SystemTray(
         title=title,
         icon_name=icon_name,

@@ -237,9 +237,12 @@ def _extract_preview_clip(
         ],
     )
     host_env = _host_subprocess_env()
+    from ..services.playback.mpv_ipc import popen_no_window_kwargs
+
+    no_window = popen_no_window_kwargs()
     for cmd in commands:
         try:
-            result = subprocess.run(cmd, timeout=timeout, env=host_env, check=False)
+            result = subprocess.run(cmd, timeout=timeout, env=host_env, check=False, **no_window)
             if result.returncode == 0 and tmp.is_file() and tmp.stat().st_size > 1024:
                 tmp.replace(destination)
                 return destination

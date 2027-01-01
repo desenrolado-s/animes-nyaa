@@ -6,6 +6,7 @@ import os
 import socket
 import stat
 import struct
+import sys
 import threading
 import time
 import uuid
@@ -13,6 +14,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..storage import settings
+from .playback.mpv_ipc import connect_ipc
 
 DEFAULT_DISCORD_CLIENT_ID = '1587525663991267424'
 
@@ -51,7 +53,9 @@ def _is_unix_socket(path: str) -> bool:
 
 
 def discover_ipc_socket_paths() -> list[str]:
-    """Return existing Discord IPC Unix socket paths on Linux (native, Flatpak, Snap, /tmp)."""
+    """Return existing Discord IPC endpoint paths (Unix sockets on Linux, named pipes on Windows)."""
+    if sys.platform == 'win32':
+        return [rf'\\.\pipe\discord-ipc-{idx}' for idx in range(10)]
     runtime_dirs: list[str] = []
     xdg_runtime = os.environ.get('XDG_RUNTIME_DIR')
     if xdg_runtime:
@@ -312,10 +316,8 @@ class DiscordRpcClient:
                 self._close_locked(send_close=True)
 
             for path in self._socket_discovery():
-                sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                sock.settimeout(self._timeout)
                 try:
-                    sock.connect(path)
+                    sock = connect_ipc(path, timeout=self._timeout)
                     sock.sendall(encode_frame(OP_HANDSHAKE, {'v': 1, 'client_id': client_id}))
                     reply = self._read_reply_locked(sock)
                     if reply.get('evt') == 'ERROR':
@@ -326,7 +328,8 @@ class DiscordRpcClient:
                     return True
                 except (OSError, ValueError, EOFError):
                     try:
-                        sock.close()
+                        if 'sock' in locals() and sock is not None:
+                            sock.close()
                     except OSError:
                         pass
             return False

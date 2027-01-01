@@ -21,7 +21,7 @@ class PlaybackSessionManager:
         self._sessions: dict[int, dict[str, Any]] = {}
         self._current_id: int | None = None
         self.cancelled: set[int] = set()
-        self._killpg_fn = killpg_fn or os.killpg
+        self._killpg_fn = killpg_fn or (os.killpg if hasattr(os, 'killpg') else None)
 
     @property
     def sessions(self) -> dict[int, dict[str, Any]]:
@@ -109,13 +109,16 @@ class PlaybackSessionManager:
         if not proc:
             return
         # Signal the entire process group so helper processes (e.g. stream proxy) exit with mpv.
-        try:
-            self._killpg_fn(os.getpgid(proc.pid), signal.SIGTERM)
-        except OSError:
+        if self._killpg_fn is not None and hasattr(os, 'getpgid'):
             try:
-                proc.terminate()
+                self._killpg_fn(os.getpgid(proc.pid), signal.SIGTERM)
+                return
             except OSError:
                 pass
+        try:
+            proc.terminate()
+        except OSError:
+            pass
 
     @staticmethod
     def build_player_state(sess: dict[str, Any], current_id: int | None) -> dict[str, Any]:

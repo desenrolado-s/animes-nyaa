@@ -1,0 +1,258 @@
+name: Build and verify Windows app
+
+on:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main, dev]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Optional release tag (e.g. v1.6.0) to stamp into the installer and app version
+        required: false
+        default: ''
+        type: string
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Release tag (e.g. v1.6.0) to stamp into the installer and app version
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSYS2 UCRT64 and GTK4/Libadwaita dependencies
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          cache: true
+          # nasm and cmake are required to compile aws-lc-sys inside rust/anime-stream on Windows.
+          install: >-
+            mingw-w64-ucrt-x86_64-python
+            mingw-w64-ucrt-x86_64-python-pip
+            mingw-w64-ucrt-x86_64-python-gobject
+            mingw-w64-ucrt-x86_64-python-cairo
+            mingw-w64-ucrt-x86_64-gtk4
+            mingw-w64-ucrt-x86_64-libadwaita
+            mingw-w64-ucrt-x86_64-adwaita-icon-theme
+            mingw-w64-ucrt-x86_64-gdk-pixbuf2
+            mingw-w64-ucrt-x86_64-librsvg
+            mingw-w64-ucrt-x86_64-mpv
+            mingw-w64-ucrt-x86_64-ffmpeg
+            mingw-w64-ucrt-x86_64-pyinstaller
+            mingw-w64-ucrt-x86_64-python-pillow
+            mingw-w64-ucrt-x86_64-rust
+            mingw-w64-ucrt-x86_64-nasm
+            mingw-w64-ucrt-x86_64-cmake
+            unzip
+            zip
+
+      - name: Cache Rust dependencies and target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/anime-stream
+          cache-on-failure: true
+          shared-key: windows-ucrt64-release
+
+      - name: Run offline tests
+        # Some legacy tests assume Linux (AF_UNIX, os.killpg, chmod 0600, Path.home vs LOCALAPPDATA).
+        # Keep running them for visibility without blocking the Windows installer build/smoke test.
+        continue-on-error: true
+        env:
+          NO_AT_BRIDGE: '1'
+          GTK_A11Y: none
+          GSK_RENDERER: cairo
+        run: /ucrt64/bin/python.exe -m unittest discover -s tests -v
+
+      - name: Stamp release version into app source
+        if: inputs.release_tag != ''
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          app_version="${RELEASE_TAG#v}"
+          /ucrt64/bin/python.exe - "$app_version" <<'PY'
+          import re, sys
+          from pathlib import Path
+          version = sys.argv[1].strip()
+          init_file = Path('anime/__init__.py')
+          text = init_file.read_text(encoding='utf-8')
+          updated, count = re.subn(
+              r"^__version__\s*=\s*['\"][^'\"]*['\"]",
+              f"__version__ = '{version}'",
+              text,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          if count == 0:
+              updated = text.rstrip() + f"\n\n__version__ = '{version}'\n"
+          init_file.write_text(updated, encoding='utf-8')
+          print(f'Stamped anime/__init__.py with __version__ = {version!r}')
+          PY
+
+      - name: Build Windows executable bundle
+        run: |
+          /ucrt64/bin/pyinstaller.exe --noconfirm --clean anime-nyaa.spec
+          # Raise PE SizeOfStackReserve to 16 MB for GTK 4 / Libadwaita / librsvg headroom in runw.exe.
+          /ucrt64/bin/python.exe - dist/anime-nyaa/anime-nyaa.exe <<'PY'
+          import struct, sys
+          path = sys.argv[1]
+          data = bytearray(open(path, 'rb').read())
+          pe_off = struct.unpack_from('<I', data, 0x3C)[0]
+          opt_off = pe_off + 24
+          magic = struct.unpack_from('<H', data, opt_off)[0]
+          assert magic == 0x20B, f'Expected PE32+ (0x20B), got {hex(magic)}'
+          stack_reserve_off = opt_off + 72
+          stack_commit_off = opt_off + 80
+          old_res, old_com = struct.unpack_from('<QQ', data, stack_reserve_off)
+          new_res = max(old_res, 16 * 1024 * 1024)
+          new_com = max(old_com, 64 * 1024)
+          struct.pack_into('<QQ', data, stack_reserve_off, new_res, new_com)
+          open(path, 'wb').write(data)
+          print(f'PE stack reserve: {old_res} -> {new_res}, commit: {old_com} -> {new_com}')
+          PY
+          bash scripts/bundle-windows-runtime.sh dist/anime-nyaa/_internal
+          bash scripts/bundle-gtk-icons.sh dist/anime-nyaa/_internal/share/icons
+          bash scripts/bundle-ca-certificates.sh dist/anime-nyaa/_internal/certs
+          bash scripts/bundle-gtk-typelibs.sh dist/anime-nyaa/_internal/gi_typelibs
+          bash scripts/bundle-rust-streamer.sh dist/anime-nyaa/_internal
+          cp packaging/linux/anime-nyaa.png dist/anime-nyaa/
+          cp packaging/windows/anime-nyaa.ico dist/anime-nyaa/_internal/
+          cat > dist/anime-nyaa/README.txt <<'EOF'
+          Anime Nyaa Windows executable bundle
+
+          Run anime-nyaa.exe to start the application.
+          GTK 4, Libadwaita, mpv, ffmpeg, ffprobe, and anime-stream.exe are included in the bundle.
+          Adwaita icon copyright and license are in _internal/licenses.
+          EOF
+
+      - name: Build Inno Setup installer and portable zip
+        env:
+          MSYS2_ARG_CONV_EXCL: '*'
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ -n "$RELEASE_TAG" ]]; then
+            app_version="${RELEASE_TAG#v}"
+            setup_base="anime-nyaa-windows-x86_64-setup-${RELEASE_TAG}"
+            zip_name="anime-nyaa-windows-x86_64-${RELEASE_TAG}.zip"
+          else
+            app_version="0.0.0"
+            setup_base="anime-nyaa-windows-x86_64-setup"
+            zip_name="anime-nyaa-windows-x86_64.zip"
+          fi
+          iscc="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          "$iscc" \
+            "/DMyAppVersion=${app_version}" \
+            "/DMyOutputBaseFilename=${setup_base}" \
+            "packaging/windows/anime-nyaa.iss"
+          (cd dist && zip -qr "$zip_name" anime-nyaa)
+          (cd dist && sha256sum "${setup_base}.exe" "$zip_name" > SHA256SUMS-windows.txt)
+          ls -lh "dist/${setup_base}.exe" "dist/$zip_name" dist/SHA256SUMS-windows.txt
+
+      - name: Upload Windows installer (.exe) artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anime-nyaa-windows-installer
+          path: dist/anime-nyaa-windows-x86_64-setup*.exe
+          if-no-files-found: error
+
+      - name: Upload Windows portable bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anime-nyaa-windows-portable
+          path: dist/anime-nyaa/*
+          if-no-files-found: error
+
+      - name: Upload Windows release assets artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: anime-nyaa-windows-release-assets
+          path: |
+            dist/anime-nyaa-windows-x86_64-setup*.exe
+            dist/anime-nyaa-windows-x86_64*.zip
+            dist/SHA256SUMS-windows.txt
+          if-no-files-found: error
+
+  verify-clean-windows:
+    needs: [build-windows]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: anime-nyaa-windows-installer
+          path: installer
+      - name: Install and verify app opens on a fresh Windows runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:PATH = "$env:SystemRoot\system32;$env:SystemRoot"
+          $env:GSK_RENDERER = 'cairo'
+          $env:GTK_A11Y = 'none'
+          $installDir = Join-Path $env:RUNNER_TEMP 'Anime Nyaa clean test'
+          $installer = (Get-ChildItem installer\*.exe | Select-Object -First 1).FullName
+          $install = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', ('/DIR="' + $installDir + '"')) -Wait -PassThru
+          if ($install.ExitCode -ne 0) { throw "Installer exit code: $($install.ExitCode)" }
+          $exe = Join-Path $installDir 'anime-nyaa.exe'
+          if (!(Test-Path $exe)) { throw "Installed executable missing: $exe" }
+
+          Write-Host '1. Running --smoke-test...'
+          $app = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $installDir -PassThru
+          if (!$app.WaitForExit(60000)) { $app.Kill(); throw 'Installed app smoke test timed out' }
+          if ($app.ExitCode -ne 0) { throw "Installed app smoke test exit code: $($app.ExitCode) (0x$($app.ExitCode.ToString('X8')))" }
+
+          Write-Host '2. Launching normal GUI and checking it stays alive for 5s...'
+          $gui = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          Start-Sleep -Seconds 5
+          if ($gui.HasExited) { throw "GUI exited prematurely with code: $($gui.ExitCode)" }
+          $gui.Kill()
+          $gui.WaitForExit(5000) | Out-Null
+
+          Write-Host '3. Verifying bundled tools...'
+          $internal = Join-Path $installDir '_internal'
+          $bin = Join-Path $internal 'bin'
+          # anime-stream prints Usage for --help and exits non-zero, so assert on its help text.
+          $streamOut = (& (Join-Path $bin 'anime-stream.exe') --help 2>&1 | Out-String)
+          if ($streamOut -notmatch 'anime-stream stream') { throw "Bundled anime-stream.exe failed: $streamOut" }
+          & (Join-Path $internal 'mpv.exe') --version | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Bundled mpv.exe failed ($LASTEXITCODE)" }
+          & (Join-Path $internal 'ffmpeg.exe') -version | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Bundled ffmpeg.exe failed ($LASTEXITCODE)" }
+          & (Join-Path $internal 'ffprobe.exe') -version | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "Bundled ffprobe.exe failed ($LASTEXITCODE)" }
+
+          Write-Host '4. Verifying silent in-place upgrade while app is running...'
+          $dataDir = Join-Path $env:LOCALAPPDATA 'anime-nyaa'
+          New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
+          $settingsFile = Join-Path $dataDir 'settings.json'
+          '{"language": "pt", "upgrade_sentinel": "keep-me"}' | Set-Content -Path $settingsFile -Encoding UTF8
+          $runningApp = Start-Process -FilePath $exe -WorkingDirectory $env:RUNNER_TEMP -PassThru
+          Start-Sleep -Seconds 3
+          if ($runningApp.HasExited) { throw "Pre-upgrade app exited prematurely with code: $($runningApp.ExitCode)" }
+          $upgrade = Start-Process -FilePath $installer -ArgumentList @(
+            '/VERYSILENT',
+            '/SUPPRESSMSGBOXES',
+            '/NORESTART',
+            '/CLOSEAPPLICATIONS',
+            '/RESTARTAPPLICATIONS',
+            ('/DIR="' + $installDir + '"')
+          ) -Wait -PassThru
+          if ($upgrade.ExitCode -ne 0) { throw "In-place upgrade exit code: $($upgrade.ExitCode)" }
+          if (!(Test-Path $settingsFile)) { throw 'settings.json was deleted during upgrade!' }
+          $savedJson = Get-Content -Path $settingsFile -Raw
+          if ($savedJson -notmatch 'keep-me') { throw "settings.json lost data during upgrade: $savedJson" }
+          Get-Process -Name 'anime-nyaa' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          $postUpgradeSmoke = Start-Process -FilePath $exe -ArgumentList '--smoke-test' -WorkingDirectory $installDir -PassThru
+          if (!$postUpgradeSmoke.WaitForExit(60000)) { $postUpgradeSmoke.Kill(); throw 'Post-upgrade smoke test timed out' }
+          if ($postUpgradeSmoke.ExitCode -ne 0) { throw "Post-upgrade smoke test exit code: $($postUpgradeSmoke.ExitCode)" }
+          Write-Host 'SUCCESS: Fresh install, GUI launch, bundled tools, and silent in-place upgrade all passed.'

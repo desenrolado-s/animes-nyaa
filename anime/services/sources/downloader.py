@@ -8,7 +8,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import signal
 import subprocess
 import tempfile
 import threading
@@ -620,13 +619,9 @@ def parse_download_line(line: str) -> tuple[float, int, int] | None:
 
 
 def _terminate_process_group(process: subprocess.Popen[str]) -> None:
-    try:
-        os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-    except OSError:
-        try:
-            process.terminate()
-        except OSError:
-            pass
+    from ..playback.mpv_ipc import terminate_process_group
+
+    terminate_process_group(process)
 
 
 def download_torrent_file(
@@ -656,6 +651,8 @@ def download_torrent_file(
     index_arg = str(file_index) if file_index is not None else '-1'
     command = [streamer, 'download', magnet, index_arg, str(temp_dir), str(dest)]
 
+    from ..playback.mpv_ipc import popen_detached_kwargs
+
     process = subprocess.Popen(
         command,
         cwd=str(Path.home()),
@@ -664,7 +661,7 @@ def download_torrent_file(
         stderr=subprocess.STDOUT,
         text=True,
         env=env,
-        start_new_session=True,
+        **popen_detached_kwargs(),
     )
     if process_callback is not None:
         process_callback(process)

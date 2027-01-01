@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import re
 import shutil
-import signal
 import subprocess
 import tempfile
 import threading
@@ -125,34 +124,37 @@ def find_streamer_executable() -> str | None:
     if on_path:
         return on_path
     repo_root = Path(__file__).resolve().parents[3]
+    names = ('anime-stream.exe', 'anime-stream') if os.name == 'nt' else ('anime-stream',)
     for profile in ('release', 'debug'):
-        candidate = repo_root / 'rust' / 'anime-stream' / 'target' / profile / 'anime-stream'
-        if candidate.is_file() and os.access(candidate, os.X_OK):
-            return str(candidate)
+        for name in names:
+            candidate = repo_root / 'rust' / 'anime-stream' / 'target' / profile / name
+            if candidate.is_file() and (os.name == 'nt' or os.access(candidate, os.X_OK)):
+                return str(candidate)
     return None
 
 
 def _terminate_process(process):
-    try:
-        os.killpg(os.getpgid(process.pid), signal.SIGTERM)
-    except OSError:
-        try:
-            process.terminate()
-        except OSError:
-            pass
+    from ..playback.mpv_ipc import terminate_process_group
+
+    terminate_process_group(process)
 
 
 def _run_list_command(command, temp_dir, timeout, on_status=None, cancel_event=None, process_callback=None):
     if cancel_event is None and process_callback is None:
+        from ..playback.mpv_ipc import popen_no_window_kwargs
+
         try:
             result = subprocess.run(
                 command,
                 capture_output=True, text=True, timeout=timeout, check=False,
                 cwd=temp_dir,
+                **popen_no_window_kwargs(),
             )
             return result.returncode, result.stdout, result.stderr
         except subprocess.TimeoutExpired as error:
             raise RuntimeError('O Nyaa demorou para entregar os dados do torrent. Tente novamente.') from error
+
+    from ..playback.mpv_ipc import popen_detached_kwargs
 
     process = subprocess.Popen(
         command,
@@ -160,7 +162,7 @@ def _run_list_command(command, temp_dir, timeout, on_status=None, cancel_event=N
         stderr=subprocess.PIPE,
         text=True,
         cwd=temp_dir,
-        start_new_session=True,
+        **popen_detached_kwargs(),
     )
     if process_callback is not None:
         process_callback(process)
@@ -440,12 +442,15 @@ def _streamer_supports_serve(streamer_path):
     if streamer_path in _SERVE_CAP_CACHE:
         return _SERVE_CAP_CACHE[streamer_path]
     try:
+        from ..playback.mpv_ipc import popen_no_window_kwargs
+
         res = subprocess.run(
             [streamer_path, '--help'],
             capture_output=True,
             text=True,
             timeout=5,
             check=False,
+            **popen_no_window_kwargs(),
         )
         supported = 'anime-stream serve' in (res.stdout or '') or 'anime-stream serve' in (res.stderr or '')
     except Exception:
@@ -534,6 +539,8 @@ def acquire_torrent_stream_url(
     if on_status is not None:
         on_status('Conectando aos peers do torrent…')
 
+    from ..playback.mpv_ipc import popen_detached_kwargs
+
     process = subprocess.Popen(
         command,
         cwd=str(Path.home()),
@@ -542,7 +549,7 @@ def acquire_torrent_stream_url(
         stderr=subprocess.STDOUT,
         text=True,
         env=env,
-        start_new_session=True,
+        **popen_detached_kwargs(),
     )
     try:
         (temp_dir / 'session.pid').write_text(str(process.pid), encoding='ascii')
