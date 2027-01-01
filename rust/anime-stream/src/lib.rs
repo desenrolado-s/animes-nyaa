@@ -359,7 +359,65 @@ async fn stream_with_session(
     args: &StreamArgs,
     ipc_socket: &Path,
 ) -> Result<i32> {
-    let (server, handle) = start_torrent_http_server(&session, &args.magnet, args.file_index, false).await?;
+    // Prefetch both head (2 MiB) and tail (2 MiB) for playback: MKV episodes often
+    // store font attachments near the start and Cues/seek indices at the end, so a
+    // 256 KiB head-only prefetch stalls mpv while peers fill the middle of the file.
+    let (server, handle) = start_torrent_http_server(&session, &args.magnet, args.file_index, true).await?;
+    let stream_start = Instant::now();
+    let telemetry_enabled = std::env::var("ANIME_NYAA_STREAM_TELEMETRY")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    let telemetry_file = telemetry_enabled.then(|| {
+        let telemetry_path = std::env::temp_dir().join("anime-stream-telemetry.log");
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&telemetry_path)
+            .ok()
+            .map(|f| Arc::new(std::sync::Mutex::new(f)))
+    }).flatten();
+    let log_telemetry = {
+        let file = telemetry_file.clone();
+        Arc::new(move |msg: &str| {
+            if let Some(ref f) = file
+                && let Ok(mut guard) = f.lock()
+            {
+                let elapsed = stream_start.elapsed().as_secs_f64();
+                let _ = writeln!(guard, "[+{elapsed:7.3}s] {msg}");
+                let _ = guard.flush();
+            }
+        })
+    };
+    let (file_len, piece_info, piece_range_str) = handle
+        .with_metadata(|meta| {
+            let lengths: Vec<u64> = meta.file_infos.iter().map(|fi| fi.len).collect();
+            let idx = args.file_index.or_else(|| select_largest_file(&lengths)).unwrap_or(0);
+            let fi = meta.file_infos.get(idx)?;
+            let piece_len = meta.lengths.default_piece_length();
+            Some((
+                fi.len,
+                (fi.offset_in_torrent, piece_len),
+                format!("{}..{}", fi.piece_range.start, fi.piece_range.end),
+            ))
+        })
+        .ok()
+        .flatten()
+        .map_or((0, None, String::from("?")), |(len, info, range)| (len, Some(info), range));
+    log_telemetry(&format!(
+        "SESSION file_index={:?} file_len={} ({}) offset={} piece_len={} piece_range={} start_secs={}",
+        args.file_index,
+        file_len,
+        format_size(file_len),
+        piece_info.map_or(0, |(off, _)| off),
+        piece_info.map_or(0, |(_, pl)| pl),
+        piece_range_str,
+        std::env::var("ANIME_NYAA_START_SECONDS").unwrap_or_else(|_| "0".to_string()),
+    ));
+    let telemetry = server.telemetry();
+    {
+        let log_cb = Arc::clone(&log_telemetry);
+        telemetry.set_sink(move |line| log_cb(line));
+    }
     let stream_url = server.stream_url();
     {
         let mut stdout = std::io::stdout().lock();
@@ -435,12 +493,15 @@ async fn stream_with_session(
 
     let playback_started = Arc::new(AtomicBool::new(false));
     let started_for_ipc = Arc::clone(&playback_started);
+    let log_for_ipc = Arc::clone(&log_telemetry);
     let ipc_path_owned = ipc_socket.to_path_buf();
     let ipc_task = tokio::spawn(async move {
         watch_playback(
             &ipc_path_owned,
             move || {
-                started_for_ipc.store(true, Ordering::Relaxed);
+                if !started_for_ipc.swap(true, Ordering::Relaxed) {
+                    log_for_ipc("PLAYING mpv reported playback started");
+                }
                 emit_playing();
             },
             emit_progress,
@@ -451,6 +512,8 @@ async fn stream_with_session(
 
     let started_for_stats = Arc::clone(&playback_started);
     let stats_handle = Arc::clone(&handle);
+    let telemetry_for_stats = Arc::clone(&telemetry);
+    let log_for_stats = Arc::clone(&log_telemetry);
     let stats_task = tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(2));
         ticker.tick().await;
@@ -463,15 +526,42 @@ async fn stream_with_session(
             if let Some(live) = st.live.as_ref() {
                 let p = &live.snapshot.peer_stats;
                 let fetched = format_size(live.snapshot.fetched_bytes.max(st.progress_bytes));
+                let pieces = live.snapshot.downloaded_and_checked_pieces;
+                let avg_piece = live
+                    .snapshot
+                    .average_piece_download_time()
+                    .map_or_else(|| "none".to_string(), |d| format!("{}ms", d.as_millis()));
+                let waiting = telemetry_for_stats.waiting_summary(file_len, piece_info);
                 if p.live == 0 {
                     emit_status(&format!(
                         "Conectando aos peers do torrent ({} conectando, {} vistos)…",
                         p.connecting, p.seen
                     ));
+                    log_for_stats(&format!(
+                        "STATS peers=0 connecting={} seen={} steals={} pieces={} avg_piece={avg_piece} active={}",
+                        p.connecting,
+                        p.seen,
+                        p.steals,
+                        pieces,
+                        waiting.as_deref().unwrap_or("none")
+                    ));
+                } else if let Some(ref w) = waiting {
+                    emit_status(&format!(
+                        "Buffer do torrent: {} peer(s) · {} · {} baixados · {}…",
+                        p.live, live.download_speed, fetched, w
+                    ));
+                    log_for_stats(&format!(
+                        "STATS peers={} speed={} fetched={} steals={} pieces={} avg_piece={avg_piece} active={w}",
+                        p.live, live.download_speed, fetched, p.steals, pieces
+                    ));
                 } else {
                     emit_status(&format!(
                         "Buffer do torrent: {} peer(s) · {} · {} baixados…",
                         p.live, live.download_speed, fetched
+                    ));
+                    log_for_stats(&format!(
+                        "STATS peers={} speed={} fetched={} steals={} pieces={} avg_piece={avg_piece} active=none",
+                        p.live, live.download_speed, fetched, p.steals, pieces
                     ));
                 }
             }
@@ -489,6 +579,7 @@ async fn stream_with_session(
         }
     };
 
+    log_telemetry(&format!("EXIT code={exit_code}"));
     playback_started.store(true, Ordering::Relaxed);
     stats_task.abort();
     ipc_task.abort();
