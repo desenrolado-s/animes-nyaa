@@ -90,12 +90,12 @@ class BatchViewUITests(BaseUITestCase):
         self.app.current_anime = {'id': 19, 'title': {'english': 'Monster'}}
         self.assertEqual(
             self.app.default_query_sets('batch', None),
-            [['Monster batch', 'Monster complete', 'Monster season', 'Monster S01', 'Monster S1']],
+            [['Monster batch', 'Monster complete', 'Monster season', 'Monster S01', 'Monster S1', 'Monster BD', 'Monster']],
         )
         self.app.current_anime = {'id': 20, 'title': {'english': 'Show Season 2'}}
         self.assertEqual(
             self.app.default_query_sets('batch', None),
-            [['Show Season 2 batch', 'Show Season 2 complete', 'Show Season 2 season', 'Show S02', 'Show S2']],
+            [['Show Season 2 batch', 'Show Season 2 complete', 'Show Season 2 season', 'Show S02', 'Show S2', 'Show Season 2 BD', 'Show Season 2']],
         )
 
     def test_pasting_nyaa_link_auto_loads_even_when_busy(self):

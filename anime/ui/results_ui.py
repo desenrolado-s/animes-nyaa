@@ -314,7 +314,11 @@ class ResultsUI:
                                     return
                             searched.append(search_query)
                             for result in nyaa.search(search_query, category):
-                                batch = nyaa.is_batch_title(result.title)
+                                batch = (
+                                    nyaa.is_likely_batch_release(result)
+                                    if mode == 'batch'
+                                    else nyaa.is_batch_title(result.title)
+                                )
                                 if mode == 'batch' and not edited and not is_movie and not batch:
                                     continue
                                 if mode == 'episode' and not is_movie and (batch or (not edited and not nyaa.matches_episode(
@@ -437,7 +441,7 @@ class ResultsUI:
         def _sort_key(item: BatchItem) -> tuple[int, ...]:
             title = item.title
             is_fav = library.is_favorite_batch(self.current_anime, item)
-            is_batch = nyaa.is_batch_title(title)
+            is_batch = nyaa.is_likely_batch_release(item)
             is_trusted = nyaa.is_trusted_group(title)
             try:
                 seeders = int(item.seeders or 0)

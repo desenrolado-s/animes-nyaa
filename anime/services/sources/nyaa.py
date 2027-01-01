@@ -323,6 +323,66 @@ def is_batch_title(title: str) -> bool:
     return bool(_SEASON_PACK_RE.search(title) and not _SINGLE_EPISODE_RE.search(title))
 
 
+_SIZE_RE = re.compile(r'^\s*(\d+(?:\.\d+)?)\s*([KMGT]?i?B)\s*$', re.IGNORECASE)
+_SIZE_UNIT_TO_GIB = {
+    'b': 1.0 / (1024 ** 3),
+    'kb': 1000.0 / (1024 ** 3),
+    'kib': 1.0 / (1024 ** 2),
+    'mb': (1000.0 ** 2) / (1024 ** 3),
+    'mib': 1.0 / 1024.0,
+    'gb': (1000.0 ** 3) / (1024 ** 3),
+    'gib': 1.0,
+    'tb': (1000.0 ** 4) / (1024 ** 3),
+    'tib': 1024.0,
+}
+_BD_PACK_RE = re.compile(
+    r'(?:^|[^a-zA-Z0-9])(?:bd(?:rip|mv|remux|\d{3,4}p)?|blu[ ._-]?ray)(?=$|[^a-zA-Z0-9])',
+    re.IGNORECASE,
+)
+_FIN_TAG_RE = re.compile(r'[\[\(]\s*fin(?:al)?\s*[\]\)]', re.IGNORECASE)
+_BARE_EPISODE_RE = re.compile(
+    r'(?:\s[-–—]\s*0*\d{1,3}(?:v\d+)?(?=\s*[\[\(]|\.(?:mkv|mp4|avi)\b|$)'
+    r'|\s0*\d{1,3}(?:v\d+)?(?=\s*[\[\(])'
+    r'|\.(?:mkv|mp4|avi)$)',
+    re.IGNORECASE,
+)
+_MULTI_VOL_RE = re.compile(
+    r'(?:^|[^a-zA-Z0-9])vol\.?\s*0*\d{1,2}\s*[-~–]\s*(?:vol\.?\s*)?0*\d{1,2}(?=$|[^a-zA-Z0-9])',
+    re.IGNORECASE,
+)
+_SINGLE_VOL_RE = re.compile(
+    r'(?:^|[^a-zA-Z0-9])vol\.?\s*0*\d{1,2}(?=$|[^a-zA-Z0-9])',
+    re.IGNORECASE,
+)
+_BD_PACK_MIN_GIB = 2.0
+
+
+def parse_size_gib(size_text: str | None) -> float:
+    """Parse a Nyaa size string (e.g. '4.5 GiB', '900 MiB') into GiB, or 0.0."""
+    match = _SIZE_RE.match(str(size_text or ''))
+    if not match:
+        return 0.0
+    value = float(match.group(1))
+    unit = match.group(2).lower()
+    return value * _SIZE_UNIT_TO_GIB.get(unit, 0.0)
+
+
+def is_likely_batch_release(item: BatchItem) -> bool:
+    """Return True for explicit batch titles and multi-GiB BD/Fin packs without episode numbers."""
+    title = item.title or ''
+    if not title:
+        return False
+    if is_batch_title(title):
+        return True
+    if _SINGLE_EPISODE_RE.search(title) or _BARE_EPISODE_RE.search(title):
+        return False
+    if _SINGLE_VOL_RE.search(title) and not _MULTI_VOL_RE.search(title):
+        return False
+    if (_BD_PACK_RE.search(title) or _FIN_TAG_RE.search(title)) and parse_size_gib(item.size) >= _BD_PACK_MIN_GIB:
+        return True
+    return False
+
+
 def season_number_from_title(title: str | None) -> int | None:
     """Return an explicit season number from a catalogue title, if present."""
     if not title:
@@ -407,6 +467,7 @@ def build_batch_query_sets(
         base = strip_season_from_title(title) or title
         terms = [f'{title} batch', f'{title} complete', f'{title} season']
         terms.extend(f'{base} {tag}' for tag in season_tags)
+        terms.extend((f'{title} BD', title))
         query_groups.append(list(dict.fromkeys(terms)))
     return query_groups
 
@@ -433,7 +494,7 @@ def search_batches_for_queries(
                 time.sleep(delay)
             searched.append(search_query)
             for result in search(search_query, category=category, limit=limit):
-                batch = is_batch_title(result.title)
+                batch = is_likely_batch_release(result)
                 if not edited and not is_movie and not batch:
                     continue
                 result.is_batch = True

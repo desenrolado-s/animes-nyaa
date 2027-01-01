@@ -912,6 +912,25 @@ class BatchParsingMatrixTests(unittest.TestCase):
         self.assertEqual(nyaa.season_number_from_title('Show Season 2'), 2)
         self.assertIsNone(nyaa.season_number_from_title('Show Season - 01'))
 
+    def test_is_likely_batch_release_catches_multi_gib_bd_packs_without_single_episodes(self):
+        cases = [
+            ('[Cleo] Houseki no Kuni | Land of the Lustrous [Dual Audio 10bit BD1080p][HEVC-x265]', '4.5 GiB', True),
+            ('[Arid] Land of the Lustrous [Dual-Audio][BDRip 1080p Hi10 FLAC] | Houseki no Kuni', '27.7 GiB', True),
+            ('[Seicher] Houseki no Kuni - v2 [BD 1080p FLAC][Multi-Subs]', '26.3 GiB', True),
+            ('[Nekomoe kissaten&VCB-Studio] Land of the Lustrous / Houseki no Kuni 10-bit 1080p HEVC BDRip [Fin]', '22.9 GiB', True),
+            ('[U3-Project] Houseki no Kuni [BDMV][Vol.1~Vol.6 Fin][JP]', '95.1 GiB', True),
+            ('[Erai-raws] Houseki no Kuni (TV) - 01~12 [1080p][Multiple Subtitle]', '6.9 GiB', True),
+            ('[PAS] Houseki no Kuni (Land of the Lustrous) - Vol. 01 (BD 1080p TRI-AUDIO AAC)', '3.7 GiB', False),
+            ('[Beatrice-Raws] Your Lie in April 01 [BDRip 1920x1080 x264 10-bit FLAC]', '2.4 GiB', False),
+            ('[HorribleSubs] Houseki no Kuni - 11 [1080p].mkv', '1022.1 MiB', False),
+            ('[Judas] Koe no Katachi [BD 1080p]', '', False),
+            ('Land of the Lustrous (Houseki no Kuni) [OP.ED+Specials]', '3.6 GiB', False),
+        ]
+        for title, size, expected in cases:
+            with self.subTest(title=title, size=size):
+                item = BatchItem(title=title, magnet='magnet:?xt=urn:btih:test', size=size)
+                self.assertEqual(nyaa.is_likely_batch_release(item), expected)
+
 
 if __name__ == '__main__':
     unittest.main()
