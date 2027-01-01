@@ -449,34 +449,70 @@ where
         stream.seek(SeekFrom::Start(start)).await?;
     }
     let mut limited = stream.take(content_len);
-    let mut first_buf = vec![0u8; (content_len as usize).min(FIRST_CHUNK_BYTES)];
-    let first_read = match limited.read(&mut first_buf).await {
-        Ok(n) => n,
-        Err(err) => {
-            guard.complete(&format!("read_err:{err}"));
-            return Err(err.into());
+    let (mut sock_read, mut sock_write) = socket.split();
+    let disconnect = wait_for_client_disconnect(&mut sock_read);
+    tokio::pin!(disconnect);
+
+    let mut buf = vec![0u8; (content_len as usize).min(FIRST_CHUNK_BYTES)];
+    let first_read = tokio::select! {
+        res = limited.read(&mut buf) => match res {
+            Ok(n) => n,
+            Err(err) => {
+                guard.complete(&format!("read_err:{err}"));
+                return Err(err.into());
+            }
+        },
+        () = &mut disconnect => {
+            drop(limited);
+            guard.complete("client_closed");
+            return Ok(());
         }
     };
     if first_read == 0 {
         guard.complete("eof");
-        socket.flush().await?;
+        sock_write.flush().await?;
         return Ok(());
     }
     telemetry.mark_first_byte(guard.id, first_read);
-    if let Err(err) = socket.write_all(&first_buf[..first_read]).await {
+    if let Err(err) = sock_write.write_all(&buf[..first_read]).await {
         guard.complete(&format!("write_err:{err}"));
         return Err(err.into());
     }
-    match tokio::io::copy(&mut limited, &mut socket).await {
-        Ok(rest) => {
-            telemetry.add_bytes(guard.id, rest);
-            let _ = socket.flush().await;
+
+    loop {
+        let n = tokio::select! {
+            res = limited.read(&mut buf) => match res {
+                Ok(n) => n,
+                Err(err) => {
+                    guard.complete(&format!("read_err:{err}"));
+                    return Err(err.into());
+                }
+            },
+            () = &mut disconnect => {
+                drop(limited);
+                guard.complete("client_closed");
+                return Ok(());
+            }
+        };
+        if n == 0 {
+            let _ = sock_write.flush().await;
             guard.complete("ok");
-            Ok(())
+            return Ok(());
         }
-        Err(err) => {
+        if let Err(err) = sock_write.write_all(&buf[..n]).await {
             guard.complete(&format!("copy_err:{err}"));
-            Err(err.into())
+            return Err(err.into());
+        }
+        telemetry.add_bytes(guard.id, n as u64);
+    }
+}
+
+async fn wait_for_client_disconnect(reader: &mut tokio::net::tcp::ReadHalf<'_>) {
+    let mut drain = [0u8; 64];
+    loop {
+        match reader.read(&mut drain).await {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
         }
     }
 }
@@ -600,5 +636,91 @@ mod tests {
         assert!(logged[0].contains("OPEN bytes=990-999/1000"));
         assert!(logged[1].contains("FIRST_BYTE"));
         assert!(logged[2].contains("CLOSE ok"));
+    }
+
+    #[tokio::test]
+    async fn drops_blocked_stream_when_client_closes_socket() {
+        use std::pin::Pin;
+        use std::sync::atomic::AtomicBool;
+        use std::task::{Context, Poll};
+        use tokio::sync::Notify;
+
+        struct PendingStream {
+            dropped: Arc<AtomicBool>,
+            notify: Arc<Notify>,
+        }
+
+        impl AsyncRead for PendingStream {
+            fn poll_read(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+                _buf: &mut tokio::io::ReadBuf<'_>,
+            ) -> Poll<std::io::Result<()>> {
+                Poll::Pending
+            }
+        }
+
+        impl AsyncSeek for PendingStream {
+            fn start_seek(self: Pin<&mut Self>, _position: SeekFrom) -> std::io::Result<()> {
+                Ok(())
+            }
+
+            fn poll_complete(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<std::io::Result<u64>> {
+                Poll::Ready(Ok(0))
+            }
+        }
+
+        impl Drop for PendingStream {
+            fn drop(&mut self) {
+                self.dropped.store(true, Ordering::SeqCst);
+                self.notify.notify_one();
+            }
+        }
+
+        let dropped = Arc::new(AtomicBool::new(false));
+        let notify = Arc::new(Notify::new());
+        let dropped_for_server = Arc::clone(&dropped);
+        let notify_for_server = Arc::clone(&notify);
+        let server = StreamServer::start(1000, move || {
+            Ok(PendingStream {
+                dropped: Arc::clone(&dropped_for_server),
+                notify: Arc::clone(&notify_for_server),
+            })
+        })
+        .await
+        .expect("server starts");
+
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink_events = Arc::clone(&events);
+        server.telemetry().set_sink(move |line| {
+            sink_events.lock().expect("lock").push(line.to_string());
+        });
+
+        let mut client = TcpStream::connect(server.addr).await.expect("connect");
+        client
+            .write_all(b"GET /stream HTTP/1.1\r\nHost: localhost\r\n\r\n")
+            .await
+            .expect("write");
+        let mut hdr = [0u8; 256];
+        let _ = client.read(&mut hdr).await.expect("read headers");
+        assert!(!dropped.load(Ordering::SeqCst));
+
+        // Client hangs up while the stream is still blocked waiting for a piece.
+        drop(client);
+        tokio::time::timeout(std::time::Duration::from_secs(2), notify.notified())
+            .await
+            .expect("blocked stream must be dropped promptly after client disconnect");
+        assert!(dropped.load(Ordering::SeqCst));
+
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let logged = events.lock().expect("lock");
+        assert!(
+            logged.iter().any(|l| l.contains("CLOSE client_closed")),
+            "expected client_closed event, got: {logged:?}"
+        );
+        server.shutdown();
     }
 }
