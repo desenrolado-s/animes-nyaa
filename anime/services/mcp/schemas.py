@@ -27,15 +27,15 @@ SERVER_INSTRUCTIONS = (
     '   - Chame `extract_segment_for_ai` com `segment_role="op"` ou `"ed"`.\n'
     '   - O servidor entrega EM TEXTO PURO (JSON): `relative_cues` (se houver legenda embutida no trecho), `songrec` / `animethemes_summary`, `lyrics` (letra de referência via LRCLIB), `whisper_cues` (se Whisper local existir) e `audio_segments`.\n'
     '   - O servidor MCP não envia áudio diretamente na resposta. Se `relative_cues` vier vazio e você precisar do áudio para sincronizar o timing com precisão: passe `copy_to_clipboard=true` (ou chame `copy_audio_to_clipboard`), e peça ao usuário para pressionar `Ctrl+V` aqui no chat! NÃO chute timestamps apenas pela letra do LRCLIB (versão TV-Size e Full costumam divergir) — use `lyrics` como apoio ortográfico.\n'
-    '4. COMO FORMATAR O `.srt` PARA `apply_custom_subtitle`:\n'
-    '   - Use timestamps RELATIVOS ao início do trecho (`00:00:00,000` até `duration`), no padrão SubRip (`HH:MM:SS,mmm --> HH:MM:SS,mmm`).\n'
-    '   - Para Opening (`op`) e Ending (`ed`), gere DUAS entradas no mesmo timestamp para cada verso:\n'
+    '4. COMO FORMATAR O `.srt` OU `.ass` PARA `apply_custom_subtitle`:\n'
+    '   - Para Opening (`op`) e Ending (`ed`), use `.srt` com timestamps RELATIVOS ao início do trecho (`00:00:00,000` até `duration`), no padrão SubRip (`HH:MM:SS,mmm --> HH:MM:SS,mmm`), gerando DUAS entradas no mesmo timestamp para cada verso:\n'
     '     • 1ª entrada (topo): comece com `{\\an8}` + letra original (em romaji se japonês, ou idioma original)\n'
     '     • 2ª entrada (base, sem `{\\an8}`): tradução natural em Português (Brasil)\n'
-    '   - Se estiver traduzindo um episódio inteiro/diálogo sem OP/ED, gere 1 entrada por fala sem `{\\an8}` e use `segment_role="episode"`.\n'
+    '   - Para corrigir pequenas frases erradas ou traduzir diálogos de um episódio inteiro cuja legenda original é ASS/SSA: PREFIRA `extract_subtitle_cues(format="ass")` e reenvie em `ass_text` com `segment_role="episode"` — assim `[Script Info]`, `[V4+ Styles]`, fontes, posicionamento, karaokê e typesetting originais são preservados integralmente (só use `srt_text` para episódio se a faixa original não for ASS/SSA).\n'
+    '   - Em streaming remoto (principalmente Blu-ray/FLAC grandes), extraia e aplique em **pedaços de 3 minutos** (`start=0, end=180`, depois `180..360`, etc., acompanhando o cache do `mpv`): `extract_subtitle_cues(format="ass", start=..., end=...)` usa `-copyts` (timestamps absolutos originais) e `apply_custom_subtitle(segment_role="episode", ass_text=..., start=..., end=...)` faz **merge só dos `Dialogue:` dentro de `[start, end)`** sem apagar o resto do episódio. Em stream remoto, `format="srt"` sem `start`/`end` é limitado aos primeiros 180s (`truncated=true`).\n'
     '5. APLICAR PRESERVANDO OS DIÁLOGOS (`apply_custom_subtitle`):\n'
-    '   - `segment_role` é obrigatório: passe `"op"`, `"ed"` (NUNCA `"episode"` para OP/ED) ou `"episode"`, além de `srt_text`, os identificadores do episódio (`stream_url` ou `magnet`+`file_index`/`file_name`) e `subtitle_sid` (ou omita para usar `recommended_subtitle_sid`).\n'
-    '   - O servidor desloca timestamps automaticamente (`auto_shift=true`), mescla OP + ED sem apagar o outro trecho e mantém os diálogos embutidos do episódio como legenda primária no mpv.\n'
+    '   - `segment_role` é obrigatório: passe `"op"`, `"ed"` (NUNCA `"episode"` para OP/ED) ou `"episode"`, além de `srt_text` (para OP/ED ou SRT) ou `ass_text` (para episódio em ASS/SSA preservando estilos), os identificadores do episódio (`stream_url` ou `magnet`+`file_index`/`file_name`) e `subtitle_sid` (ou omita para usar `recommended_subtitle_sid`).\n'
+    '   - Para OP/ED, o servidor desloca timestamps automaticamente (`auto_shift=true`), mescla OP + ED sem apagar o outro trecho e mantém os diálogos embutidos do episódio como legenda primária no mpv. Para `ass_text` (`segment_role="episode"`), salva em `.ass` (ou mescla a janela `[start, end)` se ambos forem passados) e troca a legenda primária (`sid`) ao vivo no mpv preservando os estilos.\n'
     '6. REPRODUZIR E CONTROLAR MÚLTIPLOS PLAYERS (`play_episode`, `get_app_state`, `player_control`):\n'
     '   - ATENÇÃO À LATÊNCIA DE ABERTURA: streams de torrent (Nyaa) e Internet Archive frequentemente levam **10 a 60+ segundos** para conectar aos peers, fazer buffer e abrir o mpv. NÃO desista nem interprete como erro enquanto `get_app_state` mostrar `phase="loading"` e `ipc_ready=false` — o vídeo está carregando em background!\n'
     '   - O app suporta **múltiplos `mpv` simultâneos (`players`)** com IPCs independentes: `play_episode` abre uma nova sessão (ou passe `close_existing=true` para substituir as anteriores), `get_app_state` lista todas em `players` (com `session_id`, `phase`, `status_text`, `elapsed_seconds`, `ipc_ready`), e `player_control` aceita `session_id` específico, `wait_seconds` (até 30s aguardando IPC abrir), `stop` (fecha um) ou `stop_all` (fecha todos).'
@@ -155,7 +155,7 @@ def tool_definitions() -> list[dict[str, Any]]:
         },
         {
             'name': 'extract_subtitle_cues',
-            'description': 'Extrai falas em JSON e .srt de uma faixa de legenda embutida (episódio inteiro ou intervalo start/end em segundos). Útil para traduzir diálogos do episódio.',
+            'description': 'Extrai falas em JSON e .srt (ou o script .ass preservando estilos/fontes/typesetting com format="ass") de uma faixa de legenda embutida. Em streams remotos, use pedaços de 3 minutos (start/end, ex.: 0..180, 180..360) para evitar timeout; format="ass" usa -copyts mantendo timestamps absolutos.',
             'inputSchema': {
                 'type': 'object',
                 'properties': {
@@ -166,6 +166,7 @@ def tool_definitions() -> list[dict[str, Any]]:
                     'file_index': {'type': 'integer'},
                     'file_name': {'type': 'string'},
                     'subtitle_index': {'type': 'integer', 'default': 0},
+                    'format': {'type': 'string', 'enum': ['srt', 'ass'], 'default': 'srt', 'description': 'Use "ass" para extrair e preservar estilos, fontes, posicionamento e typesetting originais.'},
                     'start': {'type': 'number'},
                     'end': {'type': 'number'},
                     'wait_seconds': {'type': 'number', 'minimum': 0, 'maximum': 25, 'default': 20},
@@ -174,12 +175,13 @@ def tool_definitions() -> list[dict[str, Any]]:
         },
         {
             'name': 'apply_custom_subtitle',
-            'description': 'Salva a legenda .srt gerada pela IA e vincula ao episódio no mpv. Para OP/ED: envie timestamps relativos a 00:00:00,000 com 2 entradas por verso ({\\an8}letra original no topo + tradução PT-BR embaixo) e segment_role="op"|"ed"; o servidor faz auto-shift para o capítulo e preserva os diálogos embutidos (subtitle_sid) como legenda primária.',
+            'description': 'Salva a legenda .srt ou .ass gerada pela IA e vincula ao episódio no mpv. Para corrigir/traduzir episódio inteiro preservando estilos ASS originais, envie ass_text com segment_role="episode" (salva em .ass e troca sid ao vivo). Se também passar start e end junto com ass_text, faz merge apenas dos Dialogue: dentro de [start, end) preservando o restante do arquivo (ideal para editar em pedaços de 3 minutos). Para OP/ED: envie srt_text com timestamps relativos a 00:00:00,000 com 2 entradas por verso ({\\an8}letra original no topo + tradução PT-BR embaixo) e segment_role="op"|"ed"; o servidor faz auto-shift para o capítulo e preserva os diálogos embutidos (subtitle_sid) como legenda primária.',
             'inputSchema': {
                 'type': 'object',
                 'properties': {
                     'srt_text': {'type': 'string', 'description': 'Conteúdo SubRip (.srt). Em OP/ED, comece em 00:00:00,000 e use {\\an8} na linha da letra original.'},
-                    'segment_role': {'type': 'string', 'enum': ['op', 'ed', 'episode'], 'description': 'Obrigatório: "op" ou "ed" mesclam sem apagar diálogos do episódio; use "episode" apenas para substituir a legenda do episódio inteiro.'},
+                    'ass_text': {'type': 'string', 'description': 'Conteúdo ASS/SSA completo preservando [Script Info], [V4+ Styles], fontes e typesetting (apenas para segment_role="episode").'},
+                    'segment_role': {'type': 'string', 'enum': ['op', 'ed', 'episode'], 'description': 'Obrigatório: "op" ou "ed" mesclam sem apagar diálogos do episódio; use "episode" para substituir a legenda do episódio inteiro.'},
                     'anime_title': {'type': 'string'},
                     'anime_id': {'type': 'integer'},
                     'episode_number': {'type': 'integer'},
@@ -193,12 +195,12 @@ def tool_definitions() -> list[dict[str, Any]]:
                     'subtitle_sid': {'type': 'integer', 'description': 'SID da faixa embutida para manter nos diálogos (ver recommended_subtitle_sid).'},
                     'auto_shift': {'type': 'boolean', 'default': True},
                 },
-                'required': ['srt_text', 'segment_role'],
+                'required': ['segment_role'],
             },
         },
         {
             'name': 'get_custom_subtitle_status',
-            'description': 'Verifica se há legenda personalizada vinculada ao episódio, partes ativas (op/ed/episode) e prévia do .srt.',
+            'description': 'Verifica se há legenda personalizada vinculada ao episódio, formato (srt/ass), partes ativas (op/ed/episode) e prévia do conteúdo.',
             'inputSchema': {
                 'type': 'object',
                 'properties': {

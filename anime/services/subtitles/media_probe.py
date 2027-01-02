@@ -681,18 +681,181 @@ def shift_srt_timestamps(srt_text: str, offset_seconds: float) -> str:
     return _SRT_TIME_RE.sub(_replace_match, srt_text or '')
 
 
-def sanitize_ai_srt_response(raw_text: str) -> str:
-    """Extract clean SRT text from an AI response, stripping markdown code fences if present."""
+_ASS_SECTION_RE = re.compile(r'^\s*\[(?:Script Info|V4\+? Styles|Events)\]\s*$', re.MULTILINE | re.IGNORECASE)
+_ASS_DIALOGUE_RE = re.compile(r'^\s*Dialogue\s*:', re.MULTILINE | re.IGNORECASE)
+_ASS_TIME_RE = re.compile(r'^\s*(\d+):(\d{2}):(\d{2})[.,](\d{1,3})\s*$')
+
+
+def is_ass_subtitle(text: str | None) -> bool:
+    """Return True when text looks like an ASS/SSA subtitle script."""
+    if not text:
+        return False
+    return bool(_ASS_SECTION_RE.search(text) and _ASS_DIALOGUE_RE.search(text))
+
+
+def count_ass_dialogues(text: str | None) -> int:
+    """Count Dialogue events in an ASS/SSA subtitle script."""
+    if not text:
+        return 0
+    return len(_ASS_DIALOGUE_RE.findall(text))
+
+
+def _parse_ass_time(raw: str) -> float | None:
+    match = _ASS_TIME_RE.match(str(raw or ''))
+    if not match:
+        return None
+    hours, mins, secs, frac = match.groups()
+    scale = 10 ** len(frac)
+    return int(hours) * 3600 + int(mins) * 60 + int(secs) + (int(frac) / scale)
+
+
+def _split_ass_sections(text: str) -> tuple[list[str], str | None, list[str]]:
+    """Split an ASS/SSA script into (lines_before_events, format_line, event_lines)."""
+    lines = (text or '').replace('\r\n', '\n').replace('\r', '\n').split('\n')
+    events_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if line.strip().lower() == '[events]':
+            events_idx = idx
+            break
+    if events_idx is None:
+        return lines, None, []
+
+    header = lines[: events_idx + 1]
+    format_line: str | None = None
+    event_lines: list[str] = []
+    for line in lines[events_idx + 1:]:
+        stripped = line.strip()
+        if not stripped:
+            continue
+        if format_line is None and stripped.lower().startswith('format:'):
+            format_line = line
+            continue
+        event_lines.append(line)
+    return header, format_line, event_lines
+
+
+def _ass_time_columns(format_line: str | None) -> tuple[int, int]:
+    if not format_line:
+        return 1, 2
+    _, _, rest = format_line.partition(':')
+    cols = [c.strip().lower() for c in rest.split(',')]
+    start_idx = cols.index('start') if 'start' in cols else 1
+    end_idx = cols.index('end') if 'end' in cols else 2
+    return start_idx, end_idx
+
+
+def _ass_dialogue_start_time(line: str, start_idx: int) -> float | None:
+    if not line.lstrip().lower().startswith('dialogue:'):
+        return None
+    _, _, rest = line.partition(':')
+    parts = rest.split(',', start_idx + 1)
+    if len(parts) <= start_idx:
+        return None
+    return _parse_ass_time(parts[start_idx])
+
+
+def filter_ass_events_window(
+    ass_text: str,
+    *,
+    start: float | None = None,
+    end: float | None = None,
+) -> str:
+    """Keep header/styles verbatim and filter Dialogue events to [start, end)."""
+    if start is None and end is None:
+        return (ass_text or '').replace('\r\n', '\n').strip() + '\n'
+    header, format_line, events = _split_ass_sections(ass_text)
+    start_col, _end_col = _ass_time_columns(format_line)
+    kept: list[str] = []
+    for ev in events:
+        if not ev.lstrip().lower().startswith('dialogue:'):
+            kept.append(ev)
+            continue
+        ev_start = _ass_dialogue_start_time(ev, start_col)
+        if ev_start is None:
+            continue
+        if start is not None and ev_start < start:
+            continue
+        if end is not None and ev_start >= end:
+            continue
+        kept.append(ev)
+    out = list(header)
+    if format_line is not None:
+        out.append(format_line)
+    out.extend(kept)
+    return '\n'.join(out).strip() + '\n'
+
+
+def merge_ass_events_window(
+    existing_ass: str,
+    patch_ass: str,
+    *,
+    start: float,
+    end: float,
+) -> str:
+    """Replace only Dialogue events with start in [start, end), keeping styles and other lines."""
+    if not (existing_ass or '').strip():
+        return filter_ass_events_window(patch_ass, start=start, end=end)
+
+    base_header, base_fmt, base_events = _split_ass_sections(existing_ass)
+    patch_header, patch_fmt, patch_events = _split_ass_sections(patch_ass)
+    if not base_header:
+        base_header = patch_header
+    fmt_line = base_fmt or patch_fmt
+    base_start_col, _ = _ass_time_columns(base_fmt or fmt_line)
+    patch_start_col, _ = _ass_time_columns(patch_fmt or fmt_line)
+
+    non_dialogues: list[str] = []
+    sortable: list[tuple[float, int, str]] = []
+    order = 0
+
+    for ev in base_events:
+        if not ev.lstrip().lower().startswith('dialogue:'):
+            non_dialogues.append(ev)
+            continue
+        ev_start = _ass_dialogue_start_time(ev, base_start_col)
+        if ev_start is not None and start <= ev_start < end:
+            continue
+        sortable.append((ev_start if ev_start is not None else -1.0, order, ev))
+        order += 1
+
+    for ev in patch_events:
+        if not ev.lstrip().lower().startswith('dialogue:'):
+            continue
+        ev_start = _ass_dialogue_start_time(ev, patch_start_col)
+        if ev_start is not None and start <= ev_start < end:
+            sortable.append((ev_start, order, ev))
+            order += 1
+
+    sortable.sort(key=lambda item: (item[0], item[1]))
+    out = list(base_header)
+    if fmt_line is not None:
+        out.append(fmt_line)
+    out.extend(non_dialogues)
+    out.extend(ev for _t, _o, ev in sortable)
+    return '\n'.join(out).strip() + '\n'
+
+
+def sanitize_ai_subtitle_response(raw_text: str) -> str:
+    """Extract clean SRT or ASS/SSA text from an AI response, stripping markdown code fences."""
     normalized = (raw_text or '').replace('\r\n', '\n').strip()
     if not normalized:
         return ''
-    fenced_blocks = re.findall(r'```(?:srt|subrip|txt)?\s*\n(.*?)```', normalized, flags=re.DOTALL | re.IGNORECASE)
+    fenced_blocks = re.findall(
+        r'```(?:ass|ssa|srt|subrip|txt)?\s*\n(.*?)```',
+        normalized,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
     for block in fenced_blocks:
-        if _SRT_TIME_RE.search(block):
+        if is_ass_subtitle(block) or _SRT_TIME_RE.search(block):
             return block.strip() + '\n'
     if fenced_blocks:
         return fenced_blocks[0].strip() + '\n'
     return normalized + '\n'
+
+
+def sanitize_ai_srt_response(raw_text: str) -> str:
+    """Extract clean SRT text from an AI response, stripping markdown code fences if present."""
+    return sanitize_ai_subtitle_response(raw_text)
 
 
 def _srt_time_bounds(srt_text: str) -> tuple[float, float] | None:
@@ -937,6 +1100,70 @@ def extract_subtitle_cues(
         offset_seconds=offset,
         max_cues=max_cues,
     )
+
+
+def extract_subtitle_ass(
+    source: str | Path,
+    subtitle_index: int = 0,
+    *,
+    start: float | None = None,
+    end: float | None = None,
+    timeout: int | None = None,
+) -> str:
+    """Extract an ASS track (full or sliced [start, end) with -copyts), preserving styles."""
+    ffmpeg = find_ffmpeg()
+    if not ffmpeg:
+        raise RuntimeError('ffmpeg não encontrado para extrair a legenda ASS.')
+    target = str(source).strip()
+    remote = is_remote_source(target)
+    loopback_http = _is_loopback_http(target)
+    effective_timeout = (
+        int(timeout)
+        if timeout is not None
+        else (240 if loopback_http else (90 if remote else 20))
+    )
+
+    def _build_cmd(*, stream_copy: bool) -> list[str]:
+        cmd = [ffmpeg, '-v', 'error', '-hide_banner', '-vn', '-an', '-dn']
+        cmd.extend(_remote_http_input_flags(target))
+        if start is not None or end is not None:
+            cmd.append('-copyts')
+            if start is not None and start > 0.0:
+                cmd.extend(['-ss', f'{start:.3f}'])
+            if end is not None:
+                base_s = float(start) if (start is not None and start > 0.0) else 0.0
+                if end > base_s:
+                    cmd.extend(['-t', f'{(end - base_s):.3f}'])
+        cmd.extend(['-i', target, '-map', f'0:s:{int(subtitle_index)}'])
+        if stream_copy:
+            cmd.extend(['-c:s', 'copy'])
+        cmd.extend(['-f', 'ass', '-'])
+        return cmd
+
+    def _run(cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        try:
+            return subprocess.run(
+                cmd, capture_output=True, text=True, timeout=effective_timeout, check=False, **popen_no_window_kwargs(),
+            )
+        except subprocess.TimeoutExpired as exc:
+            hint = (
+                f'Timeout ({effective_timeout}s) extraindo a legenda ASS completa via stream. '
+                'Extraia em trechos de 3 minutos passando `start` e `end` (ex.: 0..180, 180..360) '
+                'ou baixe o episódio antes com `download_episode`.'
+            )
+            raise RuntimeError(hint) from exc
+
+    # Stream-copy first to preserve ASS/SSA headers, [V4+ Styles], and exact tags byte-for-byte.
+    result = _run(_build_cmd(stream_copy=True))
+    if result.returncode == 0 and is_ass_subtitle(result.stdout):
+        return filter_ass_events_window(result.stdout, start=start, end=end)
+
+    # Fall back to transcoding to ASS if the embedded track isn't already ASS/SSA (e.g. SubRip).
+    result = _run(_build_cmd(stream_copy=False))
+    if result.returncode != 0:
+        msg = (result.stderr or '').strip() or 'Falha ao extrair a faixa de legenda ASS.'
+        raise RuntimeError(msg[-400:])
+    return filter_ass_events_window(result.stdout, start=start, end=end)
 
 
 def parse_silence_detect_segments(

@@ -66,7 +66,7 @@ class SubtitleTools:
                 'themes': _fetch_themes(),
                 'subtitle_workflow_hint': {
                     'op_or_ed': 'Chame `extract_segment_for_ai(segment_role="op"|"ed", copy_to_clipboard=true)` (peça ao usuário Ctrl+V no chat para sincronizar o áudio) e aplique com `apply_custom_subtitle(segment_role="op"|"ed", subtitle_sid=recommended_subtitle_sid)`.',
-                    'full_episode_dialogue': 'Chame `extract_subtitle_cues(subtitle_index=...)`, traduza mantendo os timestamps e aplique com `apply_custom_subtitle(segment_role="episode")`.',
+                    'full_episode_dialogue': 'Para corrigir frases ou traduzir preservando estilos ASS/SSA originais (fontes, cores, \\pos, typesetting), use `extract_subtitle_cues(subtitle_index=..., format="ass", start=0, end=180)` em pedaços de 3 minutos (ou sem start/end se o arquivo já estiver baixado) e aplique cada trecho com `apply_custom_subtitle(segment_role="episode", ass_text=..., start=..., end=...)` — o servidor mescla só os `Dialogue:` da janela [start, end) preservando estilos e o resto do episódio. Em stream remoto, `format="srt"` sem start/end é truncado em 180s.',
                 },
                 **probe_data,
             }
@@ -468,6 +468,9 @@ class SubtitleTools:
         sub_idx = int(args.get('subtitle_index') or 0)
         start = float(args['start']) if args.get('start') is not None else None
         end = float(args['end']) if args.get('end') is not None else None
+        fmt = str(args.get('format') or 'srt').strip().lower()
+        if fmt not in {'srt', 'ass'}:
+            raise ValueError("format deve ser 'srt' ou 'ass'.")
 
         if _src_fast is None and not (
             args.get('magnet')
@@ -488,20 +491,46 @@ class SubtitleTools:
                     src = ipc_check[1]
             if src is None:
                 raise ValueError('Fonte de mídia indisponível.')
+            if fmt == 'ass':
+                set_stage(f'Extraindo legenda ASS #{sub_idx} preservando estilos…')
+                ass_text = media_probe.extract_subtitle_ass(
+                    src, subtitle_index=sub_idx, start=start, end=end,
+                )
+                return {
+                    'ready': True,
+                    'subtitle_index': sub_idx,
+                    'format': 'ass',
+                    'start': start,
+                    'end': end,
+                    'count': media_probe.count_ass_dialogues(ass_text),
+                    'ass_text': ass_text,
+                }
             set_stage(f'Extraindo falas da legenda #{sub_idx}…')
+            is_remote = media_probe.is_remote_source(src)
+            truncated = bool(is_remote and start is None and end is None)
             cues = media_probe.extract_subtitle_cues(src, subtitle_index=sub_idx, start=start, end=end)
-            return {
+            payload: dict[str, Any] = {
                 'ready': True,
                 'subtitle_index': sub_idx,
+                'format': 'srt',
                 'count': len(cues),
                 'cues': cues,
                 'srt_text': media_probe.cues_to_srt(cues),
             }
+            if truncated:
+                payload['truncated'] = True
+                payload['max_seconds'] = 180
+                payload['note'] = (
+                    'Prévia remota limitada aos primeiros 180s para evitar timeout. '
+                    'Não substitua o episódio inteiro com este SRT; passe start/end (ex.: 0..180, 180..360) '
+                    'ou baixe o episódio com download_episode.'
+                )
+            return payload
 
         if local_path is not None and _src_fast is not None:
             return _cues_worker(lambda _s: None)
 
-        job_key = ('extract_cues', source_key, sub_idx, start, end)
+        job_key = ('extract_cues', source_key, sub_idx, fmt, start, end)
         _done, res = self._jobs.run(
             job_key,
             _cues_worker,
@@ -514,15 +543,21 @@ class SubtitleTools:
         return res
 
     def apply_custom_subtitle(self, args: dict[str, Any]) -> dict[str, Any]:
-        raw_text = media_probe.sanitize_ai_srt_response(str(args.get('srt_text') or '')).strip()
+        raw_ass_input = str(args.get('ass_text') or '').strip()
+        raw_srt_input = str(args.get('srt_text') or '').strip()
+        raw_input = raw_ass_input or raw_srt_input
+        raw_text = media_probe.sanitize_ai_subtitle_response(raw_input).strip()
         if not raw_text:
-            raise ValueError('srt_text vazio após limpeza.')
+            raise ValueError('srt_text ou ass_text vazio após limpeza.')
         raw_role = args.get('segment_role')
         if raw_role is None or not str(raw_role).strip():
             raise ValueError("segment_role é obrigatório e deve ser 'op', 'ed' ou 'episode'.")
         role = str(raw_role).strip().lower()
         if role not in {'op', 'ed', 'episode'}:
             raise ValueError("segment_role deve ser 'op', 'ed' ou 'episode'.")
+        is_ass = bool(raw_ass_input) or media_probe.is_ass_subtitle(raw_text)
+        if is_ass and role in {'op', 'ed'}:
+            raise ValueError("Para OP/ED (segment_role='op'|'ed'), envie srt_text; ass_text só é suportado para segment_role='episode'.")
 
         magnet = args.get('magnet')
         file_index = int(args['file_index']) if args.get('file_index') is not None else None
@@ -549,12 +584,19 @@ class SubtitleTools:
             file_name=file_name,
             stream_url=reg_stream_url,
         )
-        srt_path = downloader.find_custom_subtitle(
+        desired_ext = 'ass' if is_ass else 'srt'
+        existing_path = downloader.find_custom_subtitle(
             magnet=magnet,
             file_index=file_index,
             file_name=file_name,
             stream_url=reg_stream_url,
-        ) or downloader.build_custom_subtitle_path(anime_title, ep_label, dl_hash, fallback_title=anime_title)
+        )
+        if existing_path is not None and existing_path.suffix.lstrip('.').lower() == desired_ext:
+            srt_path = existing_path
+        else:
+            srt_path = downloader.build_custom_subtitle_path(
+                anime_title, ep_label, dl_hash, fallback_title=anime_title, ext=desired_ext,
+            )
 
         start = float(args['start']) if args.get('start') is not None else None
         end = float(args['end']) if args.get('end') is not None else None
@@ -593,21 +635,41 @@ class SubtitleTools:
                 if subtitle_sid is None:
                     subtitle_sid = media_probe.pick_default_subtitle_sid(probe_data.get('subtitle_tracks'))
 
-        final_text = raw_text
         shifted_by = 0.0
-        if args.get('auto_shift', True) and start is not None:
-            seg_end = end if end is not None else (start + 150.0)
-            if media_probe.should_shift_relative_srt(raw_text, start, seg_end, explicit_relative=False):
-                shifted_by = start
-                final_text = media_probe.shift_srt_timestamps(raw_text, start)
-
-        # Track OP/ED/episode chunks in a sidecar .parts.json so updating OP never clobbers ED.
-        existing_parts = subtitle_parts.load_subtitle_parts(srt_path)
-        merged_parts, merged_text = subtitle_parts.merge_subtitle_part(existing_parts, role, final_text)
-
         srt_path.parent.mkdir(parents=True, exist_ok=True)
-        srt_path.write_text(merged_text, encoding='utf-8')
-        subtitle_parts.save_subtitle_parts(srt_path, merged_parts)
+        if is_ass:
+            # Preserve ASS/SSA scripts verbatim (styles, fonts, positioning, typesetting).
+            # When start/end are supplied, merge only Dialogue events inside [start, end)
+            # so chunked 3-minute edits never clobber the rest of the episode.
+            merged_parts: dict[str, str] = {}
+            if start is not None and end is not None:
+                existing_ass = (
+                    srt_path.read_text(encoding='utf-8', errors='replace')
+                    if srt_path.is_file()
+                    else ''
+                )
+                merged_text = media_probe.merge_ass_events_window(
+                    existing_ass, raw_text, start=start, end=end,
+                )
+            else:
+                merged_text = raw_text.strip() + '\n'
+            srt_path.write_text(merged_text, encoding='utf-8')
+            subtitle_parts.delete_subtitle_parts(srt_path)
+            if existing_path is not None and existing_path != srt_path:
+                subtitle_parts.delete_subtitle_parts(existing_path)
+        else:
+            final_text = raw_text
+            if args.get('auto_shift', True) and start is not None:
+                seg_end = end if end is not None else (start + 150.0)
+                if media_probe.should_shift_relative_srt(raw_text, start, seg_end, explicit_relative=False):
+                    shifted_by = start
+                    final_text = media_probe.shift_srt_timestamps(raw_text, start)
+
+            # Track OP/ED/episode chunks in a sidecar .parts.json so updating OP never clobbers ED.
+            existing_parts = subtitle_parts.load_subtitle_parts(existing_path or srt_path)
+            merged_parts, merged_text = subtitle_parts.merge_subtitle_part(existing_parts, role, final_text)
+            srt_path.write_text(merged_text, encoding='utf-8')
+            subtitle_parts.save_subtitle_parts(srt_path, merged_parts)
 
         ep_num = int(args['episode_number']) if args.get('episode_number') is not None else torrent.episode_number(ep_label)
         downloader.register_custom_subtitle(
@@ -622,7 +684,7 @@ class SubtitleTools:
             subtitle_sid=subtitle_sid,
         )
         self._bridge.call_live('refresh_ui', {})
-        is_overlay = downloader.is_segment_custom_subtitle(srt_path)
+        is_overlay = False if is_ass else downloader.is_segment_custom_subtitle(srt_path)
         live_reloaded = self.reload_live_custom_subtitle(
             args,
             srt_path,
@@ -631,7 +693,9 @@ class SubtitleTools:
         )
         return {
             'srt_path': str(srt_path),
-            'parts_active': list(merged_parts.keys()),
+            'subtitle_path': str(srt_path),
+            'format': desired_ext,
+            'parts_active': ['episode'] if is_ass else list(merged_parts.keys()),
             'shifted_by_seconds': shifted_by,
             'subtitle_sid': subtitle_sid,
             'is_overlay': is_overlay,
@@ -706,15 +770,22 @@ class SubtitleTools:
         if rec is None:
             return {'attached': False}
         srt_path, meta = rec
+        fmt = srt_path.suffix.lstrip('.').lower() or 'srt'
         parts = subtitle_parts.load_subtitle_parts(srt_path)
         parts_keys = [k for k in subtitle_parts.VALID_PART_ROLES if parts.get(k)]
+        if fmt in {'ass', 'ssa'} and not parts_keys:
+            parts_keys = ['episode']
+        preview = srt_path.read_text(encoding='utf-8', errors='replace')[:4000]
         return {
             'attached': True,
             'srt_path': str(srt_path),
+            'subtitle_path': str(srt_path),
+            'format': fmt,
             'parts': parts_keys,
-            'is_overlay': downloader.is_segment_custom_subtitle(srt_path),
+            'is_overlay': False if fmt in {'ass', 'ssa'} else downloader.is_segment_custom_subtitle(srt_path),
             'subtitle_sid': meta.get('subtitle_sid'),
-            'srt_preview': srt_path.read_text(encoding='utf-8', errors='replace')[:4000],
+            'srt_preview': preview,
+            'text_preview': preview,
         }
 
     def remove_custom_subtitle(self, args: dict[str, Any]) -> dict[str, Any]:

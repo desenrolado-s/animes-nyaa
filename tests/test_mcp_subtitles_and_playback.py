@@ -720,6 +720,255 @@ class McpSubtitlesAndPlaybackTests(unittest.TestCase):
                 self.assertTrue(status['attached'])
                 self.assertEqual(status['srt_path'], res['srt_path'])
 
+    def test_extract_and_apply_ass_preserves_styles_and_replaces_primary_sid(self):
+        from anime.services.subtitles import media_probe
+
+        sample_ass = (
+            '[Script Info]\n'
+            'Title: Styled Anime\n'
+            'ScriptType: v4.00+\n\n'
+            '[V4+ Styles]\n'
+            'Format: Name, Fontname, Fontsize, PrimaryColour\n'
+            'Style: Default,Noto Sans,42,&H00FFFFFF\n\n'
+            '[Events]\n'
+            'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+            'Dialogue: 0,0:00:01.00,0:00:04.00,Default,,0,0,0,,{\\pos(100,200)}Oi mundo!\n'
+        )
+        magnet = 'magnet:?xt=urn:btih:ass1234567890abcdef'
+        sent_cmds = []
+
+        def fake_send_ipc(_sock, cmd, timeout=1.5):
+            sent_cmds.append(cmd)
+            if cmd == ['get_property', 'track-list']:
+                if any(c[0] == 'sub-add' for c in sent_cmds):
+                    return [{'id': 21, 'type': 'sub', 'external': True, 'external-filename': str(added_path['p'])}]
+                return [{'id': 1, 'type': 'sub', 'external': False}]
+            return None
+
+        added_path = {'p': ''}
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)):
+            srv = AnimeMcpServer()
+            from anime.storage import settings
+
+            fake_sock = Path(home) / 'mpv.sock'
+            fake_sock.write_text('', encoding='utf-8')
+            dl_dir = settings.downloads_directory()
+            dl_dir.mkdir(parents=True, exist_ok=True)
+            local_mkv = dl_dir / 'ep01.mkv'
+            local_mkv.write_text('x', encoding='utf-8')
+
+            with patch.object(
+                media_probe, 'extract_subtitle_ass', return_value=sample_ass,
+            ) as mock_extract:
+                extracted = json.loads(srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 201,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'extract_subtitle_cues',
+                        'arguments': {
+                            'file_path': str(local_mkv),
+                            'subtitle_index': 0,
+                            'format': 'ass',
+                        },
+                    },
+                })['result']['content'][0]['text'])
+            mock_extract.assert_called_once()
+            self.assertEqual(extracted['format'], 'ass')
+            self.assertEqual(extracted['count'], 1)
+            self.assertIn('[V4+ Styles]', extracted['ass_text'])
+
+            # Reject ASS payload for OP/ED overlay role.
+            err_resp = srv.handle_message({
+                'jsonrpc': '2.0',
+                'id': 202,
+                'method': 'tools/call',
+                'params': {
+                    'name': 'apply_custom_subtitle',
+                    'arguments': {
+                        'magnet': magnet,
+                        'file_name': 'Show - 01.mkv',
+                        'segment_role': 'op',
+                        'ass_text': sample_ass,
+                    },
+                },
+            })
+            self.assertTrue(err_resp['result'].get('isError'))
+
+            live_state = {
+                'running': True,
+                'players': [{
+                    'session_id': 7,
+                    'magnet': magnet,
+                    'file_name': 'Show - 01.mkv',
+                    'ipc_ready': True,
+                    'ipc_socket': str(fake_sock),
+                }],
+            }
+            with patch.object(srv._bridge, 'call_live', return_value=live_state), \
+                    patch('anime.services.playback.app_control.send_mpv_ipc_command', side_effect=fake_send_ipc):
+                applied = json.loads(srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 203,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'apply_custom_subtitle',
+                        'arguments': {
+                            'magnet': magnet,
+                            'file_name': 'Show - 01.mkv',
+                            'anime_title': 'Styled Anime',
+                            'segment_role': 'episode',
+                            'ass_text': f'```ass\n{sample_ass}```',
+                        },
+                    },
+                })['result']['content'][0]['text'])
+                added_path['p'] = applied['subtitle_path']
+                # Call reload explicitly once added_path is populated to assert exact sid command.
+                reloaded = srv._subtitles.reload_live_custom_subtitle(
+                    {'magnet': magnet, 'file_name': 'Show - 01.mkv'},
+                    Path(applied['subtitle_path']),
+                    is_overlay=False,
+                    subtitle_sid=None,
+                )
+
+            saved = Path(applied['subtitle_path'])
+            self.assertEqual(saved.suffix, '.ass')
+            self.assertEqual(applied['format'], 'ass')
+            self.assertFalse(applied['is_overlay'])
+            self.assertTrue(reloaded)
+            saved_text = saved.read_text(encoding='utf-8')
+            self.assertIn('[V4+ Styles]', saved_text)
+            self.assertIn('{\\pos(100,200)}Oi mundo!', saved_text)
+            self.assertIn(['set_property', 'sid', 21], sent_cmds)
+            self.assertFalse(any(c[:2] == ['set_property', 'secondary-sid'] for c in sent_cmds))
+
+            status = json.loads(srv.handle_message({
+                'jsonrpc': '2.0',
+                'id': 204,
+                'method': 'tools/call',
+                'params': {
+                    'name': 'get_custom_subtitle_status',
+                    'arguments': {'magnet': magnet},
+                },
+            })['result']['content'][0]['text'])
+            self.assertTrue(status['attached'])
+            self.assertEqual(status['format'], 'ass')
+            self.assertFalse(status['is_overlay'])
+
+    def test_ass_chunked_merge_window_and_remote_srt_truncation_notice(self):
+        from anime.services.subtitles import media_probe
+
+        header = (
+            '[Script Info]\n'
+            'Title: Chunked\n\n'
+            '[V4+ Styles]\n'
+            'Format: Name, Fontname\n'
+            'Style: Default,Arial\n\n'
+            '[Events]\n'
+            'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n'
+        )
+        chunk1 = header + (
+            'Dialogue: 0,0:00:10.00,0:00:12.00,Default,,0,0,0,,Fala 1 corrigida\n'
+            'Dialogue: 0,0:03:05.00,0:03:07.00,Default,,0,0,0,,Fora da janela 1\n'
+        )
+        chunk2 = header + (
+            'Dialogue: 0,0:03:05.00,0:03:08.00,Default,,0,0,0,,Fala 2 corrigida\n'
+        )
+
+        # Merge chunk 1 (0..180) into empty file: drops the 03:05 leak from chunk1.
+        after_c1 = media_probe.merge_ass_events_window('', chunk1, start=0.0, end=180.0)
+        self.assertIn('Fala 1 corrigida', after_c1)
+        self.assertNotIn('Fora da janela 1', after_c1)
+
+        # Merge chunk 2 (180..360): keeps chunk 1 intact and adds chunk 2.
+        after_c2 = media_probe.merge_ass_events_window(after_c1, chunk2, start=180.0, end=360.0)
+        self.assertIn('[V4+ Styles]', after_c2)
+        self.assertIn('Fala 1 corrigida', after_c2)
+        self.assertIn('Fala 2 corrigida', after_c2)
+
+        # Re-patching 0..180 replaces only 0..180 and keeps 180..360 intact.
+        patch_c1 = header + 'Dialogue: 0,0:00:10.00,0:00:12.00,Default,,0,0,0,,Fala 1 v2\n'
+        after_p = media_probe.merge_ass_events_window(after_c2, patch_c1, start=0.0, end=180.0)
+        self.assertIn('Fala 1 v2', after_p)
+        self.assertNotIn('Fala 1 corrigida', after_p)
+        self.assertIn('Fala 2 corrigida', after_p)
+
+        # Apply end-to-end via MCP apply_custom_subtitle with start/end windows.
+        magnet = 'magnet:?xt=urn:btih:chunkass1234567890'
+        with tempfile.TemporaryDirectory() as home, \
+                patch.object(Path, 'home', return_value=Path(home)):
+            srv = AnimeMcpServer()
+            r1 = json.loads(srv.handle_message({
+                'jsonrpc': '2.0',
+                'id': 301,
+                'method': 'tools/call',
+                'params': {
+                    'name': 'apply_custom_subtitle',
+                    'arguments': {
+                        'magnet': magnet,
+                        'file_name': 'Show - 02.mkv',
+                        'anime_title': 'Chunked',
+                        'segment_role': 'episode',
+                        'start': 0,
+                        'end': 180,
+                        'ass_text': chunk1,
+                    },
+                },
+            })['result']['content'][0]['text'])
+            r2 = json.loads(srv.handle_message({
+                'jsonrpc': '2.0',
+                'id': 302,
+                'method': 'tools/call',
+                'params': {
+                    'name': 'apply_custom_subtitle',
+                    'arguments': {
+                        'magnet': magnet,
+                        'file_name': 'Show - 02.mkv',
+                        'anime_title': 'Chunked',
+                        'segment_role': 'episode',
+                        'start': 180,
+                        'end': 360,
+                        'ass_text': chunk2,
+                    },
+                },
+            })['result']['content'][0]['text'])
+            final_text = Path(r2['subtitle_path']).read_text(encoding='utf-8')
+            self.assertEqual(r1['subtitle_path'], r2['subtitle_path'])
+            self.assertIn('Fala 1 corrigida', final_text)
+            self.assertIn('Fala 2 corrigida', final_text)
+
+            # Verify remote SRT extraction without start/end reports truncated=True.
+            with patch.object(
+                media_probe, 'extract_subtitle_cues',
+                return_value=[{'index': 1, 'start': 1.0, 'end': 3.0, 'text': 'Oi'}],
+            ):
+                ext = json.loads(srv.handle_message({
+                    'jsonrpc': '2.0',
+                    'id': 303,
+                    'method': 'tools/call',
+                    'params': {
+                        'name': 'extract_subtitle_cues',
+                        'arguments': {
+                            'stream_url': 'https://archive.org/download/demo/ep01.mkv',
+                            'subtitle_index': 0,
+                            'format': 'srt',
+                        },
+                    },
+                })['result']['content'][0]['text'])
+            self.assertTrue(ext['truncated'])
+            self.assertEqual(ext['max_seconds'], 180)
+            self.assertIn('180s', ext['note'])
+
+        # Verify timeout error on full remote ASS extraction recommends start/end & download_episode.
+        import subprocess as sp
+        with patch.object(media_probe, 'find_ffmpeg', return_value='/usr/bin/ffmpeg'), \
+                patch.object(media_probe.subprocess, 'run', side_effect=sp.TimeoutExpired(['ffmpeg'], 240)):
+            with self.assertRaises(RuntimeError) as ctx:
+                media_probe.extract_subtitle_ass('http://127.0.0.1:40000/stream', subtitle_index=1)
+            self.assertIn('start', str(ctx.exception))
+            self.assertIn('download_episode', str(ctx.exception))
+
 
 if __name__ == '__main__':
     unittest.main()

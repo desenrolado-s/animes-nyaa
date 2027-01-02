@@ -168,13 +168,17 @@ def build_custom_subtitle_path(
     download_hash: str,
     *,
     fallback_title: str = 'Anime',
+    ext: str = 'srt',
 ) -> Path:
-    """Build deterministic custom .srt path inside the persistent Downloads directory."""
+    """Build deterministic custom subtitle (.srt/.ass/.ssa) path inside Downloads."""
     folder = settings.downloads_directory() / sanitize_folder_name(anime_title, fallback=fallback_title)
     clean_name = sanitize_filename(file_name)
     stem, _ext = os.path.splitext(clean_name)
     tag = (download_hash or 'local')[:8]
-    return folder / f'{stem} - legenda [{tag}].srt'
+    clean_ext = str(ext or 'srt').lstrip('.').lower()
+    if clean_ext not in {'srt', 'ass', 'ssa'}:
+        clean_ext = 'srt'
+    return folder / f'{stem} - legenda [{tag}].{clean_ext}'
 
 
 def _load_json_index(index_path: Path) -> dict[str, dict[str, Any]]:
