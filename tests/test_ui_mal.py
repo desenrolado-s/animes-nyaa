@@ -77,11 +77,11 @@ class MyAnimeListUITests(BaseUITestCase):
             self.assertFalse(self.app.mal_edit_button.get_sensitive())
 
     def test_mal_editor_only_saves_fields_user_changed(self):
-        from anime.services import mal_sync
+        from anime.services.mal import mal_sync
         from anime.storage import settings
 
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)), \
-             patch('anime.services.myanimelist.update_list_status') as update, \
+             patch('anime.services.mal.myanimelist.update_list_status') as update, \
              patch.object(self.app, 'queue_mal_sync'):
             settings.set_mal_credentials(username='alice', refresh_token='token')
             mal_sync.set_tracked(100, True)
@@ -112,12 +112,12 @@ class MyAnimeListUITests(BaseUITestCase):
 
     def test_mal_editor_sets_start_and_finish_dates_when_marked_completed(self):
         from datetime import date
-        from anime.services import mal_sync
+        from anime.services.mal import mal_sync
         from anime.storage import history, settings
 
         today = date.today().isoformat()
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)), \
-                patch('anime.services.myanimelist.update_list_status') as update, \
+                patch('anime.services.mal.myanimelist.update_list_status') as update, \
                 patch.object(self.app, 'queue_mal_sync'):
             settings.set_mal_credentials(username='alice', refresh_token='token')
             mal_sync.set_tracked(100, True)
@@ -156,13 +156,13 @@ class MyAnimeListUITests(BaseUITestCase):
 
     def test_mal_editor_preserves_existing_start_date_and_validates_dates(self):
         from datetime import date
-        from anime.services import mal_sync
+        from anime.services.mal import mal_sync
         from anime.storage import settings
         from anime.ui.i18n import tr
 
         today = date.today().isoformat()
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)), \
-                patch('anime.services.myanimelist.update_list_status') as update, \
+                patch('anime.services.mal.myanimelist.update_list_status') as update, \
                 patch.object(self.app, 'queue_mal_sync'):
             settings.set_mal_credentials(username='alice', refresh_token='token')
             mal_sync.set_tracked(100, True)

@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.error import HTTPError, URLError
 
-from anime.services import popular
+from anime.services.metadata import popular
 
 
 def _make_jikan_item(mal_id: int, *, title: str | None = None, **overrides) -> dict:

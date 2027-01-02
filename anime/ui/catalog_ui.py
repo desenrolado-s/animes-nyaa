@@ -15,7 +15,7 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, GLib, Gtk
 
-from ..services import anilist
+from ..services.metadata import anilist
 from .common import IMAGE_POOL, draw_vector_spinner
 from .i18n import tr
 from .loader import bind_widgets, load_ui
@@ -112,7 +112,7 @@ class CatalogUI:
         else:
             self._restoring_catalog_scroll = False
             self.stack.set_visible_child_name('catalog')
-        self.show_notice('Escolha um anime do catálogo para pesquisar releases no Nyaa.')
+        self.show_notice_once('catalog', 'Escolha um anime do catálogo para pesquisar releases no Nyaa.')
 
     def build_catalog_page(self: AnimeAppProtocol):
         builder = load_ui('catalog_page')
@@ -143,7 +143,25 @@ class CatalogUI:
         self.more_button.connect('clicked', lambda *_: self.load_more())
         self.set_pointer_cursor(self.more_button)
 
-        self._install_smooth_scroll(self.catalog_scrolled)
+        def _on_boundary_scroll(direction: int) -> None:
+            if getattr(self, '_restoring_catalog_scroll', False) or getattr(
+                self, '_adjusting_catalog_window', False
+            ):
+                return
+            if hasattr(self, 'stack') and self.stack.get_visible_child_name() == 'catalog':
+                self._schedule_catalog_window_update(direction)
+
+        def _on_edge_overshot(_scrolled: Gtk.ScrolledWindow, pos: Gtk.PositionType) -> None:
+            if pos == Gtk.PositionType.BOTTOM:
+                _on_boundary_scroll(1)
+            elif pos == Gtk.PositionType.TOP:
+                _on_boundary_scroll(-1)
+
+        self._install_smooth_scroll(
+            self.catalog_scrolled,
+            on_boundary_scroll=_on_boundary_scroll,
+        )
+        self.catalog_scrolled.connect('edge-overshot', _on_edge_overshot)
         self._catalog_saved_scroll = 0.0
         self._catalog_last_scroll_val = 0.0
         self._restoring_catalog_scroll = False
@@ -199,6 +217,11 @@ class CatalogUI:
         if window_source:
             GLib.source_remove(window_source)
         self._catalog_window_source = 0
+        post_load_source = getattr(self, '_catalog_post_load_scroll_source', 0)
+        if post_load_source:
+            GLib.source_remove(post_load_source)
+        self._catalog_post_load_scroll_source = 0
+        self._catalog_auto_advance_on_load = False
         self._catalog_pending_scroll_dir = 0
         self._catalog_last_scroll_val = 0.0
         self._release_mounted_catalog_cards()
@@ -315,6 +338,68 @@ class CatalogUI:
             removed += 1
         self._catalog_window_end = getattr(self, '_catalog_window_end', 0) - removed
         return removed
+
+    def _is_catalog_near_bottom(self: AnimeAppProtocol) -> bool:
+        scrolled = getattr(self, 'catalog_scrolled', None)
+        if scrolled is None:
+            return False
+        vadj = scrolled.get_vadjustment()
+        if vadj is None:
+            return False
+        upper = vadj.get_upper()
+        page_size = vadj.get_page_size()
+        if upper <= page_size:
+            return False
+        return (upper - (vadj.get_value() + page_size)) <= _CATALOG_EDGE_MARGIN_PX
+
+    def _advance_catalog_after_load_more(
+        self: AnimeAppProtocol, *, advance_window: bool
+    ) -> None:
+        """Optionally mount buffered items and smoothly glide forward to reveal new cards."""
+        if getattr(self, '_restoring_catalog_scroll', False) or getattr(
+            self, '_adjusting_catalog_window', False
+        ):
+            return
+        scrolled = getattr(self, 'catalog_scrolled', None)
+        if scrolled is None:
+            return
+        vadj = scrolled.get_vadjustment()
+        if vadj is None:
+            return
+        if hasattr(self, 'stack') and self.stack.get_visible_child_name() != 'catalog':
+            return
+
+        if advance_window:
+            self._update_catalog_window_for_scroll(vadj, direction=1)
+
+        post_load_source = getattr(self, '_catalog_post_load_scroll_source', 0)
+        if post_load_source:
+            GLib.source_remove(post_load_source)
+
+        def _glide() -> bool:
+            self._catalog_post_load_scroll_source = 0
+            if getattr(self, '_restoring_catalog_scroll', False) or getattr(
+                self, '_adjusting_catalog_window', False
+            ):
+                return False
+            sc = getattr(self, 'catalog_scrolled', None)
+            if sc is None:
+                return False
+            adj = sc.get_vadjustment()
+            if adj is None:
+                return False
+            cols = self._catalog_column_count()
+            row_height = self._catalog_row_height(cols)
+            page_size = adj.get_page_size()
+            delta = row_height if row_height > 0.0 else min(max(page_size * 0.45, 180.0), 360.0)
+            delta = max(120.0, min(delta, max(120.0, page_size * 0.8)))
+            scroller = getattr(sc, '_smooth_scroll_by', None)
+            if callable(scroller):
+                scroller(delta)
+            return False
+
+        # Defer until GTK finishes layout so vadj upper reflects newly mounted cards.
+        self._catalog_post_load_scroll_source = GLib.idle_add(_glide)
 
     def _adjust_catalog_scroll(self: AnimeAppProtocol, delta_y: float) -> None:
         if abs(delta_y) < 0.5:
@@ -520,6 +605,7 @@ class CatalogUI:
             and not self.busy
             and not getattr(self, '_catalog_append_source', 0)
         ):
+            self._catalog_auto_advance_on_load = self._is_catalog_near_bottom()
             self.load_catalog()
 
     def finish_catalog(
@@ -537,6 +623,7 @@ class CatalogUI:
             return False
         self.busy = False
         if error:
+            self._catalog_auto_advance_on_load = False
             self._set_more_controls(
                 visible=bool(self.catalog_has_next and not reset),
                 loading=False,
@@ -567,8 +654,16 @@ class CatalogUI:
             self._catalog_window_end = 0
 
         if not rows:
+            self._catalog_auto_advance_on_load = False
             self._set_more_controls(visible=self.catalog_has_next, loading=False)
             return False
+
+        should_advance = bool(
+            not reset
+            and getattr(self, '_catalog_auto_advance_on_load', False)
+            and self._is_catalog_near_bottom()
+        )
+        self._catalog_auto_advance_on_load = False
 
         prev_total = len(self._catalog_items)
         self._catalog_items.extend(rows)
@@ -586,6 +681,8 @@ class CatalogUI:
 
         if not rows_to_mount:
             self._set_more_controls(visible=self.catalog_has_next, loading=False)
+            if should_advance:
+                self._advance_catalog_after_load_more(advance_window=True)
             return False
 
         def _append_batch(batch_rows):
@@ -620,6 +717,8 @@ class CatalogUI:
             if end >= len(rows_to_mount):
                 self._catalog_append_source = 0
                 self._set_more_controls(visible=self.catalog_has_next, loading=False)
+                if should_advance:
+                    self._advance_catalog_after_load_more(advance_window=False)
                 return False
             return True
 

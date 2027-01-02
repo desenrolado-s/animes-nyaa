@@ -1,35 +1,67 @@
 """Persistent application preferences."""
+import copy
 import json
 import os
 from pathlib import Path
 import shutil
+import sys
+import tempfile
+import threading
 import time
 
 
-DEFAULT_TEMP_DIRECTORY = Path('/tmp')
+DEFAULT_TEMP_DIRECTORY = Path(tempfile.gettempdir()) if sys.platform == 'win32' else Path('/tmp')
 DEFAULT_WATCHED_THRESHOLD_PERCENT = 80
 DEFAULT_MCP_HTTP_PORT = 47832
 
+_CACHE_LOCK = threading.Lock()
+_CACHE_KEY: tuple[str, int, int] | None = None
+_CACHE_VALUE: dict | None = None
+
+
+def clear_cache():
+    """Clear the in-memory settings cache."""
+    global _CACHE_KEY, _CACHE_VALUE
+    with _CACHE_LOCK:
+        _CACHE_KEY = None
+        _CACHE_VALUE = None
+
 
 def settings_path():
+    if sys.platform == 'win32':
+        base = os.environ.get('LOCALAPPDATA') or os.environ.get('APPDATA')
+        if base:
+            return Path(base) / 'anime-nyaa' / 'settings.json'
     return Path.home() / '.local' / 'share' / 'anime-nyaa' / 'settings.json'
 
 
 def temporary_directory():
     """Return the selected temporary download directory, or /tmp by default."""
-    try:
-        value = json.loads(settings_path().read_text(encoding='utf-8'))
-        directory = value.get('temporary_directory') if isinstance(value, dict) else None
-        if directory:
-            return Path(directory).expanduser()
-    except (OSError, ValueError):
-        pass
+    directory = load().get('temporary_directory')
+    if directory:
+        return Path(directory).expanduser()
     return DEFAULT_TEMP_DIRECTORY
 
 
 def _is_process_alive(pid):
     if not isinstance(pid, int) or pid <= 0:
         return False
+    if sys.platform == 'win32':
+        import ctypes
+
+        PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+        STILL_ACTIVE = 259
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return False
+        try:
+            exit_code = ctypes.c_ulong(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(exit_code)):
+                return False
+            return exit_code.value == STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
         return True
@@ -180,12 +212,94 @@ def set_close_to_tray(enabled):
     _save(value)
 
 
+def discord_rpc_enabled():
+    """Return whether Discord Rich Presence is enabled during mpv playback."""
+    raw = load().get('discord_rpc_enabled')
+    return True if raw is None else bool(raw)
+
+
+def set_discord_rpc_enabled(enabled):
+    """Persist whether Discord Rich Presence is enabled during mpv playback."""
+    value = load()
+    value['discord_rpc_enabled'] = bool(enabled)
+    _save(value)
+
+
+def discord_rpc_show_paused():
+    """Return whether Discord Rich Presence stays visible with a Paused status when mpv pauses."""
+    raw = load().get('discord_rpc_show_paused')
+    return False if raw is None else bool(raw)
+
+
+def set_discord_rpc_show_paused(show):
+    """Persist whether Discord Rich Presence should show Paused or clear while mpv is paused."""
+    value = load()
+    value['discord_rpc_show_paused'] = bool(show)
+    _save(value)
+
+
+def discord_rpc_use_episode_cover():
+    """Return whether Discord Rich Presence should prefer the episode thumbnail over the anime cover."""
+    raw = load().get('discord_rpc_use_episode_cover')
+    return True if raw is None else bool(raw)
+
+
+def set_discord_rpc_use_episode_cover(use_episode_cover):
+    """Persist whether Discord Rich Presence should prefer the episode thumbnail over the anime cover."""
+    value = load()
+    value['discord_rpc_use_episode_cover'] = bool(use_episode_cover)
+    _save(value)
+
+
+def discord_rpc_show_anilist_button():
+    """Return whether Discord Rich Presence includes the AniList link button."""
+    raw = load().get('discord_rpc_show_anilist_button')
+    return True if raw is None else bool(raw)
+
+
+def set_discord_rpc_show_anilist_button(show):
+    """Persist whether Discord Rich Presence includes the AniList link button."""
+    value = load()
+    value['discord_rpc_show_anilist_button'] = bool(show)
+    _save(value)
+
+
+def discord_client_id():
+    """Return an optional user-configured Discord Application ID override."""
+    return str(load().get('discord_client_id') or '').strip()
+
+
+def set_discord_client_id(client_id):
+    """Persist or clear an optional Discord Application ID override."""
+    value = load()
+    cleaned = str(client_id or '').strip()
+    if cleaned:
+        value['discord_client_id'] = cleaned
+    else:
+        value.pop('discord_client_id', None)
+    _save(value)
+
+
 def load():
+    global _CACHE_KEY, _CACHE_VALUE
+    path = settings_path()
     try:
-        value = json.loads(settings_path().read_text(encoding='utf-8'))
+        st = path.stat()
+    except OSError:
+        return {}
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    with _CACHE_LOCK:
+        if _CACHE_KEY == key and _CACHE_VALUE is not None:
+            return copy.deepcopy(_CACHE_VALUE)
+    try:
+        value = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return {}
-    return value if isinstance(value, dict) else {}
+    parsed = value if isinstance(value, dict) else {}
+    with _CACHE_LOCK:
+        _CACHE_KEY = key
+        _CACHE_VALUE = copy.deepcopy(parsed)
+    return parsed
 
 
 def set_temporary_directory(directory):
@@ -293,9 +407,23 @@ def set_my_list_view(view):
 
 
 def _save(value):
+    global _CACHE_KEY, _CACHE_VALUE
     path = settings_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix('.tmp')
     temporary.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding='utf-8')
-    os.chmod(temporary, 0o600)
+    if os.name != 'nt':
+        os.chmod(temporary, 0o600)
     os.replace(temporary, path)
+    try:
+        st = path.stat()
+        key = (str(path), st.st_mtime_ns, st.st_size)
+    except OSError:
+        key = None
+    with _CACHE_LOCK:
+        if key is not None and isinstance(value, dict):
+            _CACHE_KEY = key
+            _CACHE_VALUE = copy.deepcopy(value)
+        else:
+            _CACHE_KEY = None
+            _CACHE_VALUE = None

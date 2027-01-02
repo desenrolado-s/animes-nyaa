@@ -7,6 +7,7 @@ import re
 import shutil
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -17,7 +18,12 @@ from typing import TYPE_CHECKING, Any
 
 from gi.repository import GLib
 
-from ..services import anilist, archive, downloader, lastfm, mal_sync, media_probe, mpv_ipc, nyaa, torrent
+from ..services import lastfm
+from ..services.mal import mal_sync
+from ..services.metadata import anilist
+from ..services.playback import mpv_ipc
+from ..services.sources import BatchFile, BatchItem, archive, downloader, item_get, nyaa, torrent
+from ..services.subtitles import media_probe
 from ..storage import history, lastfm_progress, library, settings, watch_progress
 from .common import CATEGORY_CODES
 from .i18n import tr
@@ -49,9 +55,9 @@ class ResultsUI:
         release_search_request: int
         active_search_query: str
         active_episode: int | None
-        batch_results: list[dict[str, Any]]
+        batch_results: list[BatchItem]
         batch_rows_rendered: int
-        selected_batch: dict[str, Any] | None
+        selected_batch: BatchItem | None
         batch_load_request: int
         batch_episode_meta: dict[int, torrent.EpisodeInfo]
         batch_episode_arcs: dict[int, str]
@@ -62,8 +68,9 @@ class ResultsUI:
         batch_watched_badges: dict[int, list[Gtk.Image]]
         batch_episode_cover_widgets: dict[int, tuple[Any, ...]]
         batch_download_buttons: dict[int, Gtk.Button]
-        release_download_buttons: list[tuple[dict[str, Any], Gtk.Button]]
+        release_download_buttons: list[tuple[BatchItem | dict[str, Any], Gtk.Button]]
 
+    # Results page & batch search loading
     def build_results_page(self: AnimeAppProtocol):
         builder = load_ui('results_page')
         bind_widgets(
@@ -218,8 +225,11 @@ class ResultsUI:
             tr(f'{count} batches favoritos salvos. Clique em “Buscar batches” para atualizar.')
             if count else tr('Seus batches favoritos aparecerão aqui, mesmo antes de pesquisar.')
         )
-        self.show_notice(tr(f'{count} batches favoritos salvos para este anime.') if count else
-                    tr('Você pode buscar batches ou favoritar um para encontrá-lo aqui depois.'))
+        self.show_notice_once(
+            'saved_batches',
+            tr(f'{count} batches favoritos salvos para este anime.') if count else
+            tr('Você pode buscar batches ou favoritar um para encontrá-lo aqui depois.'),
+        )
 
     def _selected_category_code(self: AnimeAppProtocol) -> str:
         """Return the Nyaa category code for the active dropdown item safely."""
@@ -229,6 +239,7 @@ class ResultsUI:
         return CATEGORY_CODES[0]
 
     def search_releases(self: AnimeAppProtocol, query, mode='episode', episode=None, edited=False):
+        # Incrementing request_id invalidates any older in-flight Nyaa/Archive worker results.
         self.release_search_request = getattr(self, 'release_search_request', 0) + 1
         request_id = self.release_search_request
         self.busy = True
@@ -239,7 +250,7 @@ class ResultsUI:
         else:
             extra_pattern = self.extra_pattern.get_text().strip() if self.extra_pattern_revealer.get_reveal_child() else ''
         anime_titles = (self.current_anime.get('title') or {}) if self.current_anime else {}
-        seasons = [nyaa.season_number_from_title(anime_titles.get(key, ''))
+        seasons = [nyaa.season_number_from_title(anime_titles.get(key) or '')
                    for key in ('english', 'romaji', 'native')]
         season = next((value for value in seasons if value is not None), None)
         view_url = nyaa.parse_view_url(query) if mode == 'batch' else None
@@ -279,36 +290,44 @@ class ResultsUI:
 
         def worker():
             try:
-                rows = []
-                searched = []
+                rows: list[BatchItem] = []
+                searched: list[str] = []
                 if view_url:
                     searched.append(view_url)
                     result = nyaa.fetch_view(view_url)
-                    result['is_batch'] = True
+                    result.is_batch = True
                     rows.append(result)
                 elif archive_url:
                     searched.append(archive_url)
                     result = archive.fetch_item(archive_url)
-                    result['is_batch'] = True
+                    result.is_batch = True
                     rows.append(result)
                 else:
+                    seen: set[str] = set()
                     for queries in query_sets:
-                        seen = set()
                         for search_query in queries:
+                            if request_id != getattr(self, 'release_search_request', request_id):
+                                return
+                            if searched and nyaa.SEARCH_DELAY_SECONDS > 0:
+                                time.sleep(nyaa.SEARCH_DELAY_SECONDS)
+                                if request_id != getattr(self, 'release_search_request', request_id):
+                                    return
                             searched.append(search_query)
                             for result in nyaa.search(search_query, category):
-                                batch = nyaa.is_batch_title(result['title'])
+                                batch = (
+                                    nyaa.is_likely_batch_release(result)
+                                    if mode == 'batch'
+                                    else nyaa.is_batch_title(result.title)
+                                )
                                 if mode == 'batch' and not edited and not is_movie and not batch:
                                     continue
                                 if mode == 'episode' and not is_movie and (batch or (not edited and not nyaa.matches_episode(
-                                        result['title'], episode, season=season))):
+                                        result.title, episode, season=season))):
                                     continue
-                                result['is_batch'] = True if mode == 'batch' else batch
-                                if result['magnet'] not in seen:
-                                    seen.add(result['magnet'])
+                                result.is_batch = True if mode == 'batch' else batch
+                                if result.magnet not in seen:
+                                    seen.add(result.magnet)
                                     rows.append(result)
-                        if rows:
-                            break
                 error = None
             except Exception as exc:
                 rows, error, searched = [], exc, []
@@ -351,7 +370,9 @@ class ResultsUI:
                 f'E{padded}S{season_padded}',
                 f'E0{number}S0{season}',
             ))
+        # now we will consider S01 when season is none as well
         patterns.extend((
+            f'S01E{padded}',
             f'E{padded}',
             f'EP{padded}',
             f'EP {padded}',
@@ -399,8 +420,8 @@ class ResultsUI:
                 self.show_notice(tr(f'Falha ao consultar batches no Nyaa: {tr(str(error))}'))
             return False
         favorites = library.favorite_batches(self.current_anime)
-        seen = {item.get('magnet') for item in favorites}
-        merged = favorites + [item for item in rows if item.get('magnet') not in seen]
+        seen = {item.magnet for item in favorites}
+        merged = favorites + [item for item in rows if item.magnet not in seen]
         self.batch_results = self.sort_batches_by_favorite(merged)
         if searched is not None:
             self.update_batch_search_trace(tr('Consultas: ') + '  ·  '.join(searched))
@@ -414,74 +435,122 @@ class ResultsUI:
                         if saved_count else tr('Nenhum batch encontrado. Tente outra categoria.'))
         return False
 
-    def sort_batches_by_favorite(self: AnimeAppProtocol, rows):
+    def sort_batches_by_favorite(self: AnimeAppProtocol, rows: list[BatchItem]) -> list[BatchItem]:
         is_movie = nyaa.is_movie_media(self.current_anime)
 
-        def _sort_key(item):
-            title = item.get('title', '')
+        def _sort_key(item: BatchItem) -> tuple[int, ...]:
+            title = item.title
             is_fav = library.is_favorite_batch(self.current_anime, item)
-            is_batch = nyaa.is_batch_title(title)
+            is_batch = nyaa.is_likely_batch_release(item)
             is_trusted = nyaa.is_trusted_group(title)
+            try:
+                seeders = int(item.seeders or 0)
+            except (TypeError, ValueError):
+                seeders = 0
             if is_movie:
-                try:
-                    seeders = int(item.get('seeders') or 0)
-                except (TypeError, ValueError):
-                    seeders = 0
                 return (0 if is_fav else 1, 0 if is_trusted else 1, -seeders)
-            return (0 if is_fav else 1, 0 if is_batch else 1, 0 if is_trusted else 1)
+            return (0 if is_fav else 1, 0 if is_batch else 1, 0 if is_trusted else 1, -seeders)
 
         return sorted(rows, key=_sort_key)
 
     def render_batch_rows(self: AnimeAppProtocol):
         self.clear_batch_rows()
-        self.batch_scroll.get_vadjustment().set_value(0)
+        if hasattr(self.batch_list, 'unselect_all'):
+            self.batch_list.unselect_all()
+        vadj = self.batch_scroll.get_vadjustment()
+        if vadj is not None:
+            vadj.set_value(0)
         self.batch_rows_rendered = 0
         self.load_more_batch_rows()
+
+    def _apply_batch_favorite_button_state(self: AnimeAppProtocol, button, favorite: bool) -> None:
+        from gi.repository import Gtk
+
+        button.add_css_class('batch-favorite-button')
+        button.add_css_class('flat')
+        if favorite:
+            button.add_css_class('is-favorite')
+        else:
+            button.remove_css_class('is-favorite')
+        star_label = Gtk.Label()
+        star_label.add_css_class('batch-favorite-star')
+        if favorite:
+            star_label.set_markup('<span foreground="#f5c211">★</span>')
+        else:
+            star_label.set_text('☆')
+        button.set_child(star_label)
+        button.set_tooltip_text(
+            tr('Remover dos batches favoritos') if favorite else tr('Favoritar batch')
+        )
 
     def load_more_batch_rows(self: AnimeAppProtocol):
         start = getattr(self, 'batch_rows_rendered', 0)
         end = min(start + BATCH_ROW_RENDER_BATCH_SIZE, len(self.batch_results))
         for item in self.batch_results[start:end]:
-            item['is_batch'] = True
+            item.is_batch = True
             builder = load_ui('batch_row')
             row = builder.get_object('row')
-            row.set_title(item.get('title') or tr('Batch sem título'))
-            size = item.get('size') or '—'
-            if item.get('source_type') == 'archive' or archive.parse_url(item.get('magnet', '')):
-                file_count = item.get('file_count')
+            row.set_title(item.title or tr('Batch sem título'))
+            size = item.size or '—'
+            is_archive = item.source_type == 'archive' or bool(archive.parse_url(item.magnet))
+            seeders_count = 0
+            if is_archive:
+                file_count = item.file_count
                 subtitle_parts = [size]
                 if file_count:
                     subtitle_parts.append(tr(f'{file_count} vídeos'))
                 subtitle_parts.append('Internet Archive')
                 row.set_subtitle('   ·   '.join(subtitle_parts))
             else:
-                seeders = item.get('seeders') or '0'
-                leechers = item.get('leechers') or '0'
-                downloads = item.get('downloads') or '0'
+                seeders = item.seeders or '0'
+                try:
+                    seeders_count = int(seeders)
+                except (TypeError, ValueError):
+                    seeders_count = 0
+                leechers = item.leechers or '0'
+                downloads = item.downloads or '0'
                 row.set_subtitle(
                     f"{size}   ·   ↑ {seeders}   ·   ↓ {leechers}   ·   {downloads} downloads"
                 )
             source_icon = builder.get_object('source_icon')
-            title = item.get('title', '')
+            title = item.title
             if nyaa.is_trusted_group(title):
                 source_icon.set_from_icon_name('emblem-default-symbolic')
                 source_icon.set_tooltip_text(tr('Fonte recomendada (grupo confiável)'))
+            is_br = nyaa.is_br_fansub(title)
+            is_dead = (not is_archive) and seeders_count <= 0
             sources = nyaa.streaming_sources(title)
             source_badges = builder.get_object('source_badges')
-            nf_badge = builder.get_object('nf_badge')
-            cr_badge = builder.get_object('cr_badge')
-            nf_badge.set_visible('NF' in sources)
-            cr_badge.set_visible('CR' in sources)
-            source_badges.set_visible(bool(sources))
+            br_badge = builder.get_object('br_badge')
+            if br_badge is not None:
+                br_badge.set_visible(is_br)
+            rip_badge = builder.get_object('rip_badge')
+            if rip_badge is not None:
+                rip_badge.set_visible(is_dead)
+            for code in ('NF', 'CR', 'DSNP', 'AMZN', 'ATVP', 'MAX', 'PCOK', 'PMTP', 'HULU'):
+                badge = builder.get_object(f'{code.lower()}_badge')
+                if badge is not None:
+                    badge.set_visible(code in sources)
+            source_badges.set_visible(bool(sources) or is_br or is_dead)
+            info_button = builder.get_object('info_button')
+            has_nyaa_view = bool(nyaa.parse_view_url(item.torrent_url))
+            if info_button is not None:
+                info_button.set_visible(has_nyaa_view)
+                if has_nyaa_view:
+                    info_button.connect(
+                        'clicked',
+                        lambda *_args, selected=item: self.open_torrent_description(selected),
+                    )
+                    self.set_pointer_cursor(info_button)
             favorite = library.is_favorite_batch(self.current_anime, item)
+            item.is_favorite = favorite
             favorite_button = builder.get_object('favorite_button')
-            favorite_button.set_icon_name('starred-symbolic' if favorite else 'non-starred-symbolic')
-            favorite_button.set_tooltip_text(tr('Remover dos batches favoritos') if favorite else tr('Favoritar batch'))
+            self._apply_batch_favorite_button_state(favorite_button, favorite)
             favorite_button.connect('clicked', lambda *_args, selected=item: self.toggle_batch_favorite(selected))
             episodes_button = builder.get_object('episodes_button')
             episodes_button.connect('clicked', lambda *_args, selected=item: self.load_batch_episodes(selected))
             row.connect('activated', lambda *_args, selected=item: self.load_batch_episodes(selected))
-            self.set_pointer_cursor(episodes_button)
+            self.set_pointer_cursor(favorite_button, episodes_button)
             self.batch_list.append(row)
         self.batch_rows_rendered = end
         return False
@@ -506,8 +575,8 @@ class ResultsUI:
         if not hasattr(self, 'release_download_buttons'):
             self.release_download_buttons = []
         for item in rows:
-            title = item['title'] or tr('Release sem título')
-            meta = f"{item['size']}   ·   {item['downloads']} downloads"
+            title = item.title or tr('Release sem título')
+            meta = f"{item.size}   ·   {item.downloads} downloads"
             builder = load_ui('release_row')
             row = builder.get_object('row')
             row.set_title(title)
@@ -516,18 +585,47 @@ class ResultsUI:
             if nyaa.is_trusted_group(title):
                 source_icon.set_from_icon_name('emblem-default-symbolic')
                 source_icon.set_tooltip_text(tr('Fonte recomendada (grupo confiável)'))
-            builder.get_object('seeders_label').set_label(f"↑ {item['seeders']}")
-            builder.get_object('leechers_label').set_label(f"↓ {item['leechers']}")
+            try:
+                rel_seeders = int(item.seeders or 0)
+            except (TypeError, ValueError):
+                rel_seeders = 0
+            is_br = nyaa.is_br_fansub(title)
+            is_dead = rel_seeders <= 0
+            release_badges = builder.get_object('release_badges')
+            if release_badges is not None:
+                br_badge = builder.get_object('br_badge')
+                if br_badge is not None:
+                    br_badge.set_visible(is_br)
+                rip_badge = builder.get_object('rip_badge')
+                if rip_badge is not None:
+                    rip_badge.set_visible(is_dead)
+                release_badges.set_visible(is_br or is_dead)
+            seeders_label = builder.get_object('seeders_label')
+            if seeders_label is not None:
+                seeders_label.set_label(f"↑ {item.seeders}")
+            leechers_label = builder.get_object('leechers_label')
+            if leechers_label is not None:
+                leechers_label.set_label(f"↓ {item.leechers}")
             options_button = builder.get_object('options_button')
             options_button.connect('clicked', lambda *_args, selected=item: self.open_episode_options(selected))
+            info_button = builder.get_object('info_button')
+            has_nyaa_view = bool(nyaa.parse_view_url(item.torrent_url))
+            if info_button is not None:
+                info_button.set_visible(has_nyaa_view)
+                if has_nyaa_view:
+                    info_button.connect(
+                        'clicked',
+                        lambda *_args, selected=item: self.open_torrent_description(selected),
+                    )
+                    self.set_pointer_cursor(info_button)
             download_button = builder.get_object('download_button')
             download_button.connect('clicked', lambda *_args, selected=item: self.trigger_row_download(selected))
             self._sync_download_button_widget(
                 download_button,
                 item,
-                file_index=item.get('file_index'),
-                file_name=item.get('file_name') or item.get('title'),
-                stream_url=item.get('stream_url'),
+                file_index=item_get(item, 'file_index'),
+                file_name=item_get(item, 'file_name') or item.title,
+                stream_url=item_get(item, 'stream_url'),
             )
             self.release_download_buttons.append((item, download_button))
             play_button = builder.get_object('play_button')
@@ -553,7 +651,7 @@ class ResultsUI:
             return
         self.play_item(self.results[selected.get_index()])
 
-    def _start_batch_episode_loading(self: AnimeAppProtocol, item: dict[str, Any], is_archive: bool) -> threading.Event:
+    def _start_batch_episode_loading(self: AnimeAppProtocol, item: BatchItem, is_archive: bool) -> threading.Event:
         self._stop_batch_loading_timers()
         self._terminate_batch_load_process()
 
@@ -564,7 +662,7 @@ class ResultsUI:
         self._batch_loading_is_archive = is_archive
 
         if hasattr(self, 'batch_loading_heading'):
-            self.batch_loading_heading.set_text(item.get('title') or tr('Episódios do batch'))
+            self.batch_loading_heading.set_text(item.title or tr('Episódios do batch'))
             self.batch_loading_source_badge.set_text('Internet Archive' if is_archive else 'Nyaa Torrent')
             self.batch_loading_source_badge.set_visible(True)
             self.batch_loading_icon_stack.set_visible_child_name('spinner')
@@ -573,7 +671,7 @@ class ResultsUI:
             self.batch_loading_title.set_text(tr('Carregando episódios do batch…'))
             if is_archive:
                 initial_status = tr('Consultando metadados no Internet Archive…')
-            elif item.get('torrent_url'):
+            elif item.torrent_url:
                 initial_status = tr('Baixando arquivo .torrent do Nyaa…')
             else:
                 initial_status = tr('Conectando aos peers do torrent para ler os arquivos…')
@@ -629,19 +727,27 @@ class ResultsUI:
         self.show_notice('Carregamento do batch cancelado.')
 
     def retry_batch_episode_load(self: AnimeAppProtocol) -> None:
-        if getattr(self, 'selected_batch', None):
-            self.load_batch_episodes(self.selected_batch)
+        batch = getattr(self, 'selected_batch', None)
+        if batch is not None:
+            self.load_batch_episodes(batch)
 
-    def load_batch_episodes(self: AnimeAppProtocol, item):
+    def open_torrent_description(self: AnimeAppProtocol, item):
+        if item is None:
+            return None
+        from .description_dialog import open_torrent_description_window
+
+        return open_torrent_description_window(getattr(self, 'window', None), item)
+
+    def load_batch_episodes(self: AnimeAppProtocol, item: BatchItem):
         self.selected_batch = item
         self.batch_load_request = getattr(self, 'batch_load_request', 0) + 1
         request_id = self.batch_load_request
-        if item.get('archive_files'):
+        if item.archive_files:
             self._stop_batch_loading_timers()
-            self.finish_batch_episodes(list(item['archive_files']), None, item, request_id)
+            self.finish_batch_episodes(list(item.archive_files), None, item, request_id)
             return
 
-        is_archive = item.get('source_type') == 'archive' or bool(archive.parse_url(item.get('magnet', '')))
+        is_archive = item.source_type == 'archive' or bool(archive.parse_url(item.magnet))
         cancel_event = self._start_batch_episode_loading(item, is_archive=is_archive)
         self.show_notice('Lendo episódios do batch…')
 
@@ -658,14 +764,14 @@ class ResultsUI:
         def worker():
             try:
                 if is_archive:
-                    loaded = archive.fetch_item(item['magnet'], on_status=on_status)
-                    item['archive_files'] = loaded['archive_files']
-                    item['file_count'] = loaded['file_count']
-                    files = list(loaded['archive_files'])
+                    loaded = archive.fetch_item(item.magnet, on_status=on_status)
+                    item.archive_files = loaded.archive_files
+                    item.file_count = loaded.file_count
+                    files = list(loaded.archive_files)
                 else:
                     files = torrent.list_video_files(
-                        item['magnet'],
-                        torrent_url=item.get('torrent_url'),
+                        item.magnet,
+                        torrent_url=item.torrent_url,
                         on_status=on_status,
                         cancel_event=cancel_event,
                         process_callback=on_process,
@@ -680,13 +786,19 @@ class ResultsUI:
 
         threading.Thread(target=worker, daemon=True).start()
 
-    def finish_batch_episodes(self: AnimeAppProtocol, files, error, item, request_id=None):
+    def finish_batch_episodes(
+        self: AnimeAppProtocol,
+        files: list[BatchFile],
+        error: Exception | None,
+        item: BatchItem,
+        request_id: int | None = None,
+    ):
         if request_id is not None and request_id != getattr(self, 'batch_load_request', request_id):
             return False
         self._stop_batch_loading_timers()
         if error:
             if hasattr(self, 'batch_loading_icon_stack'):
-                self.batch_loading_heading.set_text(item.get('title') or tr('Episódios do batch'))
+                self.batch_loading_heading.set_text(item.title or tr('Episódios do batch'))
                 self.batch_loading_icon_stack.set_visible_child_name('error')
                 self.batch_loading_progress.set_visible(False)
                 self.batch_loading_title.set_text(tr('Não foi possível carregar o batch'))
@@ -700,7 +812,10 @@ class ResultsUI:
             self.show_notice(str(error))
             return False
         self.selected_batch = item
-        self.batch_episode_heading.set_text(item.get('title', tr('Episódios do batch')))
+        self.batch_episode_heading.set_text(item.title or tr('Episódios do batch'))
+        batch_desc_btn = getattr(self, 'batch_description_button', None)
+        if batch_desc_btn is not None:
+            batch_desc_btn.set_visible(bool(nyaa.parse_view_url(item.torrent_url)))
         self.clear_list(self.batch_episode_list)
         self.batch_episode_rows = []
         self.batch_watched_badges = {}
@@ -720,9 +835,9 @@ class ResultsUI:
         arc_folders: dict[str, int] = {}
         arc_episodes: dict[str, set[int]] = {}
         for position, file in enumerate(files, start=1):
-            info = torrent.parse_episode_info(file['name'])
+            info = torrent.parse_episode_info(file.name)
             self.batch_episode_meta[id(file)] = info
-            arc_folder = self._batch_arc_folder(file['name'])
+            arc_folder = self._batch_arc_folder(file.name)
             if not info.is_extra:
                 if arc_folder:
                     self.batch_episode_arcs[id(file)] = arc_folder
@@ -742,7 +857,7 @@ class ResultsUI:
                 info.episode if info.episode is not None else position,
                 position,
             )
-            parsed_entries.append((sort_key, number, file['name'].lower(), file))
+            parsed_entries.append((sort_key, number, file.name.lower(), file))
         parsed_entries.sort(key=lambda entry: entry[0])
         seasons_overlap = self._groups_overlap(season_episodes)
         self.batch_has_multiple_seasons = len(distinct_seasons) > 1 and seasons_overlap
@@ -761,10 +876,13 @@ class ResultsUI:
         self.batch_episode_filter_query = ''
         self.batch_filtered_files = list(self.batch_episode_files)
         self.batch_files_rendered = 0
-        self.batch_episode_scroll.get_vadjustment().set_value(0)
+        vadj = self.batch_episode_scroll.get_vadjustment()
+        if vadj is not None:
+            vadj.set_value(0)
         self.load_more_batch_episodes()
         self.batch_episode_count.set_text(tr(f'{len(files)} episódios'))
-        self.batch_episode_search.set_text('')
+        if self.batch_episode_search.get_text():
+            self.batch_episode_search.set_text('')
         self.batch_view.set_visible_child_name('episodes')
         self.refresh_watched_episodes()
         self.show_notice(tr(f'{len(files)} episódios encontrados dentro do batch.'))
@@ -772,13 +890,17 @@ class ResultsUI:
 
     def filter_batch_episodes(self: AnimeAppProtocol, *_args):
         query = self.batch_episode_search.get_text().strip().lower()
+        if not query and not getattr(self, 'batch_episode_filter_query', '') and self.batch_episode_rows:
+            return
         self.batch_episode_filter_query = query
         source_files = getattr(self, 'batch_episode_files', [])
         self.batch_filtered_files = [record for record in source_files
                                      if not query or query in str(record[0]) or
                                      f'{record[0]:02d}' in query or query in record[1]]
         self.clear_list(self.batch_episode_list)
-        self.batch_episode_scroll.get_vadjustment().set_value(0)
+        vadj = self.batch_episode_scroll.get_vadjustment()
+        if vadj is not None:
+            vadj.set_value(0)
         self.batch_episode_rows = []
         self.batch_watched_badges = {}
         self.batch_episode_cover_widgets = {}
@@ -788,6 +910,7 @@ class ResultsUI:
         self.batch_episode_count.set_text(tr(f'{len(self.batch_filtered_files)} episódios'))
         self.load_more_batch_episodes()
 
+    # Batch files, multi-season/arc disambiguation & rows
     @staticmethod
     def _batch_arc_folder(filename: str) -> str:
         parts = [part for part in filename.replace('\\', '/').split('/') if part]
@@ -858,13 +981,14 @@ class ResultsUI:
             return 1
         return None
 
-    def _batch_file_info(self: AnimeAppProtocol, file: dict[str, Any]) -> torrent.EpisodeInfo:
+    def _batch_file_info(self: AnimeAppProtocol, file: BatchFile) -> torrent.EpisodeInfo:
         meta = getattr(self, 'batch_episode_meta', None)
         if meta is not None and id(file) in meta:
             return meta[id(file)]
-        return torrent.parse_episode_info(file['name'])
+        return torrent.parse_episode_info(file.name)
 
-    def _batch_file_tracks_progress(self: AnimeAppProtocol, file: dict[str, Any]) -> bool:
+    def _batch_file_tracks_progress(self: AnimeAppProtocol, file: BatchFile) -> bool:
+        # Only track progress when the file unambiguously matches this season/arc.
         info = self._batch_file_info(file)
         if info.is_extra or info.episode is None:
             return False
@@ -875,12 +999,12 @@ class ResultsUI:
             return arc == getattr(self, 'batch_target_arc', None)
         return True
 
-    def _batch_episode_row_title(self: AnimeAppProtocol, number: int, file: dict[str, Any]) -> str:
+    def _batch_episode_row_title(self: AnimeAppProtocol, number: int, file: BatchFile) -> str:
         info = self._batch_file_info(file)
         if info.is_extra:
             if info.episode is not None:
                 return tr(f'Extra · Episódio {info.episode:02d}')
-            return Path(file['name']).stem
+            return Path(file.name).stem
         if getattr(self, 'batch_has_multiple_seasons', False) and info.season is not None:
             if self._batch_file_tracks_progress(file):
                 title = self.current_episode_titles.get(number)
@@ -898,24 +1022,24 @@ class ResultsUI:
         title = self.current_episode_titles.get(number)
         return f'{number}. {title}' if title else tr(f'Episódio {number:02d}')
 
-    def _batch_episode_resume_info(self: AnimeAppProtocol, number: int, file: dict[str, Any]) -> dict[str, Any] | None:
+    def _batch_episode_resume_info(self: AnimeAppProtocol, number: int, file: BatchFile) -> dict[str, Any] | None:
         if not settings.resume_playback():
             return None
         tracks_progress = self._batch_file_tracks_progress(file)
         anime_id = (self.current_anime or {}).get('id') if tracks_progress else None
-        batch = getattr(self, 'selected_batch', None) or {}
+        batch = getattr(self, 'selected_batch', None)
         return watch_progress.get_resume_position(
             anime_id=anime_id,
             episode_number=number if tracks_progress else None,
-            magnet=batch.get('magnet'),
-            file_index=file.get('index'),
-            stream_url=file.get('url'),
+            magnet=item_get(batch, 'magnet'),
+            file_index=file.index,
+            stream_url=file.url,
         )
 
-    def _batch_episode_resume_fraction(self: AnimeAppProtocol, number: int, file: dict[str, Any]) -> float:
+    def _batch_episode_resume_fraction(self: AnimeAppProtocol, number: int, file: BatchFile) -> float:
         return self.resume_progress_fraction(self._batch_episode_resume_info(number, file))
 
-    def _batch_episode_row_subtitle(self: AnimeAppProtocol, number: int, file: dict[str, Any]) -> str:
+    def _batch_episode_row_subtitle(self: AnimeAppProtocol, number: int, file: BatchFile) -> str:
         airdate = ''
         tracks_progress = self._batch_file_tracks_progress(file)
         if tracks_progress:
@@ -926,11 +1050,11 @@ class ResultsUI:
         resume_info = self._batch_episode_resume_info(number, file)
         if resume_info and hasattr(self, '_format_resume_badge'):
             resume_text = self._format_resume_badge(resume_info)
-        basename = Path(file['name']).name
+        basename = Path(file.name).name
         if airdate:
-            parts = [part for part in (resume_text, airdate, file['size'], basename) if part]
+            parts = [part for part in (resume_text, airdate, file.size, basename) if part]
             return '  ·  '.join(parts)
-        parts = [part for part in (resume_text, file['name'], file['size']) if part]
+        parts = [part for part in (resume_text, file.name, file.size) if part]
         return '  ·  '.join(parts)
 
     def load_more_batch_episodes(self: AnimeAppProtocol):
@@ -946,7 +1070,7 @@ class ResultsUI:
             row._batch_file = file  # type: ignore[attr-defined]
             row.set_title(self._batch_episode_row_title(number, file))
             row.set_subtitle(self._batch_episode_row_subtitle(number, file))
-            row.set_tooltip_text(file['name'])
+            row.set_tooltip_text(file.name)
             number_badge = builder.get_object('number_badge')
             if info.is_extra:
                 badge_label = f'EX{info.episode:02d}' if info.episode is not None else 'EX'
@@ -1000,13 +1124,14 @@ class ResultsUI:
             if not hasattr(self, 'batch_download_buttons'):
                 self.batch_download_buttons = {}
             self.batch_download_buttons[id(row)] = download_button
-            if getattr(self, 'selected_batch', None):
+            selected_batch = getattr(self, 'selected_batch', None)
+            if selected_batch is not None:
                 self._sync_download_button_widget(
                     download_button,
-                    self.selected_batch,
-                    file_index=file.get('index'),
-                    file_name=file.get('name'),
-                    stream_url=file.get('url'),
+                    selected_batch,
+                    file_index=file.index,
+                    file_name=file.name,
+                    stream_url=file.url,
                 )
             play_button = builder.get_object('play_button')
             play_button.set_tooltip_text(tr(f'Assistir episódio {number:02d}'))
@@ -1026,28 +1151,31 @@ class ResultsUI:
                 numbers.append(number)
         return numbers
 
-    def _batch_file_action_kwargs(self: AnimeAppProtocol, file: dict[str, Any]) -> dict[str, Any]:
+    def _batch_file_action_kwargs(self: AnimeAppProtocol, file: BatchFile) -> dict[str, Any]:
         info = self._batch_file_info(file)
         tracks_progress = self._batch_file_tracks_progress(file)
         return {
-            'file_index': file['index'],
-            'file_name': file['name'],
+            'file_index': file.index,
+            'file_name': file.name,
             'episode_number': info.episode if tracks_progress else None,
-            'stream_url': file.get('url'),
+            'stream_url': file.url,
             'track_progress': tracks_progress,
         }
 
-    def open_batch_episode_options(self: AnimeAppProtocol, file: dict[str, Any]) -> None:
-        if getattr(self, 'selected_batch', None):
-            self.open_episode_options(self.selected_batch, **self._batch_file_action_kwargs(file))
+    def open_batch_episode_options(self: AnimeAppProtocol, file: BatchFile) -> None:
+        batch = getattr(self, 'selected_batch', None)
+        if batch is not None:
+            self.open_episode_options(batch, **self._batch_file_action_kwargs(file))
 
-    def trigger_batch_episode_download(self: AnimeAppProtocol, file: dict[str, Any]) -> None:
-        if getattr(self, 'selected_batch', None):
-            self.trigger_row_download(self.selected_batch, **self._batch_file_action_kwargs(file))
+    def trigger_batch_episode_download(self: AnimeAppProtocol, file: BatchFile) -> None:
+        batch = getattr(self, 'selected_batch', None)
+        if batch is not None:
+            self.trigger_row_download(batch, **self._batch_file_action_kwargs(file))
 
-    def play_batch_episode(self: AnimeAppProtocol, file):
-        if getattr(self, 'selected_batch', None):
-            self.play_item(self.selected_batch, **self._batch_file_action_kwargs(file))
+    def play_batch_episode(self: AnimeAppProtocol, file: BatchFile) -> None:
+        batch = getattr(self, 'selected_batch', None)
+        if batch is not None:
+            self.play_item(batch, **self._batch_file_action_kwargs(file))
 
     @staticmethod
     def _child_environment():
@@ -1076,7 +1204,7 @@ class ResultsUI:
 
     def _complete_episode_watch(
         self: AnimeAppProtocol,
-        item: dict[str, Any],
+        item: BatchItem | dict[str, Any],
         anime: dict[str, Any] | None,
         anime_id: Any,
         episode_number: int | None,
@@ -1091,7 +1219,7 @@ class ResultsUI:
         credentials = settings.lastfm_credentials()
         if (credentials['enabled'] and credentials['session_key']
                 and lastfm_progress.claim(anime_id, episode_number)):
-            anime_title = (anime or {}).get('display_title') or item.get('title', 'Anime')
+            anime_title = (anime or {}).get('display_title') or item_get(item, 'title', 'Anime')
             threading.Thread(
                 target=self.scrobble_episode_themes,
                 args=(anime_id, episode_number, anime_title, credentials, int(time.time())),
@@ -1106,6 +1234,7 @@ class ResultsUI:
             self.refresh_history_page()
         return False
 
+    # Watch progress tracking
     @staticmethod
     def _effective_progress_percent(pos: float, dur: float, pct: float) -> float:
         if pct > 0.0:
@@ -1129,6 +1258,7 @@ class ResultsUI:
         effective_pct = self._effective_progress_percent(pos, dur, pct)
         now = time.monotonic()
 
+        # Require 2s above threshold (or EOF) so brief seeks don't mark watched.
         if (progress_context.get('track_progress')
                 and not progress_state.get('watched_committed')):
             threshold = int(progress_context.get('threshold') or 0)
@@ -1171,13 +1301,13 @@ class ResultsUI:
             watch_progress.clear_resume_position(
                 anime_id=anime_id,
                 episode_number=episode_number,
-                magnet=item.get('magnet'),
+                magnet=item_get(item, 'magnet'),
                 file_index=file_index,
                 stream_url=direct_url,
             )
             try:
                 history.update_position(item, file_index=file_index, stream_url=direct_url, position=None)
-            except Exception:
+            except (OSError, ValueError):
                 pass
         elif pos >= watch_progress.MIN_RESUME_SECONDS:
             progress_state['last_saved_at'] = now
@@ -1187,7 +1317,7 @@ class ResultsUI:
                 effective_pct,
                 anime_id=anime_id,
                 episode_number=episode_number,
-                magnet=item.get('magnet'),
+                magnet=item_get(item, 'magnet'),
                 file_index=file_index,
                 stream_url=direct_url,
             )
@@ -1199,12 +1329,13 @@ class ResultsUI:
                     position=pos,
                     duration=dur,
                 )
-            except Exception:
+            except (OSError, ValueError):
                 pass
 
         if final:
             GLib.idle_add(self._refresh_playback_progress_ui)
 
+    # mpv playback launch & IPC monitor
     def _watch_direct_mpv_ipc(
         self: AnimeAppProtocol,
         ipc_socket_path: str,
@@ -1261,15 +1392,9 @@ class ResultsUI:
             attempt = 0
             while not done_event.is_set() and not is_cancelled_or_stale():
                 try:
-                    candidate = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                    candidate.connect(ipc_socket_path)
-                    sock = candidate
+                    sock = mpv_ipc.connect_ipc(ipc_socket_path)
                     break
                 except OSError:
-                    try:
-                        candidate.close()
-                    except OSError:
-                        pass
                     elapsed = int(time.monotonic() - started_at)
                     if elapsed >= 2 and (time.monotonic() - last_status_at) >= 1.0:
                         last_status_at = time.monotonic()
@@ -1325,7 +1450,7 @@ class ResultsUI:
                         try:
                             msg = json.loads(line)
                         except ValueError:
-                            if not playing_emitted and ('"playback-restart"' in line or '"file-loaded"' in line):
+                            if not playing_emitted and '"playback-restart"' in line:
                                 mark_playing()
                                 sock.settimeout(1.0)
                             continue
@@ -1405,12 +1530,9 @@ class ResultsUI:
     def play_item(self: AnimeAppProtocol, item, use_current_anime=True, file_index=None, file_name=None,
                   episode_number=None, stream_url=None, track_progress=True, subtitle_sid=None,
                   subtitle_file=None, use_local=True):
-        direct_url = stream_url or item.get('stream_url')
-        explicit_local = (
-            Path(item['file_path']).expanduser()
-            if (use_local and isinstance(item, dict) and item.get('file_path'))
-            else None
-        )
+        direct_url = stream_url or item_get(item, 'stream_url')
+        explicit_local_raw = item_get(item, 'file_path') if use_local else None
+        explicit_local = Path(explicit_local_raw).expanduser() if explicit_local_raw else None
         local_path = (
             explicit_local
             if (explicit_local is not None and explicit_local.is_file())
@@ -1423,8 +1545,9 @@ class ResultsUI:
             )
         )
         resolved_sub_file = subtitle_file
+        magnet = item_get(item, 'magnet')
         custom_record: tuple[Path, dict[str, Any]] | None = downloader.find_custom_subtitle_record(
-            magnet=item.get('magnet'),
+            magnet=magnet,
             file_index=file_index,
             file_name=file_name,
             stream_url=direct_url,
@@ -1464,21 +1587,16 @@ class ResultsUI:
             self.show_notice('Instale o mpv para reproduzir torrents.')
             return
         streamer = None
-        webtorrent = None
-        node = None
         if not direct_target:
-            if item.get('magnet'):
-                torrent.release_torrent_stream(item['magnet'], file_index)
+            if magnet:
+                torrent.release_torrent_stream(magnet, file_index)
             streamer = torrent.find_streamer_executable()
             if not streamer:
-                webtorrent = shutil.which('webtorrent')
-                node = shutil.which('node')
-                if not webtorrent or not node:
-                    self.show_notice('Componente de streaming (anime-stream) não foi encontrado. Reinstale o aplicativo.')
-                    return
+                self.show_notice('Componente de streaming (anime-stream) não foi encontrado. Reinstale o aplicativo.')
+                return
         if track_progress:
             if episode_number is None:
-                episode_number = item.get('episode_number')
+                episode_number = item_get(item, 'episode_number')
             if episode_number is None and file_name:
                 episode_number = torrent.episode_number(file_name)
             if episode_number is None and use_current_anime:
@@ -1486,14 +1604,14 @@ class ResultsUI:
         else:
             episode_number = None
         anime = self.current_anime if use_current_anime else None
-        anime_id = (anime or {}).get('id') or item.get('anilist_id')
+        anime_id = (anime or {}).get('id') or item_get(item, 'anilist_id')
 
         start_seconds = 0.0
         if settings.resume_playback():
             resume_info = watch_progress.get_resume_position(
                 anime_id=anime_id if track_progress else None,
                 episode_number=episode_number if track_progress else None,
-                magnet=item.get('magnet'),
+                magnet=magnet,
                 file_index=file_index,
                 stream_url=direct_url,
             )
@@ -1512,7 +1630,8 @@ class ResultsUI:
                     '--msg-level=all=error',
                     '--no-ytdl',
                     '--loop=no',
-                    '--ontop',
+                    # Omit --ontop on Windows so Alt+Tab actually brings other windows in front of mpv.
+                    *(['--ontop'] if sys.platform != 'win32' else []),
                 ]
                 if local_path is None:
                     command.extend([
@@ -1573,22 +1692,17 @@ class ResultsUI:
                 temporary_directory.mkdir(parents=True, exist_ok=True)
                 playback_directory = Path(tempfile.mkdtemp(prefix='anime-nyaa-', dir=temporary_directory))
                 ACTIVE_PLAYBACK_DIRECTORIES.add(playback_directory)
-                if streamer:
-                    command = [
-                        streamer, 'stream', item['magnet'],
-                        str(file_index) if file_index is not None else '-1',
-                        str(playback_directory), mpv,
-                    ]
-                else:
-                    helper = Path(__file__).resolve().parents[1] / 'services' / 'stream_episode.mjs'
-                    command = [node, str(helper), webtorrent, item['magnet'],
-                               str(file_index) if file_index is not None else '-1',
-                               str(playback_directory), mpv]
+                assert streamer is not None
+                command = [
+                    streamer, 'stream', magnet or '',
+                    str(file_index) if file_index is not None else '-1',
+                    str(playback_directory), mpv,
+                ]
             process = subprocess.Popen(
                 command, cwd=str(Path.home()), stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                 env=child_environment,
-                start_new_session=True,
+                **mpv_ipc.popen_detached_kwargs(),
             )
             if playback_directory is not None:
                 try:
@@ -1632,7 +1746,7 @@ class ResultsUI:
         self.playback_session_counter = session_id
         self.current_playback_session_id = session_id
         self._loading_direct_url = direct_target or None
-        display_title = file_name or item.get('title', 'Anime')
+        display_title = file_name or item_get(item, 'title', 'Anime')
         if start_seconds > 0:
             resume_ts = watch_progress.format_timestamp(start_seconds)
             if local_path is not None:
@@ -1655,6 +1769,27 @@ class ResultsUI:
             )
         else:
             initial_status = tr('Conectando ao WebTorrent…')
+        anime_title = None
+        total_episodes = None
+        cover_url = None
+        episode_cover_url = None
+        site_url = None
+        episode_title = None
+        if isinstance(anime, dict):
+            title_map = anime.get('title') if isinstance(anime.get('title'), dict) else {}
+            anime_title = (
+                anime.get('display_title')
+                or title_map.get('romaji')
+                or title_map.get('english')
+                or title_map.get('native')
+            )
+            total_episodes = anime.get('episodes')
+            cover_map = anime.get('coverImage') if isinstance(anime.get('coverImage'), dict) else {}
+            cover_url = cover_map.get('large') or cover_map.get('medium')
+            site_url = anime.get('siteUrl')
+        if use_current_anime and isinstance(episode_number, int):
+            episode_title = getattr(self, 'current_episode_titles', {}).get(episode_number)
+            episode_cover_url = getattr(self, 'current_episode_covers', {}).get(episode_number)
         session_entry = {
             'session_id': session_id,
             'process': process,
@@ -1665,11 +1800,17 @@ class ResultsUI:
             'phase': 'loading',
             'status_text': initial_status,
             'title': display_title,
+            'anime_title': anime_title,
             'episode_number': episode_number,
+            'total_episodes': total_episodes,
+            'episode_title': episode_title,
             'anime_id': anime_id,
+            'cover_url': cover_url,
+            'episode_cover_url': episode_cover_url,
+            'site_url': site_url,
             'file_name': file_name,
             'stream_url': direct_url,
-            'magnet': item.get('magnet'),
+            'magnet': magnet,
             'file_index': file_index,
             'is_local': local_path is not None,
             'direct_stream': bool(direct_target),
@@ -1681,8 +1822,9 @@ class ResultsUI:
             self._register_playback_session(session_id, session_entry)
         else:
             self._active_mpv_ipc_socket = ipc_socket_path
-            self._active_playback_info = dict(session_entry)
-            self._active_playback_info.pop('process', None)
+            playback_info = dict(session_entry)
+            playback_info.pop('process', None)
+            self._active_playback_info = playback_info
         if hasattr(self, 'show_playback_status'):
             self.show_playback_status(display_title, initial_status, process, session_id=session_id)
         else:
@@ -1691,7 +1833,7 @@ class ResultsUI:
             target=self.monitor_playback,
             args=(
                 process,
-                file_name or item['title'],
+                file_name or item_get(item, 'title', 'Anime'),
                 playback_directory,
                 session_id,
                 bool(direct_target),
@@ -1841,6 +1983,7 @@ class ResultsUI:
             else:
                 if hasattr(self, 'update_playback_status'):
                     GLib.idle_add(self.update_playback_status, tr('Reprodução concluída'), True, session_id)
+        # Clean up IPC socket and temp WebTorrent directory even if mpv exits abnormally.
         finally:
             if ipc_socket_path:
                 try:

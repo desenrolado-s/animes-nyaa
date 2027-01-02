@@ -1,6 +1,7 @@
 """Shared GTK styling and small widget helpers."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import math
@@ -91,6 +92,17 @@ class CommonUI:
             GLib.source_remove(self.notification_timeout)
         self.notification_timeout = GLib.timeout_add_seconds(5, self.dismiss_notification)
 
+    def show_notice_once(self: AnimeAppProtocol, key: str, message) -> bool:
+        shown = getattr(self, '_shown_notices', None)
+        if shown is None:
+            shown = set()
+            self._shown_notices = shown
+        if key in shown:
+            return False
+        shown.add(key)
+        self.show_notice(message)
+        return True
+
     def dismiss_notification(self: AnimeAppProtocol):
         self.notification_revealer.set_reveal_child(False)
         self.notification_timeout = 0
@@ -102,7 +114,11 @@ class CommonUI:
             widget.remove(widget.get_first_child())
 
     @staticmethod
-    def _install_smooth_scroll(scrolled: Gtk.ScrolledWindow) -> None:
+    def _install_smooth_scroll(
+        scrolled: Gtk.ScrolledWindow,
+        *,
+        on_boundary_scroll: Callable[[int], None] | None = None,
+    ) -> None:
         """Animate discrete mouse-wheel steps using a VSync tick callback."""
         vadj = scrolled.get_vadjustment()
         state = {
@@ -174,7 +190,36 @@ class CommonUI:
             finally:
                 state['writing'] = False
 
+        def smooth_scroll_by(delta_y: float) -> bool:
+            """Animate a relative vertical scroll step using the VSync tick callback."""
+            if abs(delta_y) < 0.5:
+                return False
+            lower = vadj.get_lower()
+            max_y = max(lower, vadj.get_upper() - vadj.get_page_size())
+            if max_y <= lower:
+                return False
+            current = vadj.get_value()
+            direction = 1 if delta_y > 0 else -1
+            is_active = state['tick_id'] != 0
+            reversing = is_active and state['last_dir'] != 0 and direction != state['last_dir']
+            base = state['target'] if (is_active and not reversing) else current
+            base = max(lower, min(max_y, base))
+            next_y = max(lower, min(max_y, base + delta_y))
+
+            if abs(next_y - current) < 0.5:
+                stop_tick()
+                state['target'] = current
+                return False
+
+            state['target'] = next_y
+            state['last_dir'] = direction
+            if not state['tick_id']:
+                state['last_time_us'] = 0
+                state['tick_id'] = scrolled.add_tick_callback(on_tick)
+            return True
+
         scrolled._shift_smooth_scroll = shift_smooth_scroll  # type: ignore[attr-defined]
+        scrolled._smooth_scroll_by = smooth_scroll_by  # type: ignore[attr-defined]
         vadj.connect('value-changed', on_value_changed)
 
         controller = Gtk.EventControllerScroll.new(Gtk.EventControllerScrollFlags.VERTICAL)
@@ -187,30 +232,14 @@ class CommonUI:
             if mods & (Gdk.ModifierType.CONTROL_MASK | Gdk.ModifierType.SHIFT_MASK):
                 return False
 
-            current = vadj.get_value()
             lower = vadj.get_lower()
             max_y = max(lower, vadj.get_upper() - vadj.get_page_size())
             if max_y <= lower:
                 return False
 
-            direction = 1 if dy > 0 else -1
-            is_active = state['tick_id'] != 0
-            reversing = is_active and state['last_dir'] != 0 and direction != state['last_dir']
-            base = state['target'] if (is_active and not reversing) else current
-            base = max(lower, min(max_y, base))
             step = max(vadj.get_step_increment(), min(vadj.get_page_size() * 0.16, 140.0), 100.0)
-            next_y = max(lower, min(max_y, base + dy * step))
-
-            if abs(next_y - current) < 0.5:
-                stop_tick()
-                state['target'] = current
-                return True
-
-            state['target'] = next_y
-            state['last_dir'] = direction
-            if not state['tick_id']:
-                state['last_time_us'] = 0
-                state['tick_id'] = scrolled.add_tick_callback(on_tick)
+            if not smooth_scroll_by(dy * step) and on_boundary_scroll is not None:
+                on_boundary_scroll(1 if dy > 0 else -1)
             return True
 
         controller.connect('scroll', on_scroll)
@@ -297,7 +326,8 @@ class CommonUI:
     ):
         covers = getattr(self, 'current_episode_covers', None) or {}
         url = covers.get(number)
-        if not url or not self.current_anime:
+        anime = self.current_anime
+        if not url or anime is None:
             cover_frame.set_visible(False)
             cover_picture.set_visible(False)
             self._sync_episode_cover_chrome(
@@ -328,8 +358,8 @@ class CommonUI:
             )
             return
         loaded_urls[id(cover_picture)] = url
-        media_id = self.current_anime.get('id')
-        mal_id = self.current_anime.get('idMal')
+        media_id = anime.get('id')
+        mal_id = anime.get('idMal')
         cache_key = f'mal-{mal_id}' if mal_id else f'al-{media_id}'
         cover_frame.set_visible(True)
         self._sync_episode_cover_chrome(
@@ -363,7 +393,8 @@ class CommonUI:
         cover_resume_bar=None,
         resume_fraction: float = 0.0,
     ):
-        if not cover_picture.get_parent() or not self.current_anime or self.current_anime.get('id') != media_id:
+        anime = self.current_anime
+        if not cover_picture.get_parent() or anime is None or anime.get('id') != media_id:
             return False
         watched = episode_number in getattr(self, 'watched_episodes', set()) if episode_number is not None else False
         try:

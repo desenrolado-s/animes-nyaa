@@ -9,7 +9,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from tests.ui_test_helpers import BaseUITestCase, Gdk, GLib
+from tests.ui_test_helpers import BaseUITestCase, Gdk, GLib, Gtk
 
 
 class PlaybackUITests(BaseUITestCase):
@@ -53,14 +53,36 @@ class PlaybackUITests(BaseUITestCase):
             sock_path = captured_sock_path['path']
             listener = pysocket.socket(pysocket.AF_UNIX, pysocket.SOCK_STREAM)
             listener.bind(sock_path)
-            listener.listen(1)
+            listener.listen(4)
+            listener.settimeout(0.1)
             server_ready.set()
-            conn, _ = listener.accept()
-            with conn:
-                conn.sendall(b'{"event":"property-change","id":4,"name":"cache-buffering-state","data":35}\n')
-                send_file_loaded.wait(timeout=2)
-                conn.sendall(b'{"event":"file-loaded"}\n')
-            listener.close()
+            clients = []
+
+            def handle_client(conn):
+                with conn:
+                    try:
+                        conn.sendall(b'{"event":"property-change","id":4,"name":"cache-buffering-state","data":35}\n')
+                        send_file_loaded.wait(timeout=3)
+                        conn.sendall(b'{"event":"playback-restart"}\n')
+                        allow_exit.wait(timeout=3)
+                    except OSError:
+                        pass
+
+            try:
+                while not allow_exit.is_set():
+                    try:
+                        conn, _ = listener.accept()
+                    except pysocket.timeout:
+                        continue
+                    except OSError:
+                        break
+                    client_thread = threading.Thread(target=handle_client, args=(conn,), daemon=True)
+                    client_thread.start()
+                    clients.append(client_thread)
+            finally:
+                listener.close()
+                for client_thread in clients:
+                    client_thread.join(timeout=1)
 
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(Path, 'home', return_value=Path(home)), \
@@ -95,9 +117,13 @@ class PlaybackUITests(BaseUITestCase):
             self.assertTrue(server_ready.wait(timeout=2))
 
             loading_states = (tr('Carregando stream no mpv…'), tr('Carregando vídeo no mpv… (35%)'))
-            deadline = time.monotonic() + 2
+            ctx = GLib.MainContext.default()
+            deadline = time.monotonic() + 3
             while self.app.playback_status_label.get_text() not in loading_states and time.monotonic() < deadline:
-                GLib.MainContext.default().iteration(False)
+                for _ in range(50):
+                    if not ctx.pending():
+                        break
+                    ctx.iteration(False)
                 time.sleep(0.01)
             self.assertIn(self.app.playback_status_label.get_text(), loading_states)
 
@@ -106,19 +132,25 @@ class PlaybackUITests(BaseUITestCase):
             self.assertTrue(self.app.playback_cancel_button.get_visible())
 
             send_file_loaded.set()
-            deadline = time.monotonic() + 2
+            deadline = time.monotonic() + 3
             while self.app.playback_status_label.get_text() != tr('Reproduzindo no mpv') and time.monotonic() < deadline:
-                GLib.MainContext.default().iteration(False)
+                for _ in range(50):
+                    if not ctx.pending():
+                        break
+                    ctx.iteration(False)
                 time.sleep(0.01)
             self.assertEqual(self.app.playback_status_label.get_text(), tr('Reproduzindo no mpv'))
             self.assertFalse(self.app.playback_spinner.get_visible())
             self.assertFalse(self.app.playback_cancel_button.get_visible())
 
             allow_exit.set()
-            srv.join(timeout=1)
-            deadline = time.monotonic() + 2
+            srv.join(timeout=2)
+            deadline = time.monotonic() + 3
             while self.app.playback_status_label.get_text() != tr('Reprodução concluída') and time.monotonic() < deadline:
-                GLib.MainContext.default().iteration(False)
+                for _ in range(50):
+                    if not ctx.pending():
+                        break
+                    ctx.iteration(False)
                 time.sleep(0.01)
 
     def test_playback_settings_watched_threshold_and_resume_flow(self):
@@ -193,10 +225,20 @@ class PlaybackUITests(BaseUITestCase):
             self.assertAlmostEqual(resume_bar2.get_fraction(), 0.5, places=2)
             self.assertFalse(cbar2.get_visible())
 
-            # History row also shows resume button label
+            # History row also shows resume badge label
             self.app.refresh_history_page()
             hist_row = self.app.history_list.get_row_at_index(0)
-            self.assertIn('11:40', hist_row.get_subtitle())
+            row_labels = []
+            stack = [hist_row]
+            while stack:
+                node = stack.pop()
+                if isinstance(node, Gtk.Label):
+                    row_labels.append(node.get_text())
+                child = node.get_first_child()
+                while child is not None:
+                    stack.append(child)
+                    child = child.get_next_sibling()
+            self.assertTrue(any('11:40' in text for text in row_labels), row_labels)
             self.assertEqual(history.load()[0]['position_seconds'], 700.0)
 
             # 3. Resuming direct URL passes --start=700.0 to mpv; reaching >=80% marks watched; EOF clears resume
@@ -300,7 +342,7 @@ class PlaybackUITests(BaseUITestCase):
             self.assertIsInstance(set_calls[0], Gdk.ContentProvider)
 
     def test_play_item_keeps_overlay_sub_file_when_explicit_subtitle_sid_passed(self):
-        from anime.services import downloader
+        from anime.services.sources import downloader
 
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
             mkv = Path(home) / '[Erai-raws] Tengoku Daimakyou - 13.mkv'
@@ -351,7 +393,7 @@ class PlaybackUITests(BaseUITestCase):
 
             # Same check for non-downloaded torrent stream path when subtitle_sid=2 is passed explicitly
             with (
-                patch('anime.services.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
+                patch('anime.services.sources.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
                 patch('anime.ui.results_ui.subprocess.Popen') as mock_popen,
                 patch('anime.ui.results_ui.shutil.which', return_value='/usr/bin/mpv'),
             ):
@@ -404,7 +446,7 @@ class PlaybackUITests(BaseUITestCase):
                 return p
 
             with (
-                patch('anime.services.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
+                patch('anime.services.sources.torrent.find_streamer_executable', return_value='/usr/bin/anime-stream'),
                 patch('anime.ui.results_ui.subprocess.Popen', side_effect=_make_proc) as mock_popen,
                 patch('anime.ui.results_ui.shutil.which', return_value='/usr/bin/mpv'),
                 patch('anime.application.os.killpg', side_effect=OSError('no pgid in test')),
@@ -475,6 +517,47 @@ class PlaybackUITests(BaseUITestCase):
                     self.assertTrue(stop_all['stopped'])
                     self.assertEqual(stop_all['remaining_players'], 0)
                     self.assertEqual(procs[1].poll(), 0)
+
+    def test_playback_cancel_button_dismisses_orphaned_and_multi_session_banners(self):
+        class _FakeProc:
+            def __init__(self, pid):
+                self.pid = pid
+                self.terminated = False
+
+            def poll(self):
+                return 0 if self.terminated else None
+
+            def terminate(self):
+                self.terminated = True
+
+        proc1 = _FakeProc(61001)
+        proc2 = _FakeProc(61002)
+
+        with patch('anime.application.os.killpg', side_effect=OSError('no pgid in test')):
+            # Dismissing after unregistering the session still closes the banner.
+            self.app._register_playback_session(10, {'process': proc1})
+            self.app.show_playback_status('Ep 10', 'Conectando aos peers…', proc1, session_id=10)
+            self.assertTrue(self.app.playback_revealer.get_reveal_child())
+            self.app._unregister_playback_session(10)
+            self.app.dismiss_playback_status(10)
+            self.assertFalse(self.app.playback_revealer.get_reveal_child())
+
+            # Clicking X when no session is active still dismisses an orphaned banner.
+            self.app.show_playback_status('Ep 10', 'Conectando aos peers…', None, session_id=10)
+            self.app.current_playback_session_id = None
+            self.app.playback_process = None
+            self.app.playback_cancel_button.emit('clicked')
+            self.assertFalse(self.app.playback_revealer.get_reveal_child())
+
+            # Clicking X when another session is still running terminates the banner session and hides the banner.
+            self.app._register_playback_session(11, {'process': proc1})
+            self.app._register_playback_session(12, {'process': proc2})
+            self.app.show_playback_status('Ep 12', 'Conectando aos peers…', proc2, session_id=12)
+            self.app.playback_cancel_button.emit('clicked')
+            self.assertFalse(self.app.playback_revealer.get_reveal_child())
+            self.assertTrue(proc2.terminated)
+            self.assertFalse(proc1.terminated)
+            self.app._unregister_playback_session(11)
 
 
 if __name__ == '__main__':

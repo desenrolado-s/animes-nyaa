@@ -1,0 +1,91 @@
+name: Release Windows app
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  validate-tag:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.validate.outputs.tag }}
+      prerelease: ${{ steps.validate.outputs.prerelease }}
+    steps:
+      - name: Validate release tag format
+        id: validate
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "Tag '$RELEASE_TAG' does not match SemVer (expected vX.Y.Z or vX.Y.Z-prerelease)." >&2
+            exit 1
+          fi
+          prerelease=false
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            prerelease=true
+          fi
+          echo "tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+
+  build:
+    needs: validate-tag
+    uses: ./.github/workflows/build-windows.yml
+    with:
+      release_tag: ${{ needs.validate-tag.outputs.tag }}
+
+  release:
+    needs: [validate-tag, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: github-release-${{ needs.validate-tag.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Download Windows release assets
+        uses: actions/download-artifact@v4
+        with:
+          name: anime-nyaa-windows-release-assets
+          path: release-assets
+
+      - name: Publish Windows GitHub Release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.validate-tag.outputs.tag }}
+          IS_PRERELEASE: ${{ needs.validate-tag.outputs.prerelease }}
+        run: |
+          shopt -s nullglob
+          assets=(
+            release-assets/anime-nyaa-windows-x86_64-setup-*.exe
+            release-assets/anime-nyaa-windows-x86_64-*.zip
+            release-assets/SHA256SUMS-windows.txt
+          )
+          if (( ${#assets[@]} == 0 )); then
+            echo 'No Windows release assets found to publish.' >&2
+            exit 1
+          fi
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            extra_args=()
+            if [[ "$IS_PRERELEASE" == "true" ]]; then
+              extra_args+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" "${assets[@]}" \
+              --repo "$GITHUB_REPOSITORY" \
+              --verify-tag \
+              --title "Anime Nyaa $RELEASE_TAG" \
+              --generate-notes \
+              "${extra_args[@]}" \
+            || gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          fi

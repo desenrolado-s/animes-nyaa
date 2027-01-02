@@ -20,7 +20,7 @@ class ShortcutsAndMyListUITests(unittest.TestCase):
             self.assertIn('<Alt>Down', app.get_accels_for_action('win.next-tab'))
             self.assertIn('F1', app.get_accels_for_action('app.shortcuts'))
 
-            with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, patch.object(Path, 'home', return_value=Path(home)):
                 app.window.activate_action('win.nav-catalog', None)
                 self.assertEqual(app.stack.get_visible_child_name(), 'catalog')
 
@@ -66,7 +66,7 @@ class ShortcutsAndMyListUITests(unittest.TestCase):
     def test_keyboard_back_navigation_returns_to_origin_and_respects_search_focus(self):
         app = registered_app()
         try:
-            with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, patch.object(Path, 'home', return_value=Path(home)):
                 app.window.present()
                 flush_gtk()
                 app.open_anime(self.sample_anime, origin='my-list')
@@ -95,7 +95,7 @@ class ShortcutsAndMyListUITests(unittest.TestCase):
     def test_keyboard_text_guard_and_focused_row_actions(self):
         app = registered_app()
         try:
-            with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, patch.object(Path, 'home', return_value=Path(home)):
                 app.window.present()
                 flush_gtk()
                 # Guard: single-character shortcuts must not steal keys while typing in SearchEntry
@@ -128,8 +128,10 @@ class ShortcutsAndMyListUITests(unittest.TestCase):
                 self.assertIs(app.window.get_focus(), row0)
 
                 # Release list: O opens options, D triggers download
+                from anime.services.sources import BatchItem
+
                 app.episode_tab_stack.set_visible_child_name('results')
-                release = {'title': 'Rel 1', 'size': '1 GB', 'seeders': '5', 'leechers': '1', 'downloads': '10', 'magnet': 'magnet:?xt=urn:btih:abc'}
+                release = BatchItem(title='Rel 1', size='1 GB', seeders='5', leechers='1', downloads='10', magnet='magnet:?xt=urn:btih:abc')
                 app.finish_releases([release], None)
                 rel_row = app.release_list.get_row_at_index(0)
                 rel_row.grab_focus()
@@ -146,7 +148,7 @@ class ShortcutsAndMyListUITests(unittest.TestCase):
                 # Batch list: F toggles favorite
                 app.episode_tab_stack.set_visible_child_name('episodes')
                 app.anime_tabs.set_visible_child_name('batches')
-                batch = {'title': 'Batch 1', 'size': '10 GB', 'seeders': '3', 'leechers': '0', 'downloads': '20', 'magnet': 'magnet:?xt=urn:btih:def'}
+                batch = BatchItem(title='Batch 1', size='10 GB', seeders='3', leechers='0', downloads='20', magnet='magnet:?xt=urn:btih:def')
                 app.batch_results = [batch]
                 app.render_batch_rows()
                 batch_row = app.batch_list.get_row_at_index(0)
@@ -198,7 +200,7 @@ class ShortcutsAndMyListUITests(unittest.TestCase):
     def test_shortcuts_window_and_modal_shortcuts(self):
         app = registered_app()
         try:
-            with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
+            with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as home, patch.object(Path, 'home', return_value=Path(home)):
                 # Open & close searchable Shortcuts window via app action
                 app.activate_action('shortcuts', None)
                 sw = app.shortcuts_window

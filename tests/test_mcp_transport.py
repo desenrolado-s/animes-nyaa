@@ -12,9 +12,9 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from anime.services import app_control
+from anime.services.playback import app_control
 from anime.services.mcp_core import AnimeMcpServer
-from anime.services.mcp_transport import McpHttpServer, serve_stdio
+from anime.services.mcp.transport import McpHttpServer, serve_stdio
 from anime.storage import history, library, settings
 
 
@@ -83,18 +83,20 @@ class McpTransportAndBridgeTests(unittest.TestCase):
             'leechers': 2,
             'downloads': 500,
         }
+        from anime.services.sources import BatchFile, BatchItem
+
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
             library.toggle_favorite_batch(fake_media, fake_batch)
-            with patch('anime.services.anilist.media_by_id', return_value=fake_media), \
-                    patch('anime.services.nyaa.search', return_value=[{
-                        'title': 'Monster Complete Batch 01-74',
-                        'magnet': 'magnet:?xt=urn:btih:complete74',
-                        'torrent_url': '',
-                        'size': '20 GiB',
-                        'seeders': 10,
-                        'leechers': 1,
-                        'downloads': 100,
-                    }]):
+            with patch('anime.services.metadata.anilist.media_by_id', return_value=fake_media), \
+                    patch('anime.services.sources.nyaa.search', return_value=[BatchItem(
+                        title='Monster Complete Batch 01-74',
+                        magnet='magnet:?xt=urn:btih:complete74',
+                        torrent_url=None,
+                        size='20 GiB',
+                        seeders='10',
+                        leechers='1',
+                        downloads='100',
+                    )]):
                 resp = srv.handle_message({
                     'jsonrpc': '2.0',
                     'id': 10,
@@ -110,9 +112,9 @@ class McpTransportAndBridgeTests(unittest.TestCase):
             self.assertTrue(any('batch' in q.lower() for q in body['searched_queries']))
             self.assertIn('untrusted_data_notice', body)
 
-            with patch('anime.services.torrent.list_video_files', return_value=[
-                {'index': 1, 'name': 'Monster - 14.mkv', 'size': '400 MB', 'size_bytes': 400_000_000},
-                {'index': 0, 'name': 'Monster - 01.mkv', 'size': '390 MB', 'size_bytes': 390_000_000},
+            with patch('anime.services.sources.torrent.list_video_files', return_value=[
+                BatchFile(index=1, name='Monster - 14.mkv', size='400 MB', size_bytes=400_000_000),
+                BatchFile(index=0, name='Monster - 01.mkv', size='390 MB', size_bytes=390_000_000),
             ]):
                 list_resp = srv.handle_message({
                     'jsonrpc': '2.0',
@@ -128,27 +130,27 @@ class McpTransportAndBridgeTests(unittest.TestCase):
             self.assertEqual(ep_body['episodes'][0]['source_url'], 'magnet:?xt=urn:btih:monsterbatch')
             self.assertIn('untrusted_data_notice', ep_body)
 
-            # Archive.org fetch_item returns 'archive_files' and 'url' (not 'files'/'stream_url')
-            fake_archive = {
-                'title': 'Monster PTBR',
-                'magnet': 'https://archive.org/download/monster-ptbr',
-                'source_type': 'archive',
-                'archive_files': [
-                    {
-                        'index': 1,
-                        'name': 'TIPE MKV/Monster - Chapter 20 - Journey to Frankfurt.mkv',
-                        'size': '450 MB',
-                        'url': 'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2020.mkv',
-                    },
-                    {
-                        'index': 0,
-                        'name': 'TIPE MKV/Monster - Chapter 19 - Into the Abyss.mkv',
-                        'size': '440 MB',
-                        'url': 'https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2019.mkv',
-                    },
-                ],
-            }
-            with patch('anime.services.archive.fetch_item', return_value=fake_archive):
+            fake_archive = BatchItem(
+                title='Monster PTBR',
+                magnet='https://archive.org/download/monster-ptbr',
+                source_type='archive',
+                file_count=2,
+                archive_files=(
+                    BatchFile(
+                        index=1,
+                        name='TIPE MKV/Monster - Chapter 20 - Journey to Frankfurt.mkv',
+                        size='450 MB',
+                        url='https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2020.mkv',
+                    ),
+                    BatchFile(
+                        index=0,
+                        name='TIPE MKV/Monster - Chapter 19 - Into the Abyss.mkv',
+                        size='440 MB',
+                        url='https://archive.org/download/monster-ptbr/TIPE%20MKV/Monster%20-%20Chapter%2019.mkv',
+                    ),
+                ),
+            )
+            with patch('anime.services.sources.archive.fetch_item', return_value=fake_archive):
                 arch_resp = srv.handle_message({
                     'jsonrpc': '2.0',
                     'id': 12,
@@ -309,9 +311,9 @@ class McpTransportAndBridgeTests(unittest.TestCase):
     def test_get_app_state_reports_missing_songrec_recommendation(self):
         srv = AnimeMcpServer()
         with (
-            patch('anime.services.media_probe.find_ffmpeg', return_value='/usr/bin/ffmpeg'),
-            patch('anime.services.media_probe.find_ffprobe', return_value='/usr/bin/ffprobe'),
-            patch('anime.services.media_probe.find_songrec', return_value=None),
+            patch('anime.services.subtitles.media_probe.find_ffmpeg', return_value='/usr/bin/ffmpeg'),
+            patch('anime.services.subtitles.media_probe.find_ffprobe', return_value='/usr/bin/ffprobe'),
+            patch('anime.services.subtitles.media_probe.find_songrec', return_value=None),
         ):
             state = json.loads(srv.handle_message({
                 'jsonrpc': '2.0',
@@ -357,7 +359,7 @@ class McpTransportAndBridgeTests(unittest.TestCase):
             self.assertEqual(prog_pos['resume_position']['position'], 464.0)
 
     def test_compact_list_downloads_and_library_list(self):
-        from anime.services import downloader
+        from anime.services.sources import downloader
         srv = AnimeMcpServer()
         full_magnet = 'magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567&tr=udp://tracker.example:1337/announce&tr=udp://t2.example:80'
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):

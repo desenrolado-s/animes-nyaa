@@ -105,6 +105,55 @@ def load_styles(display: 'Gdk.Display | None', *, force_reload: bool = False) ->
         elif force_reload:
             provider.load_from_path(str(css_path))
             loaded.append(css_path)
+
+    if (Gtk.get_major_version(), Gtk.get_minor_version()) >= (4, 16):
+        # Libadwaita 1.6+ / GTK 4.16+ themes override CSS custom properties
+        # (--window-bg-color) instead of deprecated @window_bg_color named colors.
+        # Keep var() out of the .css files so GTK 4.14 (Ubuntu 24.04) parses cleanly.
+        var_key = '__css_vars_overlay_bg__'
+        var_provider = providers.get(var_key)
+        var_css = (
+            '.toast-card,\n'
+            '.playback-card,\n'
+            '.download-card {\n'
+            '  background-color: var(--window-bg-color, @window_bg_color);\n'
+            '  color: var(--window-fg-color, @window_fg_color);\n'
+            '}\n'
+        )
+        if var_provider is None:
+            var_provider = Gtk.CssProvider()
+            var_provider.connect('parsing-error', _on_css_parsing_error)
+            var_provider.load_from_string(var_css)
+            Gtk.StyleContext.add_provider_for_display(
+                display, var_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            )
+            providers[var_key] = var_provider
+        elif force_reload:
+            var_provider.load_from_string(var_css)
+
+    if sys.platform == 'win32':
+        # Windows DWM does not composite GTK 4 CSD alpha drop-shadow margins properly,
+        # which renders as a thick opaque dark border around rounded Libadwaita windows.
+        # Pair this with DwmSetWindowAttribute in application.py for native Win11 corners.
+        win_key = '__windows_csd_fix__'
+        win_provider = providers.get(win_key)
+        win_css = (
+            'window.csd, window.csd.background, window.csd.solid-csd {\n'
+            '  box-shadow: none;\n'
+            '  margin: 0;\n'
+            '  border-radius: 0;\n'
+            '}\n'
+        )
+        if win_provider is None:
+            win_provider = Gtk.CssProvider()
+            win_provider.connect('parsing-error', _on_css_parsing_error)
+            win_provider.load_from_string(win_css)
+            Gtk.StyleContext.add_provider_for_display(
+                display, win_provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1,
+            )
+            providers[win_key] = win_provider
+        elif force_reload:
+            win_provider.load_from_string(win_css)
     return loaded
 
 

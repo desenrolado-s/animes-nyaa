@@ -97,6 +97,50 @@ Adw.PreferencesWindow settings_window {
           };
         }
       }
+
+      Adw.ActionRow {
+        title: _("Discord Rich Presence");
+        subtitle: _("Exibe no Discord o anime, episódio, duração e se a reprodução está pausada.");
+        activatable-widget: discord_rpc_switch;
+
+        [suffix]
+        Gtk.Switch discord_rpc_switch {
+          valign: center;
+        }
+      }
+
+      Adw.ActionRow discord_rpc_show_paused_row {
+        title: _("Mostrar status pausado no Discord");
+        subtitle: _("Quando desativado, remove a atividade do Discord enquanto o vídeo estiver pausado.");
+        activatable-widget: discord_rpc_show_paused_switch;
+
+        [suffix]
+        Gtk.Switch discord_rpc_show_paused_switch {
+          valign: center;
+        }
+      }
+
+      Adw.ActionRow discord_rpc_episode_cover_row {
+        title: _("Usar capa do episódio no Discord");
+        subtitle: _("Exibe a miniatura do episódio no lugar da capa do anime quando disponível.");
+        activatable-widget: discord_rpc_episode_cover_switch;
+
+        [suffix]
+        Gtk.Switch discord_rpc_episode_cover_switch {
+          valign: center;
+        }
+      }
+
+      Adw.ActionRow discord_rpc_anilist_button_row {
+        title: _("Mostrar botão do AniList no Discord");
+        subtitle: _("Exibe o link para a página do anime no AniList na atividade do Discord.");
+        activatable-widget: discord_rpc_anilist_button_switch;
+
+        [suffix]
+        Gtk.Switch discord_rpc_anilist_button_switch {
+          valign: center;
+        }
+      }
     }
 
     Adw.PreferencesGroup downloads_group {

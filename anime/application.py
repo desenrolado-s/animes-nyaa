@@ -2,14 +2,13 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import itertools
 import json
 import os
 from pathlib import Path
-import signal
 import subprocess
 import sys
 import threading
-import time
 import webbrowser
 from typing import TYPE_CHECKING, Any
 
@@ -19,7 +18,10 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango
 
-from .services import anilist, app_control, lastfm, mcp_core, mcp_transport, tray
+from .services import lastfm, mcp_core, tray
+from .services.mcp import transport as mcp_transport
+from .services.metadata import anilist
+from .services.playback import app_control, discord_presence, playback_sessions
 from .storage import settings
 from .ui.catalog_ui import CatalogUI
 from .ui.common import CommonUI
@@ -33,6 +35,12 @@ from .ui.mal_ui import MalUI
 from .ui.popular_ui import PopularMixin
 from .ui.results_ui import ResultsUI
 from .ui.shortcuts import ShortcutsUI
+
+if TYPE_CHECKING:
+    from .services.sources.models import BatchItem
+
+
+_SMOKE_APP_COUNTER = itertools.count(1)
 
 
 class AnimeApp(
@@ -93,13 +101,19 @@ class AnimeApp(
         shortcuts_window: Adw.PreferencesWindow | None
         folder_chooser: Gtk.FileChooserNative | None
         smoke_error: str | None
-        results: list[dict[str, Any]]
+        results: list[BatchItem]
         current_anime: dict[str, Any] | None
         current_playback_session_id: int | None
+        _playback_banner_session_id: int | None
         cancelled_playback_sessions: set[int]
 
+    # Startup, lifecycle & bundled icons
     def __init__(self, smoke=False):
-        Adw.Application.__init__(self, application_id='io.github.desenrolado_s.AnimeNyaa')
+        if smoke:
+            smoke_id = f'io.github.desenrolado_s.AnimeNyaa.Smoke{next(_SMOKE_APP_COUNTER)}'
+            Adw.Application.__init__(self, application_id=smoke_id, flags=Gio.ApplicationFlags.NON_UNIQUE)
+        else:
+            Adw.Application.__init__(self, application_id='io.github.desenrolado_s.AnimeNyaa')
         self.smoke = smoke
         self.smoke_error = None
         self.results = []
@@ -112,14 +126,20 @@ class AnimeApp(
         self.active_query = ''
         self.playback_session_counter = 0
         self.current_playback_session_id = None
-        self.cancelled_playback_sessions = set()
+        self._playback_banner_session_id = None
         self._loading_direct_url = None
         self._active_mpv_ipc_socket = None
         self._active_playback_info = None
-        self._playback_sessions: dict[int, dict[str, Any]] = {}
-        self._playback_sessions_lock = threading.RLock()
+        # Track multiple concurrent mpv players so MCP can inspect/control each session by id.
+        self._session_manager = playback_sessions.PlaybackSessionManager(
+            killpg_fn=(lambda pgid, sig: os.killpg(pgid, sig)) if hasattr(os, 'killpg') else None,
+        )
+        self._playback_sessions = self._session_manager.sessions
+        self._playback_sessions_lock = self._session_manager.lock()
+        self.cancelled_playback_sessions = self._session_manager.cancelled
         self._control_socket_server: app_control.ControlSocketServer | None = None
         self._mcp_http_server: mcp_transport.McpHttpServer | None = None
+        self._discord_presence: discord_presence.DiscordPresenceController | None = None
         self._tray: tray.SystemTray | None = None
         self._quitting = False
         self._reloading_window = False
@@ -207,7 +227,9 @@ class AnimeApp(
         shortcuts_button = builder.get_object('shortcuts_button')
         if shortcuts_button is not None:
             shortcuts_button.connect('clicked', lambda *_: self.show_shortcuts_window())
-        builder.get_object('settings_button').connect('clicked', lambda *_: self.show_settings())
+        settings_button = builder.get_object('settings_button')
+        if settings_button is not None:
+            settings_button.connect('clicked', lambda *_: self.show_settings())
         self.sidebar_toggle.connect('toggled', self.toggle_sidebar)
 
         self.nav_catalog_button.connect('clicked', lambda *_: self.show_catalog())
@@ -230,7 +252,9 @@ class AnimeApp(
         self.sidebar_animation_source = 0
         self.sidebar_paned.connect('notify::position', self.clamp_sidebar_width)
 
-        builder.get_object('notification_dismiss_button').connect('clicked', lambda *_: self.dismiss_notification())
+        dismiss_button = builder.get_object('notification_dismiss_button')
+        if dismiss_button is not None:
+            dismiss_button.connect('clicked', lambda *_: self.dismiss_notification())
         self.playback_cancel_button.connect('clicked', lambda *_: self.cancel_current_playback())
         self.download_cancel_button.connect('clicked', lambda *_: self.cancel_active_download())
 
@@ -244,37 +268,149 @@ class AnimeApp(
 
         self.setup_shortcuts()
         self.window.present()
+        self._apply_windows_window_style(self.window)
+        # Smoke mode verifies bundled icons and exits without launching background services.
         if not self.smoke:
             threading.Thread(target=settings.cleanup_temporary_directory, daemon=True).start()
             self._ensure_mcp_bridges()
+            self._ensure_discord_presence()
             self._ensure_tray()
-        if self._tray is not None:
-            self._tray.set_window_visible(True)
+            if sys.platform == 'win32':
+                self._start_windows_update_check()
+        tray_obj = self._tray
+        if tray_obj is not None:
+            tray_obj.set_window_visible(True)
         if self.smoke:
             GLib.timeout_add(300, lambda: (self.quit(), False)[1])
         else:
             self.load_catalog(reset=True)
 
     def do_shutdown(self):
+        self._stop_discord_presence()
         self._stop_tray()
         self._stop_mcp_bridges()
         Adw.Application.do_shutdown(self)
 
+    @staticmethod
+    def _apply_windows_window_style(window) -> None:
+        """Apply native Windows 11 rounded corners and dark mode via DWM."""
+        if sys.platform != 'win32' or window is None:
+            return
+        try:
+            import ctypes
+            surface = window.get_surface()
+            if surface is None:
+                return
+            hwnd = None
+            if hasattr(surface, 'get_handle'):
+                hwnd = surface.get_handle()
+            else:
+                try:
+                    gi.require_version('GdkWin32', '4.0')
+                    from gi.repository import GdkWin32
+                    if isinstance(surface, GdkWin32.Win32Surface):
+                        hwnd = surface.get_handle()
+                except Exception:
+                    hwnd = None
+            if not hwnd:
+                return
+            dwmapi = ctypes.windll.dwmapi
+            hwnd_ptr = ctypes.c_void_p(int(hwnd))
+            # DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+            dark = ctypes.c_int(1)
+            dwmapi.DwmSetWindowAttribute(hwnd_ptr, 20, ctypes.byref(dark), ctypes.sizeof(dark))
+            # DWMWA_WINDOW_CORNER_PREFERENCE = 33, DWMWCP_ROUND = 2
+            corner = ctypes.c_int(2)
+            dwmapi.DwmSetWindowAttribute(hwnd_ptr, 33, ctypes.byref(corner), ctypes.sizeof(corner))
+        except Exception:
+            pass
+
+    def _start_windows_update_check(self) -> None:
+        """Check GitHub Releases in the background on Windows and prompt to install updates."""
+        from .services import updater
+
+        def worker() -> None:
+            info = updater.check_for_update()
+            if info is not None:
+                GLib.idle_add(self._show_windows_update_dialog, info)
+
+        threading.Thread(target=worker, daemon=True, name='windows-update-check').start()
+
+    def _show_windows_update_dialog(self, update_info) -> bool:
+        if self._quitting or getattr(self, 'window', None) is None:
+            return False
+        dialog = Adw.AlertDialog(
+            heading=tr(f'Nova versão disponível: {update_info.tag}'),
+            body=tr(
+                'O Anime Nyaa pode baixar e instalar a atualização automaticamente '
+                'e reiniciar em seguida.'
+            ),
+        )
+        dialog.add_response('later', tr('Agora não'))
+        dialog.add_response('update', tr('Atualizar agora'))
+        dialog.set_response_appearance('update', Adw.ResponseAppearance.SUGGESTED)
+        dialog.set_default_response('update')
+        dialog.set_close_response('later')
+        dialog.connect('response', self._on_windows_update_dialog_response, update_info)
+        dialog.present(self.window)
+        return False
+
+    def _on_windows_update_dialog_response(self, _dialog, response: str, update_info) -> None:
+        if response != 'update':
+            return
+        from .services import updater
+
+        self.show_notice(tr(f'Baixando atualização {update_info.tag}…'))
+
+        def worker() -> None:
+            try:
+                installer = updater.download_update(update_info)
+                GLib.idle_add(self._apply_windows_update, installer)
+            except Exception as exc:
+                GLib.idle_add(self.show_notice, tr(f'Falha ao baixar atualização: {exc}'))
+
+        threading.Thread(target=worker, daemon=True, name='windows-update-download').start()
+
+    def _apply_windows_update(self, installer_path) -> bool:
+        from .services import updater
+
+        try:
+            updater.launch_windows_installer(installer_path)
+        except Exception as exc:
+            self.show_notice(tr(f'Não foi possível iniciar o instalador: {exc}'))
+            return False
+        self.quit_from_tray()
+        return False
+
+    def _ensure_discord_presence(self) -> None:
+        if self._discord_presence is None:
+            self._discord_presence = discord_presence.DiscordPresenceController()
+
+    def _stop_discord_presence(self) -> None:
+        controller = self._discord_presence
+        self._discord_presence = None
+        if controller is not None:
+            controller.shutdown()
+
+    # System tray & window visibility
     def _ensure_tray(self) -> None:
-        if self._tray is None:
-            self._tray = tray.create_system_tray(
+        tray_obj = self._tray
+        if tray_obj is None:
+            tray_obj = tray.create_system_tray(
                 title='Anime Nyaa',
                 on_toggle_window=self.toggle_window_visibility,
                 on_quit=self.quit_from_tray,
             )
-        self._tray.start()
+            self._tray = tray_obj
+        tray_obj.start()
 
     def _stop_tray(self) -> None:
         if self._tray_hold_active:
             self.release()
             self._tray_hold_active = False
-        if self._tray is not None:
-            self._tray.stop()
+        tray_obj = self._tray
+        if tray_obj is not None:
+            tray_obj.stop()
             self._tray = None
 
     def show_main_window(self) -> None:
@@ -286,8 +422,9 @@ class AnimeApp(
             self._tray_hold_active = False
         window.set_visible(True)
         window.present()
-        if self._tray is not None:
-            self._tray.set_window_visible(True)
+        tray_obj = self._tray
+        if tray_obj is not None:
+            tray_obj.set_window_visible(True)
 
     def hide_to_tray(self) -> None:
         window = getattr(self, 'window', None)
@@ -299,8 +436,9 @@ class AnimeApp(
             self.hold()
             self._tray_hold_active = True
         window.set_visible(False)
-        if self._tray is not None:
-            self._tray.set_window_visible(False)
+        tray_obj = self._tray
+        if tray_obj is not None:
+            tray_obj.set_window_visible(False)
 
     def toggle_window_visibility(self) -> None:
         window = getattr(self, 'window', None)
@@ -328,6 +466,7 @@ class AnimeApp(
             return True
         return False
 
+    # MCP bridges & live playback sessions
     def _ensure_mcp_bridges(self) -> None:
         if self._control_socket_server is None:
             try:
@@ -351,141 +490,69 @@ class AnimeApp(
             self._mcp_http_server = None
 
     def _stop_mcp_http_server(self) -> None:
-        if self._mcp_http_server is not None:
-            self._mcp_http_server.stop()
+        http_srv = self._mcp_http_server
+        if http_srv is not None:
+            http_srv.stop()
             self._mcp_http_server = None
 
     def _stop_mcp_bridges(self) -> None:
-        if self._control_socket_server is not None:
-            self._control_socket_server.stop()
+        ctrl_srv = self._control_socket_server
+        if ctrl_srv is not None:
+            ctrl_srv.stop()
             self._control_socket_server = None
         self._stop_mcp_http_server()
 
-    def _sync_current_playback_aliases_locked(self) -> None:
-        cur_id = getattr(self, 'current_playback_session_id', None)
-        cur = self._playback_sessions.get(cur_id) if cur_id is not None else None
-        if cur is None and self._playback_sessions:
-            cur_id = max(self._playback_sessions)
-            cur = self._playback_sessions[cur_id]
-            self.current_playback_session_id = cur_id
+    def _apply_active_session_aliases(self, cur: dict[str, Any] | None) -> None:
+        # Mirror the active session onto legacy single-player attributes used by older UI paths.
+        self.current_playback_session_id = self._session_manager.current_id
         if cur is not None:
             self.playback_process = cur.get('process')
             self._active_mpv_ipc_socket = cur.get('ipc_socket')
-            self._active_playback_info = dict(cur)
-            self._active_playback_info.pop('process', None)
+            info = dict(cur)
+            info.pop('process', None)
+            self._active_playback_info = info
         else:
             self.playback_process = None
             self._active_mpv_ipc_socket = None
             self._active_playback_info = None
 
+    def _sync_current_playback_aliases_locked(self) -> None:
+        self._apply_active_session_aliases(self._session_manager.active_record_locked())
+
     def _register_playback_session(self, session_id: int, entry: dict[str, Any]) -> None:
-        with self._playback_sessions_lock:
-            rec = dict(entry)
-            rec['session_id'] = int(session_id)
-            self._playback_sessions[int(session_id)] = rec
-            self.current_playback_session_id = int(session_id)
-            self._sync_current_playback_aliases_locked()
+        cur = self._session_manager.register(session_id, entry)
+        self._apply_active_session_aliases(cur)
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.on_session_started(session_id, entry)
 
     def _update_playback_session(self, session_id: int | None, **fields: Any) -> None:
-        if session_id is None:
-            return
-        with self._playback_sessions_lock:
-            rec = self._playback_sessions.get(int(session_id))
-            if rec is None:
-                return
-            for key, val in fields.items():
-                if val is not None:
-                    rec[key] = val
-            if int(session_id) == getattr(self, 'current_playback_session_id', None):
-                self._sync_current_playback_aliases_locked()
+        was_current, cur = self._session_manager.update(session_id, **fields)
+        if was_current:
+            self._apply_active_session_aliases(cur)
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.on_session_updated(session_id, **fields)
 
     def _unregister_playback_session(self, session_id: int | None) -> dict[str, Any] | None:
-        if session_id is None:
-            return None
-        with self._playback_sessions_lock:
-            removed = self._playback_sessions.pop(int(session_id), None)
-            if int(session_id) == getattr(self, 'current_playback_session_id', None):
-                self.current_playback_session_id = max(self._playback_sessions) if self._playback_sessions else None
-            self._sync_current_playback_aliases_locked()
-            return removed
+        removed, cur = self._session_manager.unregister(session_id)
+        self._apply_active_session_aliases(cur)
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.on_session_ended(session_id)
+        return removed
 
     def _playback_sessions_snapshot(self) -> list[dict[str, Any]]:
-        with self._playback_sessions_lock:
-            return [dict(self._playback_sessions[sid]) for sid in sorted(self._playback_sessions)]
+        return self._session_manager.snapshot_all()
 
     def _get_playback_session_snapshot(self, session_id: Any = None) -> dict[str, Any] | None:
-        with self._playback_sessions_lock:
-            if session_id is not None and str(session_id).lower() != 'all':
-                try:
-                    target_id = int(session_id)
-                except (TypeError, ValueError) as exc:
-                    raise ValueError(f'session_id inválido: {session_id}') from exc
-                rec = self._playback_sessions.get(target_id)
-                return dict(rec) if rec is not None else None
-            cur_id = getattr(self, 'current_playback_session_id', None)
-            if cur_id is not None and cur_id in self._playback_sessions:
-                return dict(self._playback_sessions[cur_id])
-            if self._playback_sessions:
-                return dict(self._playback_sessions[max(self._playback_sessions)])
-            return None
+        return self._session_manager.snapshot_one(session_id)
 
     def _build_player_state(self, sess: dict[str, Any], current_id: int | None) -> dict[str, Any]:
-        sid = int(sess['session_id'])
-        ipc_sock = str(sess.get('ipc_socket') or '').strip() or None
-        proc = sess.get('process')
-        proc_alive = proc is None or proc.poll() is None
-        started_at = float(sess.get('started_at') or time.time())
-        elapsed_seconds = round(max(0.0, time.time() - started_at), 1)
-        phase = str(sess.get('phase') or 'loading')
-        status_text = str(sess.get('status_text') or '')
-
-        live_mpv: dict[str, Any] | None = None
-        ipc_ready = bool(ipc_sock and os.path.exists(ipc_sock))
-        if ipc_sock and (ipc_ready or not proc):
-            try:
-                live_mpv = app_control.query_mpv_status(ipc_sock)
-                ipc_ready = True
-                if phase == 'loading':
-                    phase = 'playing'
-            except Exception:
-                live_mpv = None
-                ipc_ready = False
-
-        base: dict[str, Any] = {
-            'session_id': sid,
-            'is_current': sid == current_id,
-            'pid': sess.get('pid') or (getattr(proc, 'pid', None) if proc is not None else None),
-            'process_alive': proc_alive,
-            'title': sess.get('title'),
-            'episode_number': sess.get('episode_number'),
-            'anime_id': sess.get('anime_id'),
-            'file_name': sess.get('file_name'),
-            'stream_url': sess.get('stream_url'),
-            'proxy_stream_url': sess.get('proxy_stream_url'),
-            'magnet': sess.get('magnet'),
-            'file_index': sess.get('file_index'),
-            'is_local': bool(sess.get('is_local')),
-            'direct_stream': bool(sess.get('direct_stream')),
-            'phase': phase,
-            'status_text': status_text,
-            'elapsed_seconds': elapsed_seconds,
-            'ipc_ready': ipc_ready,
-            'ipc_socket': ipc_sock,
-        }
-        if live_mpv is not None:
-            base.update(live_mpv)
-        else:
-            base['position'] = sess.get('position')
-            base['duration'] = sess.get('duration')
-            base['percent'] = sess.get('percent')
-            if proc_alive and not ipc_ready:
-                base['loading_note'] = (
-                    'mpv ainda está iniciando ou conectando ao stream — '
-                    'torrents e links remotos podem levar de 10s a 60s para abrir o IPC.'
-                )
-        return base
+        return self._session_manager.build_player_state(sess, current_id)
 
     def _run_on_gtk_main(self, fn: Callable[[], dict[str, Any]], *, timeout: float = 15.0) -> dict[str, Any]:
+        # Marshal GTK mutations onto the main thread and block the caller until completion.
         if threading.current_thread() is threading.main_thread():
             return fn()
         box: dict[str, Any] = {}
@@ -551,25 +618,12 @@ class AnimeApp(
         }
 
     def _assemble_live_state(self, ui_snap: dict[str, Any]) -> dict[str, Any]:
-        sessions = self._playback_sessions_snapshot()
-        cur_id = getattr(self, 'current_playback_session_id', None)
-        players = [self._build_player_state(sess, cur_id) for sess in sessions]
-        if not players:
-            legacy_sock = getattr(self, '_active_mpv_ipc_socket', None)
-            legacy_info = getattr(self, '_active_playback_info', None)
-            if legacy_sock or isinstance(legacy_info, dict):
-                pseudo = dict(legacy_info or {})
-                pseudo.setdefault('session_id', cur_id or 1)
-                pseudo.setdefault('ipc_socket', legacy_sock)
-                pseudo.setdefault('process', getattr(self, 'playback_process', None))
-                players.append(self._build_player_state(pseudo, cur_id or 1))
-        current_player = next((p for p in players if p.get('is_current')), players[-1] if players else None)
-        return {
-            **ui_snap,
-            'player_count': len(players),
-            'players': players,
-            'playback': current_player,
-        }
+        return self._session_manager.assemble_live_state(
+            ui_snap,
+            legacy_sock=getattr(self, '_active_mpv_ipc_socket', None),
+            legacy_info=getattr(self, '_active_playback_info', None),
+            legacy_proc=getattr(self, 'playback_process', None),
+        )
 
     def _execute_stop_control(self, ctrl: str, target_sid: Any) -> dict[str, Any]:
         if ctrl == 'stop_all' or str(target_sid or '').lower() == 'all':
@@ -585,70 +639,14 @@ class AnimeApp(
         session_id: Any = None,
         wait_seconds: Any = None,
     ) -> dict[str, Any]:
-        sess = self._get_playback_session_snapshot(session_id)
-        if sess is None:
-            legacy_sock = getattr(self, '_active_mpv_ipc_socket', None)
-            if not legacy_sock:
-                raise RuntimeError('Nenhum reprodutor mpv ativo no momento.')
-            sess = {
-                'session_id': getattr(self, 'current_playback_session_id', 1) or 1,
-                'ipc_socket': legacy_sock,
-                'process': getattr(self, 'playback_process', None),
-                'phase': 'playing',
-                'status_text': '',
-                'started_at': time.time(),
-            }
-        sid = int(sess['session_id'])
-        ipc_sock = str(sess.get('ipc_socket') or '').strip() or None
-        proc = sess.get('process')
-        if not ipc_sock:
-            raise RuntimeError(f'Sessão #{sid} não possui socket IPC configurado.')
-
-        if wait_seconds is None:
-            eff_wait = 2.0 if str(sess.get('phase') or '') == 'loading' else 0.0
-        else:
-            eff_wait = max(0.0, min(30.0, float(wait_seconds)))
-
-        if not os.path.exists(ipc_sock) and eff_wait > 0.0 and threading.current_thread() is not threading.main_thread():
-            deadline = time.monotonic() + eff_wait
-            while not os.path.exists(ipc_sock) and time.monotonic() < deadline:
-                if proc is not None and proc.poll() is not None:
-                    break
-                time.sleep(0.2)
-
-        if not os.path.exists(ipc_sock):
-            latest = self._get_playback_session_snapshot(sid) or sess
-            started_at = float(latest.get('started_at') or time.time())
-            elapsed = max(0.0, time.time() - started_at)
-            status_txt = str(latest.get('status_text') or 'Conectando ao stream…')
-            if proc is None or proc.poll() is None:
-                raise RuntimeError(
-                    f'Player (sessão #{sid}) ainda está carregando há {elapsed:.0f}s: "{status_txt}". '
-                    'Streams de torrent/Internet Archive podem levar 10–60s para abrir o mpv; aguarde ou consulte get_app_state.'
-                )
-            raise RuntimeError(f'O reprodutor da sessão #{sid} foi encerrado antes de abrir o IPC.')
-
-        if ctrl == 'get_status':
-            return {'session_id': sid, **app_control.query_mpv_status(ipc_sock)}
-        if ctrl == 'pause':
-            app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'pause', True])
-        elif ctrl == 'resume':
-            app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'pause', False])
-        elif ctrl == 'toggle_pause':
-            app_control.send_mpv_ipc_command(ipc_sock, ['cycle', 'pause'])
-        elif ctrl == 'seek':
-            app_control.send_mpv_ipc_command(ipc_sock, ['seek', float(value or 0), 'relative'])
-        elif ctrl == 'seek_absolute':
-            app_control.send_mpv_ipc_command(ipc_sock, ['seek', float(value or 0), 'absolute'])
-        elif ctrl == 'set_subtitle_sid':
-            arg = int(value) if value not in (None, 'no', 'auto') else (value or 'auto')
-            app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'sid', arg])
-        elif ctrl == 'set_secondary_sid':
-            arg = int(value) if value not in (None, 'no', 'auto') else (value or 'no')
-            app_control.send_mpv_ipc_command(ipc_sock, ['set_property', 'secondary-sid', arg])
-        else:
-            raise ValueError(f'Ação desconhecida para player_control: {ctrl}')
-        return {'session_id': sid, **app_control.query_mpv_status(ipc_sock)}
+        return self._session_manager.execute_ipc_control(
+            ctrl,
+            value,
+            session_id=session_id,
+            wait_seconds=wait_seconds,
+            legacy_sock=getattr(self, '_active_mpv_ipc_socket', None),
+            legacy_proc=getattr(self, 'playback_process', None),
+        )
 
     def _execute_live_control_on_main(self, action: str, params: dict[str, Any]) -> dict[str, Any]:
         if action == 'get_state':
@@ -701,7 +699,7 @@ class AnimeApp(
             return {'status': 'started', 'download_hash': dl_hash}
 
         if action == 'play_episode':
-            from .services import downloader as _dl_svc
+            from .services.sources import downloader as _dl_svc
             if params.get('close_existing'):
                 self.terminate_all_playback_sessions()
             raw_file_path = params.get('file_path')
@@ -777,9 +775,11 @@ class AnimeApp(
             'file_name': resolved.name,
         }
 
+    # Playback status banner & teardown
     def show_playback_status(self, title, status_text, process=None, session_id=None):
         self.playback_process = process
         self.current_playback_session_id = session_id
+        self._playback_banner_session_id = session_id
         if getattr(self, 'playback_dismiss_timeout', 0):
             GLib.source_remove(self.playback_dismiss_timeout)
             self.playback_dismiss_timeout = 0
@@ -791,7 +791,8 @@ class AnimeApp(
         self.playback_revealer.set_reveal_child(True)
 
     def update_playback_status(self, status_text, is_playing=False, session_id=None):
-        if session_id is not None and session_id != self.current_playback_session_id:
+        banner_sid = getattr(self, '_playback_banner_session_id', None)
+        if session_id is not None and session_id != banner_sid:
             return False
         self.playback_status_label.set_text(status_text)
         if is_playing:
@@ -806,24 +807,20 @@ class AnimeApp(
         return False
 
     def dismiss_playback_status(self, session_id=None):
-        if session_id is not None and session_id != self.current_playback_session_id:
+        banner_sid = getattr(self, '_playback_banner_session_id', None)
+        if session_id is not None and session_id != banner_sid:
             return False
+        if getattr(self, 'playback_dismiss_timeout', 0):
+            GLib.source_remove(self.playback_dismiss_timeout)
+            self.playback_dismiss_timeout = 0
+        self._playback_banner_session_id = None
+        self.playback_spinner.stop()
         self.playback_revealer.set_reveal_child(False)
-        self.playback_dismiss_timeout = 0
         self._loading_direct_url = None
         return False
 
-    @staticmethod
-    def _terminate_process_group(proc) -> None:
-        if not proc:
-            return
-        try:
-            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-        except OSError:
-            try:
-                proc.terminate()
-            except OSError:
-                pass
+    def _terminate_process_group(self, proc) -> None:
+        self._session_manager.terminate_process_group(proc)
 
     def terminate_playback_session(self, session_id: int | None = None) -> dict[str, Any]:
         sess = self._get_playback_session_snapshot(session_id)
@@ -831,6 +828,8 @@ class AnimeApp(
             proc = self.playback_process
             cur_sid = self.current_playback_session_id
             if proc is None:
+                if session_id is None or session_id == getattr(self, '_playback_banner_session_id', None):
+                    self.dismiss_playback_status()
                 return {'stopped': False, 'reason': 'Nenhuma sessão de reprodução ativa.', 'remaining_players': 0}
             if cur_sid:
                 self.cancelled_playback_sessions.add(cur_sid)
@@ -849,7 +848,7 @@ class AnimeApp(
         removed = self._unregister_playback_session(target_sid)
         proc = (removed or sess).get('process')
         self._terminate_process_group(proc)
-        if not self._playback_sessions:
+        if not self._playback_sessions or target_sid == getattr(self, '_playback_banner_session_id', None):
             self.dismiss_playback_status()
         remaining = len(self._playback_sessions_snapshot())
         self.show_notice('Reprodução cancelada.')
@@ -880,8 +879,14 @@ class AnimeApp(
         return {'stopped': bool(closed_ids), 'closed_session_ids': closed_ids, 'remaining_players': 0}
 
     def cancel_current_playback(self):
-        return self.terminate_playback_session(self.current_playback_session_id)
+        target_sid = getattr(self, '_playback_banner_session_id', None)
+        if target_sid is None:
+            target_sid = self.current_playback_session_id
+        result = self.terminate_playback_session(target_sid)
+        self.dismiss_playback_status()
+        return result
 
+    # Settings dialog, language reload & integrations
     def show_settings(self):
         existing = getattr(self, 'settings_window', None)
         if existing is not None and existing.get_visible():
@@ -914,23 +919,68 @@ class AnimeApp(
         self.watched_threshold_spin.set_value(settings.watched_threshold_percent())
         self.watched_threshold_spin.connect('value-changed', self.watched_threshold_changed)
 
+        discord_rpc_switch = builder.get_object('discord_rpc_switch')
+        discord_rpc_show_paused_row = builder.get_object('discord_rpc_show_paused_row')
+        discord_rpc_show_paused_switch = builder.get_object('discord_rpc_show_paused_switch')
+        discord_rpc_episode_cover_row = builder.get_object('discord_rpc_episode_cover_row')
+        discord_rpc_episode_cover_switch = builder.get_object('discord_rpc_episode_cover_switch')
+        discord_rpc_anilist_button_row = builder.get_object('discord_rpc_anilist_button_row')
+        discord_rpc_anilist_button_switch = builder.get_object('discord_rpc_anilist_button_switch')
+        if discord_rpc_switch is not None:
+            rpc_enabled = settings.discord_rpc_enabled()
+            discord_rpc_switch.set_active(rpc_enabled)
+            discord_rpc_switch.connect(
+                'notify::active',
+                lambda sw, *_: self.discord_rpc_changed(
+                    sw,
+                    discord_rpc_show_paused_row,
+                    discord_rpc_episode_cover_row,
+                    discord_rpc_anilist_button_row,
+                ),
+            )
+            if discord_rpc_show_paused_row is not None:
+                discord_rpc_show_paused_row.set_sensitive(rpc_enabled)
+            if discord_rpc_episode_cover_row is not None:
+                discord_rpc_episode_cover_row.set_sensitive(rpc_enabled)
+            if discord_rpc_anilist_button_row is not None:
+                discord_rpc_anilist_button_row.set_sensitive(rpc_enabled)
+        if discord_rpc_show_paused_switch is not None:
+            discord_rpc_show_paused_switch.set_active(settings.discord_rpc_show_paused())
+            discord_rpc_show_paused_switch.connect('notify::active', self.discord_rpc_show_paused_changed)
+        if discord_rpc_episode_cover_switch is not None:
+            discord_rpc_episode_cover_switch.set_active(settings.discord_rpc_use_episode_cover())
+            discord_rpc_episode_cover_switch.connect('notify::active', self.discord_rpc_episode_cover_changed)
+        if discord_rpc_anilist_button_switch is not None:
+            discord_rpc_anilist_button_switch.set_active(settings.discord_rpc_show_anilist_button())
+            discord_rpc_anilist_button_switch.connect('notify::active', self.discord_rpc_anilist_button_changed)
+
         downloads_row = builder.get_object('downloads_dir_row')
-        downloads_row.set_subtitle(str(settings.downloads_directory()))
-        builder.get_object('choose_downloads_dir_button').connect(
-            'clicked', lambda *_: self.choose_downloads_directory(window, downloads_row)
-        )
-        builder.get_object('reset_downloads_dir_button').connect(
-            'clicked', lambda *_: self.reset_downloads_directory(downloads_row)
-        )
+        if downloads_row is not None:
+            downloads_row.set_subtitle(str(settings.downloads_directory()))
+        choose_downloads_btn = builder.get_object('choose_downloads_dir_button')
+        if choose_downloads_btn is not None:
+            choose_downloads_btn.connect(
+                'clicked', lambda *_: self.choose_downloads_directory(window, downloads_row)
+            )
+        reset_downloads_btn = builder.get_object('reset_downloads_dir_button')
+        if reset_downloads_btn is not None:
+            reset_downloads_btn.connect(
+                'clicked', lambda *_: self.reset_downloads_directory(downloads_row)
+            )
 
         temp_row = builder.get_object('temp_dir_row')
-        temp_row.set_subtitle(str(settings.temporary_directory()))
-        builder.get_object('choose_temp_dir_button').connect(
-            'clicked', lambda *_: self.choose_temporary_directory(window, temp_row)
-        )
-        builder.get_object('reset_temp_dir_button').connect(
-            'clicked', lambda *_: self.reset_temporary_directory(temp_row)
-        )
+        if temp_row is not None:
+            temp_row.set_subtitle(str(settings.temporary_directory()))
+        choose_temp_btn = builder.get_object('choose_temp_dir_button')
+        if choose_temp_btn is not None:
+            choose_temp_btn.connect(
+                'clicked', lambda *_: self.choose_temporary_directory(window, temp_row)
+            )
+        reset_temp_btn = builder.get_object('reset_temp_dir_button')
+        if reset_temp_btn is not None:
+            reset_temp_btn.connect(
+                'clicked', lambda *_: self.reset_temporary_directory(temp_row)
+            )
 
         credentials = settings.lastfm_credentials()
         self.lastfm_api_key_entry.set_text(credentials['api_key'])
@@ -953,7 +1003,7 @@ class AnimeApp(
         optional_tools_row = builder.get_object('optional_tools_row')
 
         if optional_tools_row is not None:
-            from .services import media_probe as _mp
+            from .services.subtitles import media_probe as _mp
             has_songrec = bool(_mp.find_songrec())
             has_ffprobe = bool(_mp.find_ffprobe())
             has_ffmpeg = bool(_mp.find_ffmpeg())
@@ -1023,6 +1073,7 @@ class AnimeApp(
         settings_window = getattr(self, 'settings_window', None)
         if settings_window:
             settings_window.close()
+        # Rebuild the main window in place so newly translated Blueprint templates take effect.
         self._reloading_window = True
         try:
             self.window.close()
@@ -1061,6 +1112,63 @@ class AnimeApp(
             settings.set_watched_threshold_percent(int(spin.get_value()))
         except (OSError, ValueError) as error:
             self.show_notice(tr(f'Não foi possível salvar a configuração de reprodução: {error}'))
+
+    def discord_rpc_changed(
+        self,
+        switch,
+        show_paused_row=None,
+        episode_cover_row=None,
+        anilist_button_row=None,
+        *_args,
+    ):
+        enabled = bool(switch.get_active())
+        try:
+            settings.set_discord_rpc_enabled(enabled)
+        except OSError as error:
+            self.show_notice(tr(f'Não foi possível salvar a configuração do Discord Rich Presence: {error}'))
+            return
+        if show_paused_row is not None:
+            show_paused_row.set_sensitive(enabled)
+        if episode_cover_row is not None:
+            episode_cover_row.set_sensitive(enabled)
+        if anilist_button_row is not None:
+            anilist_button_row.set_sensitive(enabled)
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.set_enabled(enabled)
+
+    def discord_rpc_show_paused_changed(self, switch, *_args):
+        show_paused = bool(switch.get_active())
+        try:
+            settings.set_discord_rpc_show_paused(show_paused)
+        except OSError as error:
+            self.show_notice(tr(f'Não foi possível salvar a configuração do Discord Rich Presence: {error}'))
+            return
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.set_show_when_paused(show_paused)
+
+    def discord_rpc_episode_cover_changed(self, switch, *_args):
+        use_episode_cover = bool(switch.get_active())
+        try:
+            settings.set_discord_rpc_use_episode_cover(use_episode_cover)
+        except OSError as error:
+            self.show_notice(tr(f'Não foi possível salvar a configuração do Discord Rich Presence: {error}'))
+            return
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.set_use_episode_cover(use_episode_cover)
+
+    def discord_rpc_anilist_button_changed(self, switch, *_args):
+        show_button = bool(switch.get_active())
+        try:
+            settings.set_discord_rpc_show_anilist_button(show_button)
+        except OSError as error:
+            self.show_notice(tr(f'Não foi possível salvar a configuração do Discord Rich Presence: {error}'))
+            return
+        controller = getattr(self, '_discord_presence', None)
+        if controller is not None:
+            controller.set_show_anilist_button(show_button)
 
     @staticmethod
     def lastfm_status_text(credentials):
@@ -1160,6 +1268,7 @@ class AnimeApp(
         self.lastfm_finish_button.set_sensitive(True)
         return False
 
+    # Directory pickers & sidebar navigation
     def choose_temporary_directory(self, parent, row):
         chooser = Gtk.FileChooserNative.new(
             tr('Escolher pasta para vídeos temporários'), parent,
@@ -1315,6 +1424,7 @@ class AnimeApp(
             self.sidebar_revealer.set_reveal_child(True)
         start = self.sidebar_paned.get_position()
         started_at = GLib.get_monotonic_time()
+        # Ease out cubic over 220ms using ~60fps GLib timeouts.
         duration = 220_000
         self.sidebar_animating = True
 
@@ -1349,6 +1459,7 @@ class AnimeApp(
             self.sidebar_position = position
 
 
+# Entry point (GUI or headless MCP server)
 def main(argv=None):
     argv = list(sys.argv if argv is None else argv)
     if '--mcp-http' in argv[1:]:
@@ -1359,7 +1470,10 @@ def main(argv=None):
         return mcp_main([a for a in argv[1:] if a != '--mcp'])
     Adw.init()
     app = AnimeApp(smoke='--smoke-test' in argv)
-    status = app.run([argv[0]])
+    try:
+        status = app.run([argv[0]])
+    except KeyboardInterrupt:
+        return 130
     if app.smoke_error:
         print(f'Bundled GTK icon smoke test failed: {app.smoke_error}', file=sys.stderr)
         return 1

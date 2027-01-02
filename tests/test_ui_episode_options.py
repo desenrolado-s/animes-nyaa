@@ -44,7 +44,8 @@ def _collect_widgets_by_id(root) -> dict:
 
 class EpisodeOptionsUITests(BaseUITestCase):
     def test_concurrent_download_local_reuse_and_episode_options_multisubs(self):
-        from anime.services import downloader, media_probe
+        from anime.services.sources import BatchFile, BatchItem, downloader
+        from anime.services.subtitles import media_probe
         from anime.ui import results_ui
         from anime.ui.i18n import tr
 
@@ -98,8 +99,8 @@ class EpisodeOptionsUITests(BaseUITestCase):
             try:
                 url = 'https://archive.org/download/monster-ptbr/ep11.mkv'
                 local_http_url = f'http://127.0.0.1:{port}/ep11.mkv'
-                files = [{'name': 'Monster - Chapter 11.mkv', 'size': '10 KB', 'index': 0, 'url': local_http_url}]
-                batch = {'title': 'Monster Archive', 'magnet': 'https://archive.org/details/monster-ptbr', 'source_type': 'archive'}
+                files = [BatchFile(name='Monster - Chapter 11.mkv', size='10 KB', index=0, url=local_http_url)]
+                batch = BatchItem(title='Monster Archive', magnet='https://archive.org/details/monster-ptbr', source_type='archive')
                 self.app.finish_batch_episodes(files, None, batch)
 
                 # Simulate an independent active download to verify concurrency isolation
@@ -230,7 +231,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
                 custom_srt.write_text('1\n00:00:05,000 --> 00:00:08,000\nCustom OP\n', encoding='utf-8')
                 downloader.register_custom_subtitle(
                     custom_srt,
-                    magnet=batch['magnet'],
+                    magnet=batch.magnet,
                     file_index=0,
                     file_name='Monster - Chapter 11.mkv',
                     stream_url=local_http_url,
@@ -245,7 +246,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
                     self.app.play_item(
                         {
                             'title': 'Monster - Chapter 11.mkv',
-                            'magnet': batch['magnet'],
+                            'magnet': batch.magnet,
                             'stream_url': local_http_url,
                         },
                         file_index=0,
@@ -270,7 +271,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
                     self.assertIn('--secondary-sid=2', dual_cmd)
                     self.assertIn('--secondary-sub-pos=100', dual_cmd)
                 downloader.remove_custom_subtitle(
-                    magnet=batch['magnet'], file_index=0, file_name='Monster - Chapter 11.mkv',
+                    magnet=batch.magnet, file_index=0, file_name='Monster - Chapter 11.mkv',
                     stream_url=local_http_url, delete_file=True,
                 )
                 self.assertEqual(
@@ -281,7 +282,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
                 self.assertEqual(url.startswith('https://'), True)
                 self.app.cancel_active_download('other-dl')
                 downloader.remove_download_record(
-                    magnet=batch['magnet'], file_index=0, file_name='Monster - Chapter 11.mkv',
+                    magnet=batch.magnet, file_index=0, file_name='Monster - Chapter 11.mkv',
                     stream_url=local_http_url, delete_file=True,
                 )
             finally:
@@ -289,7 +290,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
                 srv.server_close()
 
     def test_episode_options_op_ed_combos_and_separate_target_merge(self):
-        from anime.services import downloader
+        from anime.services.sources import downloader
 
         fake_probe = {
             'subtitle_tracks': [
@@ -309,7 +310,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
 
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(Path, 'home', return_value=Path(home)), \
-                patch('anime.services.media_probe.probe_media', return_value=fake_probe), \
+                patch('anime.services.subtitles.media_probe.probe_media', return_value=fake_probe), \
                 patch('anime.services.lastfm.episode_themes_by_role', return_value={}):
             self.app.open_episode_options(
                 item,
@@ -390,7 +391,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
             mkv = Path(home) / 'Monster - Chapter 14.mkv'
             mkv.write_bytes(b'x')
             url = 'https://archive.org/download/monster/Monster%20-%20Chapter%2014.mkv'
-            with patch('anime.services.media_probe.probe_media', side_effect=slow_probe), \
+            with patch('anime.services.subtitles.media_probe.probe_media', side_effect=slow_probe), \
                     patch('anime.services.lastfm.episode_themes_by_role', return_value={}), \
                     patch.object(self.app, 'find_downloaded_episode', return_value=mkv):
                 self.app.open_episode_options(
@@ -452,12 +453,12 @@ class EpisodeOptionsUITests(BaseUITestCase):
                     'srt_text': '1\n00:00:01,000 --> 00:00:05,000\n[OP Linha 1]\n',
                 }
 
-            with patch('anime.services.media_probe.probe_media', return_value=fake_probe), \
+            with patch('anime.services.subtitles.media_probe.probe_media', return_value=fake_probe), \
                     patch('anime.services.lastfm.episode_themes_by_role', return_value={}), \
-                    patch('anime.services.media_probe.find_songrec', return_value='/usr/bin/songrec'), \
-                    patch('anime.services.media_probe.extract_audio_segment', side_effect=slow_extract), \
-                    patch('anime.services.media_probe.identify_song_with_songrec', side_effect=fake_songrec), \
-                    patch('anime.services.media_probe.build_segment_timing_report', side_effect=fake_timing_report), \
+                    patch('anime.services.subtitles.media_probe.find_songrec', return_value='/usr/bin/songrec'), \
+                    patch('anime.services.subtitles.media_probe.extract_audio_segment', side_effect=slow_extract), \
+                    patch('anime.services.subtitles.media_probe.identify_song_with_songrec', side_effect=fake_songrec), \
+                    patch('anime.services.subtitles.media_probe.build_segment_timing_report', side_effect=fake_timing_report), \
                     patch.object(self.app, 'find_downloaded_episode', return_value=None):
                 self.app.open_episode_options(
                     {'title': 'Monster - Chapter 14.mkv', 'stream_url': url},
@@ -510,7 +511,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
                 _flush_events(rounds=4)
 
     def test_episode_options_ed_overlay_keeps_embedded_episode_subtitles_active(self):
-        from anime.services import downloader
+        from anime.services.sources import downloader
 
         fake_probe = {
             'subtitle_tracks': [
@@ -530,7 +531,7 @@ class EpisodeOptionsUITests(BaseUITestCase):
 
         with tempfile.TemporaryDirectory() as home, \
                 patch.object(Path, 'home', return_value=Path(home)), \
-                patch('anime.services.media_probe.probe_media', return_value=fake_probe), \
+                patch('anime.services.subtitles.media_probe.probe_media', return_value=fake_probe), \
                 patch('anime.services.lastfm.episode_themes_by_role', return_value={}):
             self.app.open_episode_options(
                 item,
@@ -608,13 +609,13 @@ class EpisodeOptionsUITests(BaseUITestCase):
                 'srt_text': '1\n00:00:00,000 --> 00:00:05,000\n[Legenda]\n',
             }
             with (
-                patch('anime.services.torrent.acquire_torrent_stream_url', return_value=bridge_url) as mock_acq,
-                patch('anime.services.torrent.release_torrent_stream') as mock_rel,
-                patch('anime.services.media_probe.probe_media', return_value=fake_probe) as mock_probe,
-                patch('anime.services.media_probe.extract_audio_segment', return_value=audio_wav) as mock_audio,
-                patch('anime.services.media_probe.find_songrec', return_value='/usr/bin/songrec'),
-                patch('anime.services.media_probe.identify_song_with_songrec', return_value={'label': 'Kuniaki Haishima - Grain'}),
-                patch('anime.services.media_probe.build_segment_timing_report', return_value=fake_report) as mock_report,
+                patch('anime.services.sources.torrent.acquire_torrent_stream_url', return_value=bridge_url) as mock_acq,
+                patch('anime.services.sources.torrent.release_torrent_stream') as mock_rel,
+                patch('anime.services.subtitles.media_probe.probe_media', return_value=fake_probe) as mock_probe,
+                patch('anime.services.subtitles.media_probe.extract_audio_segment', return_value=audio_wav) as mock_audio,
+                patch('anime.services.subtitles.media_probe.find_songrec', return_value='/usr/bin/songrec'),
+                patch('anime.services.subtitles.media_probe.identify_song_with_songrec', return_value={'label': 'Kuniaki Haishima - Grain'}),
+                patch('anime.services.subtitles.media_probe.build_segment_timing_report', return_value=fake_report) as mock_report,
                 patch('anime.services.lastfm.episode_themes_by_role', return_value={}),
                 patch.object(Gdk.Clipboard, 'set', side_effect=lambda *args: copied.append(args[-1])),
                 patch.object(self.app, 'find_downloaded_episode', return_value=None),

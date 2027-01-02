@@ -1,7 +1,13 @@
 """Persistent local watch history."""
+from __future__ import annotations
+
+from collections.abc import Mapping
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Any
+
+from ..services.sources.models import BatchItem, item_get
 
 
 def history_path():
@@ -16,12 +22,22 @@ def load():
         return []
 
 
-def record(item, anime=None, file_index=None, file_name=None, episode_number=None, stream_url=None):
+def record(
+    item: BatchItem | Mapping[str, Any],
+    anime: Mapping[str, Any] | None = None,
+    file_index: int | None = None,
+    file_name: str | None = None,
+    episode_number: int | None = None,
+    stream_url: str | None = None,
+) -> None:
     rows = load()
-    entry = {
-        'title': (anime or {}).get('display_title') or item['title'],
-        'release': item.get('release') or item['title'], 'magnet': item['magnet'],
-        'size': item.get('size', ''),
+    title = item_get(item, 'title', '')
+    magnet = item_get(item, 'magnet', '')
+    entry: dict[str, Any] = {
+        'title': (anime or {}).get('display_title') or title,
+        'release': item_get(item, 'release') or title,
+        'magnet': magnet,
+        'size': item_get(item, 'size', ''),
         'watched_at': datetime.now(timezone.utc).isoformat(),
     }
     if stream_url:
@@ -35,11 +51,11 @@ def record(item, anime=None, file_index=None, file_name=None, episode_number=Non
     if anime and anime.get('id'):
         entry['anilist_id'] = anime['id']
     if (anime or {}).get('coverImage'):
-        entry['cover_url'] = (anime['coverImage'] or {}).get('medium')
-    elif item.get('cover_url'):
-        entry['cover_url'] = item['cover_url']
-    if not entry.get('anilist_id') and item.get('anilist_id'):
-        entry['anilist_id'] = item['anilist_id']
+        entry['cover_url'] = ((anime or {}).get('coverImage') or {}).get('medium')
+    elif item_get(item, 'cover_url'):
+        entry['cover_url'] = item_get(item, 'cover_url')
+    if not entry.get('anilist_id') and item_get(item, 'anilist_id'):
+        entry['anilist_id'] = item_get(item, 'anilist_id')
     rows = [row for row in rows if not (
         row.get('magnet') == entry['magnet'] and
         row.get('file_index') == entry.get('file_index')
@@ -62,11 +78,17 @@ def clear():
     _write([])
 
 
-def update_position(item, file_index=None, stream_url=None, position=None, duration=None):
+def update_position(
+    item: BatchItem | Mapping[str, Any] | None,
+    file_index: int | None = None,
+    stream_url: str | None = None,
+    position: float | None = None,
+    duration: float | None = None,
+) -> bool:
     """Update or clear the saved playback position on the matching history entry."""
     rows = load()
-    magnet = item.get('magnet') if isinstance(item, dict) else None
-    target_url = stream_url or (item.get('stream_url') if isinstance(item, dict) else None)
+    magnet = item_get(item, 'magnet')
+    target_url = stream_url or item_get(item, 'stream_url')
     changed = False
     for row in rows:
         same_url = bool(target_url and row.get('stream_url') == target_url)

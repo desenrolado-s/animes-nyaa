@@ -13,3 +13,5 @@ quote-style = "preserve"
 include = ["anime", "tests"]
 exclude = ["build", "dist", "rust", "**/__pycache__"]
 pythonVersion = "3.10"
+venvPath = "."
+venv = ".venv"

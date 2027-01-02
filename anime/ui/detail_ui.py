@@ -14,7 +14,9 @@ gi.require_version('Gdk', '4.0')
 gi.require_version('Gtk', '4.0')
 from gi.repository import Gdk, GLib, Gtk
 
-from ..services import anilist, archive, episode_titles, mal_sync, nyaa
+from ..services.mal import mal_sync
+from ..services.metadata import anilist, episode_titles
+from ..services.sources import archive, item_get, nyaa
 from ..storage import library, settings, watch_progress
 from .common import IMAGE_POOL, draw_vector_spinner
 from .i18n import tr
@@ -113,6 +115,7 @@ class DetailUI:
         batch_files_rendered: int
         batch_episode_rows: list[tuple[int, str, Adw.ActionRow, dict[str, Any]]]
 
+    # Anime page lifecycle & metadata fetching
     def build_anime_page(self: AnimeAppProtocol):
         builder = load_ui('anime_page')
         bind_widgets(
@@ -164,12 +167,21 @@ class DetailUI:
             'batch_loading_cancel_button',
             'batch_episode_heading',
             'batch_episode_count',
+            'batch_description_button',
             'batch_episode_search',
             'batch_episode_list',
             'batch_episode_scroll',
         )
 
         self.episode_tab_stack.add_named(self.build_results_page(), 'results')
+
+        batch_desc_btn = getattr(self, 'batch_description_button', None)
+        if batch_desc_btn is not None:
+            batch_desc_btn.connect(
+                'clicked',
+                lambda *_: self.open_torrent_description(getattr(self, 'selected_batch', None)),
+            )
+            self.set_pointer_cursor(batch_desc_btn)
 
         back_to_catalog = builder.get_object('back_to_catalog_button')
         back_to_catalog.connect('clicked', lambda *_: self.navigate_back())
@@ -271,8 +283,9 @@ class DetailUI:
             self._anime_origin_page = current_page
         elif not getattr(self, '_anime_origin_page', None):
             self._anime_origin_page = 'catalog'
-        self.current_anime = dict(media)
-        self.current_anime['display_title'] = anilist.display_title(media)
+        current = dict(media)
+        current['display_title'] = anilist.display_title(media)
+        self.current_anime = current
         seed_titles, seed_covers = anilist.streaming_episodes_metadata(media)
         self.current_episode_titles = seed_titles
         self.current_episode_covers = seed_covers
@@ -284,7 +297,7 @@ class DetailUI:
         # Gtk.SearchEntry synchronously emits 'search-changed' with '' when replacing
         # non-empty text, and also schedules a delayed emission for the new text.
         # Guard both so opening an anime never resets the catalog scroll position.
-        display_title = self.current_anime['display_title']
+        display_title = current['display_title']
         self._updating_query = True
         try:
             self.query.set_text(display_title)
@@ -292,7 +305,7 @@ class DetailUI:
             self._updating_query = False
         self._suppress_query_search_text = display_title
         self._suppress_query_search_until = GLib.get_monotonic_time() + 1_500_000
-        self.overview_title.set_text(self.current_anime['display_title'])
+        self.overview_title.set_text(display_title)
 
         count = anilist.episode_count(media)
         self.episode_count_label.set_text(tr(f'{count} eps.') if count else tr('Episódios'))
@@ -320,10 +333,11 @@ class DetailUI:
         self.fetch_episode_titles(media)
         self.queue_mal_sync(self.current_anime)
         self.stack.set_visible_child_name('anime')
-        self.show_notice(
+        self.show_notice_once(
+            'anime_overview',
             tr(f'{count} episódios no catálogo.')
             if count
-            else tr('AniList não informa o total de episódios; você ainda pode buscar batches.')
+            else tr('AniList não informa o total de episódios; você ainda pode buscar batches.'),
         )
 
     def fetch_episode_titles(self: AnimeAppProtocol, media):
@@ -384,15 +398,16 @@ class DetailUI:
         return tr(f'Episódio {number:02d}'), subtitle
 
     def finish_episode_titles(self: AnimeAppProtocol, media_id, titles, mal_id=None, covers=None):
-        if not self.current_anime or self.current_anime.get('id') != media_id:
+        anime = self.current_anime
+        if anime is None or anime.get('id') != media_id:
             return False
-        if mal_id and not self.current_anime.get('idMal'):
-            self.current_anime['idMal'] = mal_id
-            library.update_anime_metadata(self.current_anime)
+        if mal_id and not anime.get('idMal'):
+            anime['idMal'] = mal_id
+            library.update_anime_metadata(anime)
         self.current_episode_titles = titles or {}
         self.current_episode_covers = covers or {}
         self.current_episode_dates = episode_titles.get_cached_airdates(
-            mal_id=mal_id or self.current_anime.get('idMal'),
+            mal_id=mal_id or anime.get('idMal'),
             anilist_id=media_id,
         )
         watched = getattr(self, 'watched_episodes', set())
@@ -487,6 +502,7 @@ class DetailUI:
             self.anime_poster.set_paintable(None)
         return False
 
+    # Poster lightbox overlay
     def _ensure_poster_lightbox(self: AnimeAppProtocol):
         existing = getattr(self, '_poster_lightbox_revealer', None)
         if existing is not None:
@@ -596,9 +612,12 @@ class DetailUI:
         revealer.set_can_target(False)
         revealer.set_reveal_child(False)
 
+    # Paginated episode list & scroll loader
     def populate_episodes(self: AnimeAppProtocol, count):
         self.clear_list(self.episode_list)
-        self.episode_scroll.get_vadjustment().set_value(0)
+        vadj = self.episode_scroll.get_vadjustment()
+        if vadj is not None:
+            vadj.set_value(0)
         self.episode_rows = []
         self.episode_watched_badges = {}
         self.episode_cover_widgets = {}
@@ -612,7 +631,8 @@ class DetailUI:
         self.episode_rendered_count = 0
         self.episode_search.set_visible(bool(count))
         self.episode_content.set_visible_child_name('list' if count else 'empty')
-        self.episode_search.set_text('')
+        if self.episode_search.get_text():
+            self.episode_search.set_text('')
         self.load_more_episodes()
 
     def _connect_scroll_loader(self: AnimeAppProtocol, scroller, loader):
@@ -625,6 +645,7 @@ class DetailUI:
         adjustment.connect('changed', callback)
 
     def _queue_scroll_loader(self: AnimeAppProtocol, scroller, loader, key):
+        # Deduplicate pending idle callbacks because GtkAdjustment emits rapidly during scrolling.
         if key in self._scroll_loader_pending:
             return
         if not self._is_near_scroll_end(scroller):
@@ -721,6 +742,7 @@ class DetailUI:
         else:
             self.show_catalog()
 
+    # Episode context menu & watch progress sync
     def add_episode_context_menu(self: AnimeAppProtocol, row, number, above_numbers, file=None):
         row._episode_ctx = (number, above_numbers, file)  # type: ignore[attr-defined]
         gesture = Gtk.GestureClick.new()
@@ -772,13 +794,13 @@ class DetailUI:
         above_watched_btn.connect('clicked', self._change_episode_progress, popover, above, True)
 
         anime_id = (self.current_anime or {}).get('id')
-        batch_magnet = (getattr(self, 'selected_batch', None) or {}).get('magnet') if file else None
+        batch_magnet = item_get(getattr(self, 'selected_batch', None), 'magnet') if file else None
         resume_info = watch_progress.get_resume_position(
             anime_id=anime_id,
             episode_number=number,
             magnet=batch_magnet,
-            file_index=file.get('index') if isinstance(file, dict) else None,
-            stream_url=file.get('url') if isinstance(file, dict) else None,
+            file_index=item_get(file, 'index') if file is not None else None,
+            stream_url=item_get(file, 'url') if file is not None else None,
         )
         if resume_info is not None:
             box = popover.get_child()
@@ -812,13 +834,13 @@ class DetailUI:
 
     def _clear_episode_resume_position(self: AnimeAppProtocol, _button, popover, number, file=None):
         anime_id = (self.current_anime or {}).get('id')
-        batch = getattr(self, 'selected_batch', None) or {}
+        batch = getattr(self, 'selected_batch', None)
         watch_progress.clear_resume_position(
             anime_id=anime_id,
             episode_number=number,
-            magnet=batch.get('magnet') if file else None,
-            file_index=file.get('index') if isinstance(file, dict) else None,
-            stream_url=file.get('url') if isinstance(file, dict) else None,
+            magnet=item_get(batch, 'magnet') if file else None,
+            file_index=item_get(file, 'index') if file is not None else None,
+            stream_url=item_get(file, 'url') if file is not None else None,
         )
         self.refresh_watched_episodes()
         popover.popdown()
@@ -893,6 +915,8 @@ class DetailUI:
 
     def filter_episodes(self: AnimeAppProtocol, *_args):
         query = self.episode_search.get_text().strip().lower()
+        if not query and not getattr(self, 'episode_filter_query', '') and self.episode_rows:
+            return
         self.episode_filter_query = query
         count = getattr(self, 'episode_count', 0)
         titles = getattr(self, 'current_episode_titles', {})
@@ -908,7 +932,9 @@ class DetailUI:
             ]
         )
         self.clear_list(self.episode_list)
-        self.episode_scroll.get_vadjustment().set_value(0)
+        vadj = self.episode_scroll.get_vadjustment()
+        if vadj is not None:
+            vadj.set_value(0)
         self.episode_rows = []
         self.episode_watched_badges = {}
         self.episode_cover_widgets = {}
@@ -924,6 +950,7 @@ class DetailUI:
         ):
             self.show_saved_batches()
 
+    # Search, pasted batch link detection & spinner
     def search_episode(self: AnimeAppProtocol, number):
         self.search_mode = 'episode'
         self.active_episode = number
@@ -968,6 +995,7 @@ class DetailUI:
             return
         if batch_url == getattr(self, '_last_auto_batch_url', ''):
             return
+        # Debounce pasted Nyaa/Archive URLs (120ms) before triggering automatic batch lookup.
         self._cancel_batch_link_timer()
         self._last_auto_batch_url = batch_url
         self._batch_link_source = GLib.timeout_add(120, self._trigger_pasted_batch_link, batch_url)
@@ -1023,6 +1051,7 @@ class DetailUI:
         spinner = getattr(self, 'batch_loading_spinner', None)
         if spinner is None:
             return
+        # Drive the Cairo spinner from GTK's VSync frame clock instead of a fixed timer.
         if not getattr(self, '_batch_spinner_tick_id', 0):
             self._batch_spinner_start_us = 0
             self._batch_spinner_tick_id = spinner.add_tick_callback(self._on_batch_spinner_tick)

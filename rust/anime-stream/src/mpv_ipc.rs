@@ -2,9 +2,13 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
+use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::time::{interval, sleep};
+
+#[cfg(unix)]
+use tokio::net::UnixStream;
+#[cfg(windows)]
+use tokio::net::windows::named_pipe::ClientOptions;
 
 const MAX_CONNECT_ATTEMPTS: usize = 100;
 const RETRY_DELAY: Duration = Duration::from_millis(50);
@@ -12,13 +16,21 @@ const STARTUP_POLL_INTERVAL: Duration = Duration::from_millis(200);
 const PROGRESS_POLL_INTERVAL: Duration = Duration::from_secs(2);
 
 // NOTE: Keep socket path compact under temp_dir to stay within Linux's 108-byte sun_path limit.
+// On Windows, mpv --input-ipc-server uses named pipes under \\.\pipe\.
 #[must_use]
 pub fn make_ipc_socket_path() -> PathBuf {
     let pid = std::process::id();
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.subsec_nanos());
-    std::env::temp_dir().join(format!("nyaa-mpv-{pid}-{nanos:08x}.sock"))
+    #[cfg(windows)]
+    {
+        return PathBuf::from(format!(r"\\.\pipe\nyaa-mpv-{pid}-{nanos:08x}"));
+    }
+    #[cfg(not(windows))]
+    {
+        std::env::temp_dir().join(format!("nyaa-mpv-{pid}-{nanos:08x}.sock"))
+    }
 }
 
 #[must_use]
@@ -30,7 +42,7 @@ pub fn is_playback_started_line(line: &str) -> bool {
 
     if let Ok(msg) = serde_json::from_str::<Value>(trimmed) {
         if let Some(event) = msg.get("event").and_then(Value::as_str) {
-            if event == "playback-restart" || event == "file-loaded" {
+            if event == "playback-restart" {
                 return true;
             }
             if event == "property-change"
@@ -53,7 +65,9 @@ pub fn is_playback_started_line(line: &str) -> bool {
         }
     }
 
-    trimmed.contains("\"playback-restart\"") || trimmed.contains("\"file-loaded\"")
+    // Only treat playback-restart (not file-loaded) as started: file-loaded fires
+    // right after header parsing, before an initial --start seek buffers or maps the window.
+    trimmed.contains("\"playback-restart\"")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -101,7 +115,7 @@ where
         return;
     };
 
-    let (read_half, mut write_half) = stream.into_split();
+    let (read_half, mut write_half) = tokio::io::split(stream);
     let observe_cmds = concat!(
         "{\"command\":[\"observe_property\",1,\"time-pos\"]}\n",
         "{\"command\":[\"observe_property\",2,\"playback-time\"]}\n",
@@ -164,7 +178,7 @@ pub async fn watch_playback<FPlay, FProg, FEof>(
         return;
     };
 
-    let (read_half, mut write_half) = stream.into_split();
+    let (read_half, mut write_half) = tokio::io::split(stream);
     let observe_cmds = concat!(
         "{\"command\":[\"observe_property\",1,\"time-pos\"]}\n",
         "{\"command\":[\"observe_property\",2,\"playback-time\"]}\n",
@@ -255,7 +269,8 @@ pub async fn watch_playback<FPlay, FProg, FEof>(
     }
 }
 
-async fn connect_with_retry(socket_path: &Path) -> Option<UnixStream> {
+#[cfg(unix)]
+async fn connect_with_retry(socket_path: &Path) -> Option<impl AsyncRead + AsyncWrite + Unpin> {
     for _ in 0..MAX_CONNECT_ATTEMPTS {
         if let Ok(stream) = UnixStream::connect(socket_path).await {
             return Some(stream);
@@ -265,7 +280,18 @@ async fn connect_with_retry(socket_path: &Path) -> Option<UnixStream> {
     None
 }
 
-#[cfg(test)]
+#[cfg(windows)]
+async fn connect_with_retry(socket_path: &Path) -> Option<impl AsyncRead + AsyncWrite + Unpin> {
+    for _ in 0..MAX_CONNECT_ATTEMPTS {
+        if let Ok(client) = ClientOptions::new().open(socket_path) {
+            return Some(client);
+        }
+        sleep(RETRY_DELAY).await;
+    }
+    None
+}
+
+#[cfg(all(test, unix))]
 mod tests {
     use tokio::net::UnixListener;
 
@@ -274,7 +300,7 @@ mod tests {
     #[test]
     fn detects_mpv_playback_events() {
         assert!(is_playback_started_line(r#"{"event":"playback-restart"}"#));
-        assert!(is_playback_started_line(r#"{"event":"file-loaded"}"#));
+        assert!(!is_playback_started_line(r#"{"event":"file-loaded"}"#));
         assert!(is_playback_started_line(
             r#"{"event":"property-change","id":1,"name":"time-pos","data":0.42}"#
         ));
@@ -299,6 +325,9 @@ mod tests {
         let server = tokio::spawn(async move {
             let (mut conn, _) = listener.accept().await.expect("accept");
             conn.write_all(b"{\"event\":\"file-loaded\"}\n")
+                .await
+                .expect("write early event");
+            conn.write_all(b"{\"event\":\"playback-restart\"}\n")
                 .await
                 .expect("write event");
         });

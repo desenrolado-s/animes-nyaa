@@ -23,6 +23,28 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
         <property name="valign">3</property>
         <property name="visible">false</property>
         <child>
+          <object class="GtkLabel" id="br_badge">
+            <property name="label">BR</property>
+            <property name="tooltip-text" translatable="yes">Fansub brasileiro</property>
+            <property name="visible">false</property>
+            <style>
+              <class name="batch-source-badge"/>
+              <class name="batch-source-br"/>
+            </style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="rip_badge">
+            <property name="label">RIP</property>
+            <property name="tooltip-text" translatable="yes">Sem seeders</property>
+            <property name="visible">false</property>
+            <style>
+              <class name="batch-source-badge"/>
+              <class name="batch-source-rip"/>
+            </style>
+          </object>
+        </child>
+        <child>
           <object class="GtkLabel" id="nf_badge">
             <property name="label">NF</property>
             <property name="tooltip-text">Netflix</property>
@@ -44,6 +66,93 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
             </style>
           </object>
         </child>
+        <child>
+          <object class="GtkLabel" id="dsnp_badge">
+            <property name="label">DSNP</property>
+            <property name="tooltip-text">Disney+</property>
+            <property name="visible">false</property>
+            <style>
+              <class name="batch-source-badge"/>
+              <class name="batch-source-dsnp"/>
+            </style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="amzn_badge">
+            <property name="label">AMZN</property>
+            <property name="tooltip-text">Amazon Prime Video</property>
+            <property name="visible">false</property>
+            <style>
+              <class name="batch-source-badge"/>
+              <class name="batch-source-amzn"/>
+            </style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="atvp_badge">
+            <property name="label">ATVP</property>
+            <property name="tooltip-text">Apple TV+</property>
+            <property name="visible">false</property>
+            <style>
+              <class name="batch-source-badge"/>
+              <class name="batch-source-atvp"/>
+            </style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="max_badge">
+            <property name="label">MAX</property>
+            <property name="tooltip-text">Max / HBO Max</property>
+            <property name="visible">false</property>
+            <style>
+              <class name="batch-source-badge"/>
+              <class name="batch-source-max"/>
+            </style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="pcok_badge">
+            <property name="label">PCOK</property>
+            <property name="tooltip-text">Peacock</property>
+            <property name="visible">false</property>
+            <style>
+              <class name="batch-source-badge"/>
+              <class name="batch-source-pcok"/>
+            </style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="pmtp_badge">
+            <property name="label">PMTP</property>
+            <property name="tooltip-text">Paramount+</property>
+            <property name="visible">false</property>
+            <style>
+              <class name="batch-source-badge"/>
+              <class name="batch-source-pmtp"/>
+            </style>
+          </object>
+        </child>
+        <child>
+          <object class="GtkLabel" id="hulu_badge">
+            <property name="label">HULU</property>
+            <property name="tooltip-text">Hulu</property>
+            <property name="visible">false</property>
+            <style>
+              <class name="batch-source-badge"/>
+              <class name="batch-source-hulu"/>
+            </style>
+          </object>
+        </child>
+      </object>
+    </child>
+    <child type="suffix">
+      <object class="GtkButton" id="info_button">
+        <property name="icon-name">dialog-information-symbolic</property>
+        <property name="tooltip-text" translatable="yes">Descrição no Nyaa</property>
+        <property name="visible">false</property>
+        <style>
+          <class name="flat"/>
+        </style>
       </object>
     </child>
     <child type="suffix">

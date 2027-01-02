@@ -7,7 +7,7 @@ import gi
 gi.require_version('Gdk', '4.0')
 from gi.repository import Gdk, GLib
 
-from ..services import anilist
+from ..services.metadata import anilist
 from ..storage import library, settings, watch_progress
 from .common import IMAGE_POOL
 from .i18n import tr

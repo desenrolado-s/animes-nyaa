@@ -10,7 +10,7 @@ from urllib.parse import parse_qs, urlparse
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
-from anime.services import mal_callback, mal_sync, myanimelist
+from anime.services.mal import mal_callback, mal_sync, myanimelist
 from anime.storage import settings, watch_progress
 
 

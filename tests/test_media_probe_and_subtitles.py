@@ -5,7 +5,9 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from anime.services import downloader, lyrics, media_probe, mpv_ipc
+from anime.services.playback import mpv_ipc
+from anime.services.sources import downloader
+from anime.services.subtitles import lyrics, media_probe
 
 
 class MediaProbeAndSubtitlesTests(unittest.TestCase):
@@ -363,8 +365,8 @@ class MediaProbeAndSubtitlesTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout='', stderr='')
 
             with (
-                patch('anime.services.media_probe.find_ffmpeg', return_value='/usr/bin/ffmpeg'),
-                patch('anime.services.media_probe.subprocess.run', side_effect=_fake_run),
+                patch('anime.services.subtitles.media_probe.find_ffmpeg', return_value='/usr/bin/ffmpeg'),
+                patch('anime.services.subtitles.media_probe.subprocess.run', side_effect=_fake_run),
             ):
                 data, mime, preset = media_probe.encode_audio_for_mcp(
                     big_wav,
@@ -390,8 +392,8 @@ class MediaProbeAndSubtitlesTests(unittest.TestCase):
                 return SimpleNamespace(returncode=0, stdout='', stderr='')
 
             with (
-                patch('anime.services.media_probe.find_ffmpeg', return_value='/usr/bin/ffmpeg'),
-                patch('anime.services.media_probe.subprocess.run', side_effect=_fake_run_fallback),
+                patch('anime.services.subtitles.media_probe.find_ffmpeg', return_value='/usr/bin/ffmpeg'),
+                patch('anime.services.subtitles.media_probe.subprocess.run', side_effect=_fake_run_fallback),
             ):
                 data, mime, preset = media_probe.encode_audio_for_mcp(
                     big_wav,
@@ -433,7 +435,7 @@ class MediaProbeAndSubtitlesTests(unittest.TestCase):
                 'plainLyrics': 'TV version line\nSecond TV line',
             },
         ]
-        with patch('anime.services.lyrics._lrclib_request', return_value=fake_results):
+        with patch('anime.services.subtitles.lyrics._lrclib_request', return_value=fake_results):
             found = lyrics.search_lrclib_lyrics(artist='BiSH', track='innocent arrogance', duration_seconds=91.5)
         self.assertIsNotNone(found)
         self.assertEqual(found['id'], 2)
@@ -458,8 +460,8 @@ class MediaProbeAndSubtitlesTests(unittest.TestCase):
                 ),
             ]
             with (
-                patch('anime.services.media_probe.find_ffmpeg', return_value='/usr/bin/ffmpeg'),
-                patch('anime.services.media_probe.subprocess.run', side_effect=outputs),
+                patch('anime.services.subtitles.media_probe.find_ffmpeg', return_value='/usr/bin/ffmpeg'),
+                patch('anime.services.subtitles.media_probe.subprocess.run', side_effect=outputs),
             ):
                 segs = media_probe.detect_audio_segments(wav)
             self.assertEqual(segs[0], {'start': 4.0, 'end': 20.0})

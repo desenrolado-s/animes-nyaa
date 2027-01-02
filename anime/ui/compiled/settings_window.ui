@@ -106,6 +106,54 @@ corresponding .blp file and regenerate this file with blueprint-compiler.
                 </child>
               </object>
             </child>
+            <child>
+              <object class="AdwActionRow">
+                <property name="title" translatable="yes">Discord Rich Presence</property>
+                <property name="subtitle" translatable="yes">Exibe no Discord o anime, episódio, duração e se a reprodução está pausada.</property>
+                <property name="activatable-widget">discord_rpc_switch</property>
+                <child type="suffix">
+                  <object class="GtkSwitch" id="discord_rpc_switch">
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwActionRow" id="discord_rpc_show_paused_row">
+                <property name="title" translatable="yes">Mostrar status pausado no Discord</property>
+                <property name="subtitle" translatable="yes">Quando desativado, remove a atividade do Discord enquanto o vídeo estiver pausado.</property>
+                <property name="activatable-widget">discord_rpc_show_paused_switch</property>
+                <child type="suffix">
+                  <object class="GtkSwitch" id="discord_rpc_show_paused_switch">
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwActionRow" id="discord_rpc_episode_cover_row">
+                <property name="title" translatable="yes">Usar capa do episódio no Discord</property>
+                <property name="subtitle" translatable="yes">Exibe a miniatura do episódio no lugar da capa do anime quando disponível.</property>
+                <property name="activatable-widget">discord_rpc_episode_cover_switch</property>
+                <child type="suffix">
+                  <object class="GtkSwitch" id="discord_rpc_episode_cover_switch">
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+              </object>
+            </child>
+            <child>
+              <object class="AdwActionRow" id="discord_rpc_anilist_button_row">
+                <property name="title" translatable="yes">Mostrar botão do AniList no Discord</property>
+                <property name="subtitle" translatable="yes">Exibe o link para a página do anime no AniList na atividade do Discord.</property>
+                <property name="activatable-widget">discord_rpc_anilist_button_switch</property>
+                <child type="suffix">
+                  <object class="GtkSwitch" id="discord_rpc_anilist_button_switch">
+                    <property name="valign">3</property>
+                  </object>
+                </child>
+              </object>
+            </child>
           </object>
         </child>
         <child>

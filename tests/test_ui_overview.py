@@ -23,14 +23,15 @@ class OverviewAndCatalogLayoutTests(BaseUITestCase):
         self.assertIsNotNone(self.app.anime_paned.get_start_child())
 
     def test_episode_context_menu_updates_both_lists_with_filter(self):
+        from anime.services.sources import BatchFile, BatchItem
         from anime.storage import watch_progress
         from anime.ui.i18n import tr
 
         with tempfile.TemporaryDirectory() as home, patch.object(Path, 'home', return_value=Path(home)):
             self.app.populate_episodes(12)
-            files = [{'name': f'Show - {n:02}.mkv', 'size': '1 GB', 'index': n}
+            files = [BatchFile(name=f'Show - {n:02}.mkv', size='1 GB', index=n)
                      for n in range(1, 5)]
-            self.app.finish_batch_episodes(files, None, {'title': 'Batch'})
+            self.app.finish_batch_episodes(files, None, BatchItem(title='Batch', magnet='magnet:?xt=urn:btih:ctx'))
             self.app.episode_search.set_text('04')
             self.app.filter_episodes()
             row = self.app.episode_rows[0][1]
@@ -101,21 +102,27 @@ class OverviewAndCatalogLayoutTests(BaseUITestCase):
         self.assertEqual(self.app.batch_view.get_visible_child_name(), 'catalog')
 
     def test_finish_releases_handles_none_active_episode(self):
+        from anime.services.sources import BatchItem
+
         self.app.active_episode = None
-        releases = [{'title': 'Release 1', 'size': '1 GB', 'seeders': '10', 'leechers': '2', 'downloads': '5', 'magnet': 'magnet:?'}]
+        releases = [BatchItem(title='Release 1', size='1 GB', seeders='10', leechers='2', downloads='5', magnet='magnet:?')]
         self.app.finish_releases(releases, None)
         self.assertEqual(len(self.app.results), 1)
 
     def test_finish_releases_handles_valid_active_episode(self):
+        from anime.services.sources import BatchItem
+
         self.app.active_episode = 1
-        releases = [{'title': 'Release 1', 'size': '1 GB', 'seeders': '10', 'leechers': '2', 'downloads': '5', 'magnet': 'magnet:?'}]
+        releases = [BatchItem(title='Release 1', size='1 GB', seeders='10', leechers='2', downloads='5', magnet='magnet:?')]
         self.app.finish_releases(releases, None)
         self.assertEqual(len(self.app.results), 1)
 
     def test_finish_releases_handles_special_markup_characters(self):
+        from anime.services.sources import BatchItem
+
         self.app.active_episode = 1
         special_title = '1[喵萌奶茶屋&VCB-Studio] 夏日重现 / Summer Time Rendering <1080p>'
-        releases = [{'title': special_title, 'size': '1.3 GiB & fast', 'seeders': '10', 'leechers': '2', 'downloads': '5', 'magnet': 'magnet:?'}]
+        releases = [BatchItem(title=special_title, size='1.3 GiB & fast', seeders='10', leechers='2', downloads='5', magnet='magnet:?')]
         self.app.finish_releases(releases, None)
         self.assertEqual(len(self.app.results), 1)
         row = self.app.release_list.get_row_at_index(0)
@@ -341,6 +348,94 @@ class OverviewAndCatalogLayoutTests(BaseUITestCase):
         late_future = MagicMock()
         self.assertFalse(catalog_ui.CatalogUI.set_cover(orphan_pic, orphan_stack, late_future))
         late_future.result.assert_not_called()
+
+    def test_catalog_load_more_at_bottom_advances_and_smooth_scrolls(self):
+        from unittest.mock import MagicMock
+
+        from anime.ui import catalog_ui
+
+        def make_rows(start, count):
+            return [
+                {'id': idx, 'title': {'romaji': f'Anime {idx}'}, 'format': 'TV', 'seasonYear': 2025}
+                for idx in range(start, start + count)
+            ]
+
+        self.app.clear_list(self.app.catalog_grid)
+        self.app.catalog_has_next = True
+        self.app.catalog_page = 0
+        self.app.busy = False
+        self.app.stack.set_visible_child_name('catalog')
+
+        # Fill the mounted window to capacity (80 cards).
+        self.app.finish_catalog(make_rows(1, 80), {'hasNextPage': True}, None, '', 1, True)
+        while GLib.MainContext.default().iteration(False):
+            pass
+        self.assertEqual(
+            len(self.app._catalog_mounted_cards), catalog_ui._CATALOG_MAX_MOUNTED_CARDS
+        )
+        self.assertEqual(self.app._catalog_window_end, catalog_ui._CATALOG_MAX_MOUNTED_CARDS)
+
+        # Simulate being scrolled 100% to the bottom when pressing load_more.
+        bottom_adj = MagicMock()
+        bottom_adj.get_upper.return_value = 4000.0
+        bottom_adj.get_page_size.return_value = 600.0
+        bottom_adj.get_value.return_value = 3400.0
+        smooth_scroll_spy = MagicMock(return_value=True)
+        prev_scroller = getattr(self.app.catalog_scrolled, '_smooth_scroll_by', None)
+        self.app.catalog_scrolled._smooth_scroll_by = smooth_scroll_spy
+        try:
+            with (
+                patch.object(self.app.catalog_scrolled, 'get_vadjustment', return_value=bottom_adj),
+                patch.object(catalog_ui.threading, 'Thread'),
+            ):
+                self.app.load_more()
+                self.assertTrue(self.app._catalog_auto_advance_on_load)
+                self.app.finish_catalog(
+                    make_rows(81, 40), {'hasNextPage': True}, None, '', 2, False
+                )
+                while GLib.MainContext.default().iteration(False):
+                    pass
+
+            # Window advanced immediately and smooth scroll moved forward on idle.
+            self.assertGreater(self.app._catalog_window_start, 0)
+            self.assertGreater(self.app._catalog_window_end, catalog_ui._CATALOG_MAX_MOUNTED_CARDS)
+            smooth_scroll_spy.assert_called_once()
+            self.assertGreater(smooth_scroll_spy.call_args.args[0], 0.0)
+
+            # Attempting to scroll down at bottom via edge-overshot schedules window advance.
+            prev_end = self.app._catalog_window_end
+            with patch.object(
+                self.app.catalog_scrolled, 'get_vadjustment', return_value=bottom_adj
+            ):
+                self.app.catalog_scrolled.emit('edge-overshot', Gtk.PositionType.BOTTOM)
+                while GLib.MainContext.default().iteration(False):
+                    pass
+            self.assertGreater(self.app._catalog_window_end, prev_end)
+
+            # Calling load_more while scrolled to the top must buffer without advancing/scrolling.
+            top_adj = MagicMock()
+            top_adj.get_upper.return_value = 4000.0
+            top_adj.get_page_size.return_value = 600.0
+            top_adj.get_value.return_value = 0.0
+            smooth_scroll_spy.reset_mock()
+            end_before_top_load = self.app._catalog_window_end
+            self.app.busy = False
+            with (
+                patch.object(self.app.catalog_scrolled, 'get_vadjustment', return_value=top_adj),
+                patch.object(catalog_ui.threading, 'Thread'),
+            ):
+                self.app.load_more()
+                self.assertFalse(self.app._catalog_auto_advance_on_load)
+                self.app.finish_catalog(
+                    make_rows(121, 40), {'hasNextPage': True}, None, '', 3, False
+                )
+                while GLib.MainContext.default().iteration(False):
+                    pass
+            self.assertEqual(self.app._catalog_window_end, end_before_top_load)
+            smooth_scroll_spy.assert_not_called()
+        finally:
+            if prev_scroller is not None:
+                self.app.catalog_scrolled._smooth_scroll_by = prev_scroller
 
 
 if __name__ == '__main__':

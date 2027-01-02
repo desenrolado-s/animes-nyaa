@@ -15,6 +15,35 @@ Adw.ActionRow row {
   }
 
   [suffix]
+  Gtk.Box release_badges {
+    spacing: 6;
+    valign: center;
+    visible: false;
+
+    Gtk.Label br_badge {
+      label: "BR";
+      tooltip-text: _("Fansub brasileiro");
+      visible: false;
+
+      styles [
+        "batch-source-badge",
+        "batch-source-br",
+      ]
+    }
+
+    Gtk.Label rip_badge {
+      label: "RIP";
+      tooltip-text: _("Sem seeders");
+      visible: false;
+
+      styles [
+        "batch-source-badge",
+        "batch-source-rip",
+      ]
+    }
+  }
+
+  [suffix]
   Gtk.Label seeders_label {
     styles [
       "success",
@@ -28,6 +57,17 @@ Adw.ActionRow row {
     styles [
       "dim-label",
       "release-leechers",
+    ]
+  }
+
+  [suffix]
+  Gtk.Button info_button {
+    icon-name: "dialog-information-symbolic";
+    tooltip-text: _("Descrição no Nyaa");
+    visible: false;
+
+    styles [
+      "flat",
     ]
   }
 

@@ -14,8 +14,26 @@ use anyhow::{Context, Result, bail};
 use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, Session, SessionOptions};
 use tokio::io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt};
 use tokio::process::Command as TokioCommand;
-use tokio::signal::unix::{SignalKind, signal};
 use tokio::time::timeout;
+
+#[cfg(unix)]
+async fn wait_for_shutdown_signal() -> Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    let mut sigint = signal(SignalKind::interrupt()).context("failed to bind SIGINT")?;
+    let mut sigterm = signal(SignalKind::terminate()).context("failed to bind SIGTERM")?;
+    let mut sighup = signal(SignalKind::hangup()).context("failed to bind SIGHUP")?;
+    tokio::select! {
+        _ = sigint.recv() => Ok(()),
+        _ = sigterm.recv() => Ok(()),
+        _ = sighup.recv() => Ok(()),
+    }
+}
+
+#[cfg(not(unix))]
+async fn wait_for_shutdown_signal() -> Result<()> {
+    let _ = tokio::signal::ctrl_c().await;
+    Ok(())
+}
 
 use crate::cli::{
     Command, DownloadArgs, ServeArgs, StreamArgs, format_size, is_safe_playback_dir,
@@ -310,9 +328,6 @@ async fn run_serve(args: ServeArgs) -> Result<i32> {
             let _ = writeln!(stdout, "STREAM_URL:{stream_url}");
             let _ = stdout.flush();
         }
-        let mut sigint = signal(SignalKind::interrupt()).context("failed to bind SIGINT")?;
-        let mut sigterm = signal(SignalKind::terminate()).context("failed to bind SIGTERM")?;
-        let mut sighup = signal(SignalKind::hangup()).context("failed to bind SIGHUP")?;
         let (stdin_tx, stdin_rx) = tokio::sync::oneshot::channel::<()>();
         std::thread::spawn(move || {
             let mut buf = [0u8; 64];
@@ -327,9 +342,7 @@ async fn run_serve(args: ServeArgs) -> Result<i32> {
         });
         tokio::select! {
             _ = stdin_rx => {}
-            _ = sigint.recv() => {}
-            _ = sigterm.recv() => {}
-            _ = sighup.recv() => {}
+            _ = wait_for_shutdown_signal() => {}
         }
         server.shutdown();
         Ok(0)
@@ -346,7 +359,65 @@ async fn stream_with_session(
     args: &StreamArgs,
     ipc_socket: &Path,
 ) -> Result<i32> {
-    let (server, handle) = start_torrent_http_server(&session, &args.magnet, args.file_index, false).await?;
+    // Prefetch both head (2 MiB) and tail (2 MiB) for playback: MKV episodes often
+    // store font attachments near the start and Cues/seek indices at the end, so a
+    // 256 KiB head-only prefetch stalls mpv while peers fill the middle of the file.
+    let (server, handle) = start_torrent_http_server(&session, &args.magnet, args.file_index, true).await?;
+    let stream_start = Instant::now();
+    let telemetry_enabled = std::env::var("ANIME_NYAA_STREAM_TELEMETRY")
+        .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    let telemetry_file = telemetry_enabled.then(|| {
+        let telemetry_path = std::env::temp_dir().join("anime-stream-telemetry.log");
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&telemetry_path)
+            .ok()
+            .map(|f| Arc::new(std::sync::Mutex::new(f)))
+    }).flatten();
+    let log_telemetry = {
+        let file = telemetry_file.clone();
+        Arc::new(move |msg: &str| {
+            if let Some(ref f) = file
+                && let Ok(mut guard) = f.lock()
+            {
+                let elapsed = stream_start.elapsed().as_secs_f64();
+                let _ = writeln!(guard, "[+{elapsed:7.3}s] {msg}");
+                let _ = guard.flush();
+            }
+        })
+    };
+    let (file_len, piece_info, piece_range_str) = handle
+        .with_metadata(|meta| {
+            let lengths: Vec<u64> = meta.file_infos.iter().map(|fi| fi.len).collect();
+            let idx = args.file_index.or_else(|| select_largest_file(&lengths)).unwrap_or(0);
+            let fi = meta.file_infos.get(idx)?;
+            let piece_len = meta.lengths.default_piece_length();
+            Some((
+                fi.len,
+                (fi.offset_in_torrent, piece_len),
+                format!("{}..{}", fi.piece_range.start, fi.piece_range.end),
+            ))
+        })
+        .ok()
+        .flatten()
+        .map_or((0, None, String::from("?")), |(len, info, range)| (len, Some(info), range));
+    log_telemetry(&format!(
+        "SESSION file_index={:?} file_len={} ({}) offset={} piece_len={} piece_range={} start_secs={}",
+        args.file_index,
+        file_len,
+        format_size(file_len),
+        piece_info.map_or(0, |(off, _)| off),
+        piece_info.map_or(0, |(_, pl)| pl),
+        piece_range_str,
+        std::env::var("ANIME_NYAA_START_SECONDS").unwrap_or_else(|_| "0".to_string()),
+    ));
+    let telemetry = server.telemetry();
+    {
+        let log_cb = Arc::clone(&log_telemetry);
+        telemetry.set_sink(move |line| log_cb(line));
+    }
     let stream_url = server.stream_url();
     {
         let mut stdout = std::io::stdout().lock();
@@ -357,12 +428,21 @@ async fn stream_with_session(
     emit_status("Abrindo o reprodutor mpv…");
 
     let mut mpv_cmd = TokioCommand::new(&args.mpv_path);
+    #[cfg(windows)]
+    {
+        // CREATE_NO_WINDOW: keep anime-stream as a console app for CLI help,
+        // while preventing mpv.exe from opening a terminal window when launched from the GUI.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        mpv_cmd.creation_flags(CREATE_NO_WINDOW);
+    }
     mpv_cmd
         .arg("--really-quiet")
         .arg("--no-ytdl")
         .arg("--loop=no")
-        .arg("--ontop")
         .arg(format!("--input-ipc-server={}", ipc_socket.display()));
+    // Omit --ontop on Windows: HWND_TOPMOST keeps mpv above other windows after Alt+Tab.
+    #[cfg(not(windows))]
+    mpv_cmd.arg("--ontop");
     if let Ok(raw) = std::env::var("ANIME_NYAA_START_SECONDS")
         && let Ok(start_secs) = raw.trim().parse::<f64>()
         && start_secs.is_finite()
@@ -413,12 +493,15 @@ async fn stream_with_session(
 
     let playback_started = Arc::new(AtomicBool::new(false));
     let started_for_ipc = Arc::clone(&playback_started);
+    let log_for_ipc = Arc::clone(&log_telemetry);
     let ipc_path_owned = ipc_socket.to_path_buf();
     let ipc_task = tokio::spawn(async move {
         watch_playback(
             &ipc_path_owned,
             move || {
-                started_for_ipc.store(true, Ordering::Relaxed);
+                if !started_for_ipc.swap(true, Ordering::Relaxed) {
+                    log_for_ipc("PLAYING mpv reported playback started");
+                }
                 emit_playing();
             },
             emit_progress,
@@ -429,6 +512,8 @@ async fn stream_with_session(
 
     let started_for_stats = Arc::clone(&playback_started);
     let stats_handle = Arc::clone(&handle);
+    let telemetry_for_stats = Arc::clone(&telemetry);
+    let log_for_stats = Arc::clone(&log_telemetry);
     let stats_task = tokio::spawn(async move {
         let mut ticker = tokio::time::interval(Duration::from_secs(2));
         ticker.tick().await;
@@ -441,44 +526,60 @@ async fn stream_with_session(
             if let Some(live) = st.live.as_ref() {
                 let p = &live.snapshot.peer_stats;
                 let fetched = format_size(live.snapshot.fetched_bytes.max(st.progress_bytes));
+                let pieces = live.snapshot.downloaded_and_checked_pieces;
+                let avg_piece = live
+                    .snapshot
+                    .average_piece_download_time()
+                    .map_or_else(|| "none".to_string(), |d| format!("{}ms", d.as_millis()));
+                let waiting = telemetry_for_stats.waiting_summary(file_len, piece_info);
                 if p.live == 0 {
                     emit_status(&format!(
                         "Conectando aos peers do torrent ({} conectando, {} vistos)…",
                         p.connecting, p.seen
+                    ));
+                    log_for_stats(&format!(
+                        "STATS peers=0 connecting={} seen={} steals={} pieces={} avg_piece={avg_piece} active={}",
+                        p.connecting,
+                        p.seen,
+                        p.steals,
+                        pieces,
+                        waiting.as_deref().unwrap_or("none")
+                    ));
+                } else if let Some(ref w) = waiting {
+                    emit_status(&format!(
+                        "Buffer do torrent: {} peer(s) · {} · {} baixados · {}…",
+                        p.live, live.download_speed, fetched, w
+                    ));
+                    log_for_stats(&format!(
+                        "STATS peers={} speed={} fetched={} steals={} pieces={} avg_piece={avg_piece} active={w}",
+                        p.live, live.download_speed, fetched, p.steals, pieces
                     ));
                 } else {
                     emit_status(&format!(
                         "Buffer do torrent: {} peer(s) · {} · {} baixados…",
                         p.live, live.download_speed, fetched
                     ));
+                    log_for_stats(&format!(
+                        "STATS peers={} speed={} fetched={} steals={} pieces={} avg_piece={avg_piece} active=none",
+                        p.live, live.download_speed, fetched, p.steals, pieces
+                    ));
                 }
             }
         }
     });
-
-    let mut sigint = signal(SignalKind::interrupt()).context("failed to bind SIGINT")?;
-    let mut sigterm = signal(SignalKind::terminate()).context("failed to bind SIGTERM")?;
-    let mut sighup = signal(SignalKind::hangup()).context("failed to bind SIGHUP")?;
 
     let exit_code = tokio::select! {
         status = mpv_child.wait() => {
             let status = status.context("failed waiting for mpv process")?;
             status.code().unwrap_or(1)
         }
-        _ = sigint.recv() => {
-            terminate_mpv(&mut mpv_child).await;
-            1
-        }
-        _ = sigterm.recv() => {
-            terminate_mpv(&mut mpv_child).await;
-            1
-        }
-        _ = sighup.recv() => {
+        _ = wait_for_shutdown_signal() => {
             terminate_mpv(&mut mpv_child).await;
             1
         }
     };
 
+    log_telemetry(&format!("EXIT code={exit_code}"));
     playback_started.store(true, Ordering::Relaxed);
     stats_task.abort();
     ipc_task.abort();
@@ -604,10 +705,6 @@ async fn download_with_session(
         .await
         .with_context(|| format!("failed to create partial download {}", part_path.display()))?;
 
-    let mut sigint = signal(SignalKind::interrupt()).context("failed to bind SIGINT")?;
-    let mut sigterm = signal(SignalKind::terminate()).context("failed to bind SIGTERM")?;
-    let mut sighup = signal(SignalKind::hangup()).context("failed to bind SIGHUP")?;
-
     let mut buf = vec![0u8; 64 * 1024];
     let mut copied: u64 = 0;
     let mut last_emit = Instant::now()
@@ -644,13 +741,7 @@ async fn download_with_session(
                     ));
                 }
             }
-            _ = sigint.recv() => {
-                return Ok(1);
-            }
-            _ = sigterm.recv() => {
-                return Ok(1);
-            }
-            _ = sighup.recv() => {
+            _ = wait_for_shutdown_signal() => {
                 return Ok(1);
             }
         }

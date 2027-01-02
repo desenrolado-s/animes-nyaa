@@ -399,8 +399,9 @@ class ShortcutsUI:
                 self.search_edited_releases()
             elif tab == 'batches':
                 batch_sub = self.batch_view.get_visible_child_name()
-                if batch_sub == 'episodes' and getattr(self, 'selected_batch', None):
-                    self.load_batch_episodes(self.selected_batch)
+                batch = getattr(self, 'selected_batch', None)
+                if batch_sub == 'episodes' and batch is not None:
+                    self.load_batch_episodes(batch)
                 elif batch_sub == 'catalog':
                     self.search_batches(edited=bool(self.batch_search_query.get_text().strip()))
 

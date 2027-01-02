@@ -1,15 +1,21 @@
 /* Floating toast and playback status overlays (main_window.blp). */
+/* Keep an explicit opaque surface matching the window background: Libadwaita's
+   .card is translucent and turns unreadable when floating over cover art. */
 
-.toast-card {
+.toast-card,
+.playback-card,
+.download-card {
+  background-color: @window_bg_color;
+  color: @window_fg_color;
+  border: 1px solid alpha(currentColor, 0.14);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
 .toast-content {
 }
 
 .toast-dismiss-button {
-}
-
-.playback-card {
 }
 
 .playback-content {
