@@ -78,7 +78,7 @@ jobs:
 
       - name: Run offline tests
         if: inputs.run_tests
-        run: /usr/bin/python3 scripts/run-tests.py
+        run: xvfb-run -a dbus-run-session -- /usr/bin/python3 scripts/run-tests.py
 
       - name: Build executable bundle
         env:
