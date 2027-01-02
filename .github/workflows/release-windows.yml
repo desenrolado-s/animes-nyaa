@@ -46,6 +46,9 @@ jobs:
     needs: [validate-tag, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    concurrency:
+      group: github-release-${{ needs.validate-tag.outputs.tag }}
+      cancel-in-progress: false
     permissions:
       contents: write
     steps:
@@ -83,5 +86,6 @@ jobs:
               --verify-tag \
               --title "Anime Nyaa $RELEASE_TAG" \
               --generate-notes \
-              "${extra_args[@]}"
+              "${extra_args[@]}" \
+            || gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
           fi

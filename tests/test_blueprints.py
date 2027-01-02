@@ -184,47 +184,84 @@ class BlueprintRuntimeTests(unittest.TestCase):
         )
         window = Adw.Window()
         try:
-            window.set_default_size(120, 120)
+            window.set_default_size(260, 120)
             overlay = Gtk.Overlay()
+            base = Gtk.Box()
+            base.set_size_request(260, 120)
+            base.add_css_class('background')
+            overlay.set_child(base)
+
+            row = Gtk.Box(spacing=8)
+            row.set_halign(Gtk.Align.CENTER)
+            row.set_valign(Gtk.Align.CENTER)
+            cards = {}
+            for cls in ('toast-card', 'playback-card', 'download-card'):
+                card = Gtk.Box()
+                card.set_size_request(64, 64)
+                card.add_css_class('card')
+                card.add_css_class(cls)
+                row.append(card)
+                cards[cls] = card
+            overlay.add_overlay(row)
+
             window.set_content(overlay)
             window.present()
 
-            def flush():
-                for _ in range(5):
-                    while GLib.MainContext.default().iteration(False):
+            def wait_for_paint():
+                ctx = GLib.MainContext.default()
+                for _ in range(10):
+                    while ctx.iteration(False):
                         pass
+                painted = False
+                clock = window.get_frame_clock()
+                if clock is not None:
+                    def _on_after_paint(_clk):
+                        nonlocal painted
+                        painted = True
 
-            def center_pixel(widget):
+                    def _on_timeout():
+                        nonlocal painted
+                        painted = True
+                        return False
+
+                    hid = clock.connect('after-paint', _on_after_paint)
+                    tid = GLib.timeout_add(500, _on_timeout)
+                    window.queue_draw()
+                    try:
+                        while not painted:
+                            ctx.iteration(True)
+                    finally:
+                        clock.disconnect(hid)
+                        src = ctx.find_source_by_id(tid)
+                        if src is not None:
+                            src.destroy()
+
+            def center_pixel(parent, widget):
                 import cairo
-                paintable = Gtk.WidgetPaintable.new(widget)
+                ok, bounds = widget.compute_bounds(parent)
+                self.assertTrue(ok)
+                cx = int(bounds.origin.x + bounds.size.width / 2)
+                cy = int(bounds.origin.y + bounds.size.height / 2)
                 snap = Gtk.Snapshot.new()
-                paintable.snapshot(snap, 64, 64)
+                parent.snapshot_child(widget, snap)
                 node = snap.to_node()
                 self.assertIsNotNone(node)
-                surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 64, 64)
-                node.draw(cairo.Context(surface))
+                surface = cairo.ImageSurface(cairo.FORMAT_ARGB32, 3, 3)
+                ctx = cairo.Context(surface)
+                ctx.translate(1 - cx, 1 - cy)
+                node.draw(ctx)
                 data = surface.get_data()
-                idx = (32 * 64 + 32) * 4
+                idx = (1 * 3 + 1) * 4
                 return (data[idx + 2], data[idx + 1], data[idx], data[idx + 3])
 
-            flush()
-            window_bg = center_pixel(window)
+            wait_for_paint()
+            window_bg = center_pixel(overlay, base)
             self.assertEqual(window_bg, (0x11, 0x22, 0x33, 0xFF))
             window_fg = window.get_color().to_string()
 
-            card = Gtk.Box()
-            card.set_size_request(64, 64)
-            card.set_halign(Gtk.Align.CENTER)
-            card.set_valign(Gtk.Align.CENTER)
-            card.add_css_class('card')
-            overlay.add_overlay(card)
-
-            for cls in ('toast-card', 'playback-card', 'download-card'):
-                card.add_css_class(cls)
-                flush()
-                self.assertEqual(center_pixel(card), window_bg, cls)
+            for cls, card in cards.items():
+                self.assertEqual(center_pixel(row, card), window_bg, cls)
                 self.assertEqual(card.get_color().to_string(), window_fg, cls)
-                card.remove_css_class(cls)
         finally:
             window.close()
             Gtk.StyleContext.remove_provider_for_display(display, theme_provider)
